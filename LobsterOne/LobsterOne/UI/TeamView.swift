@@ -489,12 +489,9 @@ struct TeamMemberRow: View {
     @State private var ruled: Set<String> = []
     /// Findings put off with Skip, oldest skip first; they come round again after the rest.
     @State private var skipped: [String] = []
-    /// Open while there are findings: the facts, charter and notebook fold away behind it.
-    @State private var showingAbout = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String { member.displayName }
-    private var share: Double { crewTokens > 0 ? Double(member.usage.tokens) / Double(crewTokens) : 0 }
     /// Green for a day after a run.
     private var recentlyActive: Bool {
         isWorking || (member.usage.lastRun.map { now.timeIntervalSince($0) < 24 * 3600 } ?? false)
@@ -610,121 +607,68 @@ struct TeamMemberRow: View {
 
     // MARK: Details
 
-    private struct Fact: Identifiable {
-        let label: String
-        let value: String
-        var id: String { label }
-    }
-
-    private var facts: [Fact] {
-        var list: [Fact] = []
-        if member.usage.runs > 0 {
-            list.append(Fact(label: "Runs this week", value: "\(member.usage.runs)"))
-            list.append(Fact(label: "Share of the crew", value: TeamFormat.percent(share)))
-        }
-        list.append(Fact(label: "Thinks with", value: TeamFormat.model(charter: member.model, lastRun: member.usage.lastModel)))
-        if let project = member.usage.lastProject {
-            list.append(Fact(label: "Last seen in", value: project))
-        }
-        if let changed = member.charterModified {
-            list.append(Fact(label: "Charter", value: "Changed \(TeamFormat.when(changed, now: now))"))
-        }
-        list.append(Fact(label: "Notebook", value: notebookText))
-        if let decided = note?.decidedFindings, decided.total > 0 {
-            list.append(Fact(label: "Findings kept", value: "\(decided.kept) of \(decided.total)"))
-        }
-        return list
-    }
-
-    /// The charter's description; for a hired member, without the name it opens with and the
-    /// "Use when asked for…" it closes with, which are there for Claude Code.
-    private var summaryLine: String? {
-        guard var text = member.description else { return nil }
-        if let persona = member.persona {
-            if text.hasPrefix("\(persona.name). ") { text = String(text.dropFirst(persona.name.count + 2)) }
-            let tail = " Use when asked for \(persona.name)."
-            if text.hasSuffix(tail) { text = String(text.dropLast(tail.count)) }
-        }
-        return text.isEmpty ? nil : text
-    }
-
-    private var notebookText: String {
-        if let notebook = member.notebook {
-            let lines = notebook.lines == 1 ? "1 line" : "\(notebook.lines) lines"
-            if let growth = note?.notebookGrowth { return "\(lines) · \(TeamFormat.signed(growth)) this week" }
-            return notebook.modified.map { "\(lines) · \(TeamFormat.when($0, now: now))" } ?? lines
-        }
-        switch member.memoryScope {
-        case nil: return "Off"
-        case "user": return "Empty"
-        default: return "Kept per project"
-        }
-    }
-
-    private static let columns = [GridItem(.flexible(), spacing: 12, alignment: .leading),
-                                  GridItem(.flexible(), spacing: 12, alignment: .leading)]
-
     /// Open findings not yet ruled on here.
     private var waiting: [CrewFinding] {
         (note?.openFindings ?? []).filter { !ruled.contains($0.id) }
     }
 
-    /// With findings waiting, the row is for ruling on them and the rest folds behind "About".
+    /// Findings to rule on, if any, then the member's files.
     private var details: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let attention, attention.kind != .findings { issue(attention) }
             let pending = waiting
-            if pending.isEmpty {
-                about
-            } else {
-                triage(pending)
-                if showingAbout { about.transition(.opacity) }
-            }
+            if !pending.isEmpty { triage(pending) }
+            links
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
         .padding(.bottom, 14)
     }
 
-    private var about: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let description = summaryLine {
-                Text(description)
-                    .font(BrandFonts.sans(13))
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 10) {
-                ForEach(facts) { fact in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(fact.label)
-                            .font(BrandFonts.sans(11.5))
-                            .foregroundStyle(PopoverPalette.secondary)
-                        Text(fact.value)
-                            .font(BrandFonts.sans(13.5, weight: .semibold))
-                    }
-                    .lineLimit(1)
-                    .accessibilityElement(children: .combine)
+    /// The member's files, and the rarer actions in a menu.
+    private var links: some View {
+        let ledger = CrewFindings.url(for: member)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                if FileManager.default.fileExists(atPath: ledger.path) {
+                    Button("Ledger") { open(ledger) }
+                        .help(TeamFormat.homePath(ledger))
                 }
-            }
-            Text(TeamFormat.homePath(member.charterURL))
-                .font(BrandFonts.mono(11.5))
-                .foregroundStyle(PopoverPalette.tertiary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-            HStack(spacing: 8) {
-                RowAction(title: "Open charter", glyph: HorizonGlyphs.openExternal) { open(member.charterURL) }
+                Button("Charter") { open(member.charterURL) }
+                    .help(TeamFormat.homePath(member.charterURL))
                 if let notebook = member.notebook {
-                    RowAction(title: "Open notebook", glyph: HorizonGlyphs.openExternal) { open(notebook.url) }
+                    Button("Notebook") { open(notebook.url) }
+                        .help(TeamFormat.homePath(notebook.url))
+                }
+                Spacer(minLength: 0)
+                if note?.hasHistory == true || remove != nil {
+                    Menu {
+                        if note?.hasHistory == true {
+                            Button("See what changed", action: seeChanges)
+                        }
+                        if remove != nil {
+                            Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
+                        }
+                    } label: {
+                        Image(nsImage: Self.moreImage)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("See what changed, let go")
+                    .accessibilityLabel("More")
                 }
             }
-            if note?.hasHistory == true {
-                RowAction(title: "See what changed", glyph: HorizonGlyphs.refresh, action: seeChanges)
-            }
-            if let remove { removal(remove) }
+            .buttonStyle(.plain)
+            .font(BrandFonts.sans(12.5, weight: .semibold))
+            .foregroundStyle(PopoverPalette.brandText)
+            if confirmingRemoval, let remove { removal(remove) }
         }
     }
+
+    /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
+    private static let moreImage = HorizonGlyphs.templateImage(
+        HorizonGlyphs.more, viewBox: 24, size: 16, lineWidth: 1.8, description: "More")
 }
 
 extension TeamMemberRow {
@@ -765,7 +709,6 @@ extension TeamMemberRow {
         let decided = (note?.decidedFindings.total ?? 0) + ruled.count
         let finding = current(pending) ?? pending[0]
         let file = locate(finding)
-        let ledger = CrewFindings.url(for: member)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(pending.count == 1 ? "1 to rule on" : "\(pending.count) to rule on")
@@ -809,25 +752,6 @@ extension TeamMemberRow {
             .id(finding.id)
             .transition(.opacity)
             .accessibilityElement(children: .contain)
-
-            HStack {
-                if FileManager.default.fileExists(atPath: ledger.path) {
-                    Button("Open the ledger") { open(ledger) }
-                        .foregroundStyle(PopoverPalette.brandText)
-                }
-                Spacer(minLength: 8)
-                Button { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { showingAbout.toggle() } } label: {
-                    HStack(spacing: 4) {
-                        Text("About \(member.displayName)")
-                        LineGlyph(data: HorizonGlyphs.chevronDown, size: 11, lineWidth: 2.2)
-                            .rotationEffect(.degrees(showingAbout ? 180 : 0))
-                    }
-                }
-                .foregroundStyle(PopoverPalette.secondary)
-                .accessibilityHint(showingAbout ? "Hides the charter, notebook and facts" : "Shows the charter, notebook and facts")
-            }
-            .buttonStyle(.plain)
-            .font(BrandFonts.sans(12.5, weight: .semibold))
         }
     }
 
@@ -865,30 +789,22 @@ extension TeamMemberRow {
         }
     }
 
-    /// "Let Bram go", then a second press to mean it. The notebook stays on disk either way.
-    @ViewBuilder
+    /// The second step of "Let Bram go…" from the menu. The notebook stays on disk either way.
     fileprivate func removal(_ remove: @escaping () -> Void) -> some View {
-        if confirmingRemoval {
-            HStack(spacing: 12) {
-                Text("Let \(member.displayName) go? The notebook is kept.")
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Keep") { confirmingRemoval = false }
-                    .buttonStyle(.plain)
-                    .fontWeight(.semibold)
-                Button("Let go") { remove() }
-                    .buttonStyle(.plain)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(PopoverPalette.criticalText)
-            }
-            .font(BrandFonts.sans(12.5))
-        } else {
-            Button("Let \(member.displayName) go") { confirmingRemoval = true }
-                .buttonStyle(.plain)
-                .font(BrandFonts.sans(12.5, weight: .semibold))
+        HStack(spacing: 12) {
+            Text("Let \(member.displayName) go? The notebook is kept.")
                 .foregroundStyle(PopoverPalette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Keep") { confirmingRemoval = false }
+                .buttonStyle(.plain)
+                .fontWeight(.semibold)
+            Button("Let go") { remove() }
+                .buttonStyle(.plain)
+                .fontWeight(.semibold)
+                .foregroundStyle(PopoverPalette.criticalText)
         }
+        .font(BrandFonts.sans(12.5))
     }
 }
 
@@ -896,9 +812,6 @@ extension TeamMemberRow {
 
 nonisolated enum TeamFormat {
     static func title(_ name: String) -> String { TeamScanner.title(name) }
-
-    /// "+6" or, with a true minus sign, "−2".
-    static func signed(_ value: Int) -> String { value < 0 ? "\u{2212}\(-value)" : "+\(value)" }
 
     static func runs(_ count: Int) -> String { count == 1 ? "1 run" : "\(count) runs" }
 
@@ -929,24 +842,6 @@ nonisolated enum TeamFormat {
         formatter.locale = Locale(identifier: "en_GB")
         formatter.dateFormat = days < 7 ? "EEEE" : "d MMM"
         return formatter.string(from: date)
-    }
-
-    /// The charter's model if it names one, else what the last run used.
-    static func model(charter: String?, lastRun: String?) -> String {
-        if let charter, charter != "inherit" { return modelName(charter) }
-        if let lastRun { return modelName(lastRun) }
-        return "The session's model"
-    }
-
-    /// "claude-opus-5-5" reads as "Opus 5.5"; an alias such as "opus" as "Opus".
-    static func modelName(_ id: String) -> String {
-        var parts = id.lowercased().split(separator: "-").map(String.init)
-        if parts.first == "claude" { parts.removeFirst() }
-        if let last = parts.last, last.count == 8, Int(last) != nil { parts.removeLast() }
-        guard let family = parts.first else { return id }
-        let version = parts.dropFirst().filter { Int($0) != nil }.joined(separator: ".")
-        let name = family.prefix(1).uppercased() + family.dropFirst()
-        return version.isEmpty ? name : "\(name) \(version)"
     }
 
     /// "36 findings · 1 decision"; nil when nothing is waiting.
