@@ -53,7 +53,7 @@ struct TeamView: View {
     private func header(_ snapshot: TeamSnapshot) -> some View {
         let share = TeamFormat.share(snapshot.crewTokens, of: weekTokens)
         let tokens = "\(SevenDayBurn.formatTokens(snapshot.crewTokens)) tokens this week"
-        let findings = snapshot.members.reduce(0) { $0 + (monitor.report.notes[$1.name]?.openFindings.count ?? 0) }
+        let findings = snapshot.members.reduce(0) { $0 + (monitor.report.notes[$1.name]?.waitingFindings.count ?? 0) }
         let waiting = TeamFormat.waiting(findings: findings, decisions: monitor.digest?.openDecisions.count ?? 0)
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("Your crew")
@@ -607,9 +607,9 @@ struct TeamMemberRow: View {
 
     // MARK: Details
 
-    /// Open findings not yet ruled on here.
+    /// Open findings from scheduled runs not yet ruled on here.
     private var waiting: [CrewFinding] {
-        (note?.openFindings ?? []).filter { !ruled.contains($0.id) }
+        (note?.waitingFindings ?? []).filter { !ruled.contains($0.id) }
     }
 
     /// Findings to rule on, if any, then the member's files.
@@ -706,7 +706,7 @@ extension TeamMemberRow {
     /// One open finding at a time, with the ruling one key away. The ruling goes into the member's
     /// own ledger, so a dismissed finding is not raised again.
     fileprivate func triage(_ pending: [CrewFinding]) -> some View {
-        let decided = (note?.decidedFindings.total ?? 0) + ruled.count
+        let decided = (note?.ruledScheduled ?? 0) + ruled.count
         let finding = current(pending) ?? pending[0]
         let file = locate(finding)
         return VStack(alignment: .leading, spacing: 8) {

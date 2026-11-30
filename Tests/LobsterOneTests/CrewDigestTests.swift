@@ -69,7 +69,7 @@ struct CrewFindingsTests {
         #expect(try #require(CrewRole.custom(name: "Zed", job: "Checks migrations")).logsFindings)
     }
 
-    @Test func openFindingsNeedAttentionUntilRuledOn() throws {
+    @Test func onlyFindingsFromScheduledRunsNeedAttentionUntilRuledOn() throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let installer = CrewInstaller(homeDirectory: home)
@@ -83,6 +83,16 @@ struct CrewFindingsTests {
 
         try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
         try sampleLog.write(to: log, atomically: true, encoding: .utf8)
+        // Written in a Claude Code session: read there, so the app does not ask about them.
+        let session = keeper.check([member], now: day(0))
+        #expect(session.attention.isEmpty)
+        #expect(session.notes["release-reviewer"]?.openFindings.count == 2)
+        #expect(session.notes["release-reviewer"]?.waitingFindings.isEmpty == true)
+
+        // The same lines, added by a run from the calendar.
+        let ledger = CrewFindings.read(for: member)
+        CrewScheduledFindings(supportDirectory: installer.supportDirectory)
+            .record(Set(ledger.map(\.id)), for: member.name, ledger: ledger)
         let report = keeper.check([member], now: day(0))
         let item = try #require(report.attention.first)
         #expect(item.kind == .findings)
@@ -99,6 +109,26 @@ struct CrewFindingsTests {
         try CrewFindings.mark(.dismissed, finding: open[1].id, for: member)
         #expect(keeper.check([member], now: day(0)).attention.isEmpty)
         #expect(try String(contentsOf: log, encoding: .utf8).contains("Some stray prose the reviewer left."))
+    }
+
+    @Test func scheduledFindingsAreKeptPerMemberAndForgottenWhenGone() throws {
+        let support = try tempHome()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let store = CrewScheduledFindings(supportDirectory: support)
+        let ledger = CrewFindings.parse(sampleLog)
+        let ids = ledger.map(\.id)
+        #expect(store.ids(for: "release-reviewer").isEmpty)
+        store.record([ids[0]], for: "release-reviewer", ledger: ledger)
+        store.record([ids[1]], for: "release-reviewer", ledger: ledger)
+        store.record([ids[0]], for: "security-reviewer", ledger: ledger)
+        #expect(store.ids(for: "release-reviewer") == Set(ids.prefix(2)))
+        #expect(store.ids(for: "security-reviewer") == [ids[0]])
+        // A ruling changes the status, not the id.
+        let kept = CrewFindings.setting(.kept, for: ids[1], in: sampleLog)
+        #expect(Set(CrewFindings.parse(kept).map(\.id)) == Set(ids))
+        // An id that has left the ledger is dropped on the next record.
+        store.record(["gone"], for: "release-reviewer", ledger: Array(ledger.dropFirst()))
+        #expect(store.ids(for: "release-reviewer") == [ids[1]])
     }
 }
 
