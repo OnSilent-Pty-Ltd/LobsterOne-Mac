@@ -298,6 +298,8 @@ nonisolated struct CrewJobRunner: Sendable {
     }
 
     var homeDirectory = FileManager.default.homeDirectoryForCurrentUser
+    /// Where the app notes which findings a run added; the installer's folder when nil.
+    var supportDirectory: URL?
     var timeout: TimeInterval = 900
 
     /// Every tool any member may hold. A charter's own list narrows this to the member's tools, and
@@ -319,7 +321,7 @@ nonisolated struct CrewJobRunner: Sendable {
         let folders = job.folders
         guard !folders.isEmpty else { return Outcome(state: .failed, note: "The job has no folder.", report: "") }
         // The same job in each folder, one after another. One folder that fails does not stop the rest.
-        let before = ledgerCount(job.agent)
+        let before = ledger(job.agent)
         var reports: [String] = []
         var failures: [String] = []
         for folder in folders {
@@ -338,7 +340,12 @@ nonisolated struct CrewJobRunner: Sendable {
                 failures.append(folders.count > 1 ? "\(name): \(error.localizedDescription)" : error.localizedDescription)
             }
         }
-        let findings = before.map { earlier in max(0, (ledgerCount(job.agent) ?? earlier) - earlier) }
+        let after = before == nil ? nil : ledger(job.agent)
+        let findings = before.map { earlier in max(0, (after ?? earlier).count - earlier.count) }
+        if let before, let after {
+            let scheduled = CrewScheduledFindings(supportDirectory: supportDirectory ?? CrewInstaller(homeDirectory: homeDirectory).supportDirectory)
+            scheduled.record(Set(after.map(\.id)).subtracting(before.map(\.id)), for: job.agent, ledger: after)
+        }
         let report = reports.joined(separator: "\n\n")
         guard failures.isEmpty else {
             return Outcome(state: .failed, findings: reports.isEmpty ? nil : findings, note: failures.joined(separator: " "), report: report)
@@ -346,11 +353,11 @@ nonisolated struct CrewJobRunner: Sendable {
         return Outcome(state: .done, findings: findings, report: report)
     }
 
-    /// How many findings are in the member's ledger; nil when the member keeps none.
-    private func ledgerCount(_ agent: String) -> Int? {
+    /// The findings in the member's ledger; nil when the member keeps none.
+    private func ledger(_ agent: String) -> [CrewFinding]? {
         let charter = homeDirectory.appendingPathComponent(".claude/agents/\(agent).md")
         guard let text = try? String(contentsOf: charter, encoding: .utf8), text.contains(CrewFindings.fileName) else { return nil }
         let ledger = homeDirectory.appendingPathComponent(".claude/agent-memory/\(agent)/\(CrewFindings.fileName)")
-        return (try? String(contentsOf: ledger, encoding: .utf8)).map { CrewFindings.parse($0).count } ?? 0
+        return (try? String(contentsOf: ledger, encoding: .utf8)).map { CrewFindings.parse($0) } ?? []
     }
 }

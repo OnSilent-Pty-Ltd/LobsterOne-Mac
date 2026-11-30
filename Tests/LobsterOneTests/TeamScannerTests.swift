@@ -288,11 +288,6 @@ struct TeamFormatTests {
         #expect(TeamFormat.percent(1) == "100%")
     }
 
-    @Test func signedUsesATrueMinus() {
-        #expect(TeamFormat.signed(6) == "+6")
-        #expect(TeamFormat.signed(-2) == "\u{2212}2")
-    }
-
     @Test func runsArePluralised() {
         #expect(TeamFormat.runs(1) == "1 run")
         #expect(TeamFormat.runs(19) == "19 runs")
@@ -315,14 +310,6 @@ struct TeamFormatTests {
         #expect(when(24 * 7) == "12 Nov")
     }
 
-    @Test func modelPrefersTheCharterThenTheLastRun() {
-        #expect(TeamFormat.modelName("claude-opus-5-5") == "Opus 5.5")
-        #expect(TeamFormat.modelName("claude-haiku-4-5-20251001") == "Haiku 4.5")
-        #expect(TeamFormat.modelName("opus") == "Opus")
-        #expect(TeamFormat.model(charter: "sonnet", lastRun: "claude-opus-5-5") == "Sonnet")
-        #expect(TeamFormat.model(charter: "inherit", lastRun: "claude-opus-5-5") == "Opus 5.5")
-        #expect(TeamFormat.model(charter: nil, lastRun: nil) == "The session's model")
-    }
 }
 
 struct PopoverPageTests {

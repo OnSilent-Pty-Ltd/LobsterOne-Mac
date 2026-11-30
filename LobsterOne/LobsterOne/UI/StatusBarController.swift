@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
@@ -280,6 +281,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case crewCalendar
         case awsSettings
         case openURL(URL)
+        /// Opens a file a crew member named, in the editor for source code rather than the file's
+        /// own app, so a script or `.command` file is read, never run.
+        case openSource(URL)
     }
 
     /// Everything except Refresh closes the popover first, so windows and the browser
@@ -323,6 +327,14 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             Task { await teamMonitor.refresh() }
         case .awsSettings: onShowAWSSettings?()
         case .openURL(let url): NSWorkspace.shared.open(url)
+        case .openSource(let url):
+            let editor = NSWorkspace.shared.urlForApplication(toOpen: .sourceCode)
+                ?? NSWorkspace.shared.urlForApplication(toOpen: .plainText)
+            if let editor {
+                NSWorkspace.shared.open([url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
         case .banner:
             if clientPolicy.level == .soft, let url = clientPolicy.downloadUrl {
                 onPolicyDownload?(url)
