@@ -43,11 +43,18 @@ nonisolated struct WorktreeSnapshot: Equatable, Sendable {
         var id: String { root }
         var name: String { URL(fileURLWithPath: root).lastPathComponent }
         var trees: [Worktree]
+        /// Dependency folders in the main checkout that new worktrees could link to, and the ones they already do.
+        var shareable: [String] = []
+        var shared: [String] = []
     }
 
     let scannedAt: Date
     /// Those with at least one worktree, by name.
     var repositories: [Repository]
+    /// Guarded folders sessions ran in that were not looked at, since the person has not agreed yet; by name.
+    var unchecked: [String] = []
+    /// Guarded folders the person agreed to and macOS refuses; by name.
+    var blocked: [String] = []
 
     var trees: [Worktree] { repositories.flatMap(\.trees) }
     var merged: [Worktree] { trees.filter { $0.state == .merged } }
@@ -72,13 +79,21 @@ nonisolated enum WorktreeScanner {
     static let inUseWindow: TimeInterval = 3600
 
     static func scan(claudeDirectory: URL = TeamScanner.defaultClaudeDirectory, now: Date = Date(),
-                     git: WorktreeGit? = WorktreeGit.find()) -> WorktreeSnapshot {
+                     git: WorktreeGit? = WorktreeGit.find(), access: DiskAccess = .standard()) -> WorktreeSnapshot {
         let sessions = sessions(projects: claudeDirectory.appendingPathComponent("projects"), now: now)
-        let repositories = repositories(for: sessions.keys).compactMap { root -> WorktreeSnapshot.Repository? in
-            let trees = worktrees(in: root, sessions: sessions, now: now, git: git)
-            return trees.isEmpty ? nil : WorktreeSnapshot.Repository(root: root, trees: trees)
+        // Session folders are only compared as text here; a guarded one is not touched before the person agrees.
+        var guarded: [String] = []
+        for folder in sessions.keys.sorted() {
+            if let root = access.root(of: folder), !guarded.contains(root) { guarded.append(root) }
         }
-        return WorktreeSnapshot(scannedAt: now, repositories: repositories.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+        let blocked = access.allowed ? guarded.filter { DiskAccess.isBlocked($0) } : []
+        let repositories = repositories(for: sessions.keys, access: access).compactMap { root -> WorktreeSnapshot.Repository? in
+            let trees = worktrees(in: root, sessions: sessions, now: now, git: git)
+            return trees.isEmpty ? nil : WorktreeSnapshot.Repository(root: root, trees: trees, shareable: WorktreeSharing.candidates(in: root),
+                                                                     shared: WorktreeSharing.shared(in: root))
+        }
+        return WorktreeSnapshot(scannedAt: now, repositories: repositories.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
+                                unchecked: access.allowed ? [] : guarded.map(DiskAccess.name), blocked: blocked.map(DiskAccess.name))
     }
 
     // MARK: - Sessions
@@ -111,13 +126,8 @@ nonisolated enum WorktreeScanner {
     /// The `cwd` values in the first or last 64 KB of a transcript, in order, each once. Matched in
     /// the text, since a line can be longer than what is read; a quoted `"cwd"` inside another
     /// string is escaped there and does not match.
-    private static func workingFolders(in transcript: URL, fromEnd: Bool) -> [String] {
-        guard let handle = try? FileHandle(forReadingFrom: transcript) else { return [] }
-        defer { try? handle.close() }
-        let length = 65_536
-        if fromEnd, let end = try? handle.seekToEnd(), end > UInt64(length) { try? handle.seek(toOffset: end - UInt64(length)) }
-        else { try? handle.seek(toOffset: 0) }
-        let text = String(decoding: handle.readData(ofLength: length), as: UTF8.self)
+    static func workingFolders(in transcript: URL, fromEnd: Bool) -> [String] {
+        let text = read(transcript, fromEnd: fromEnd)
         var found: [String] = []
         for match in cwdPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let range = Range(match.range(at: 1), in: text),
@@ -128,11 +138,22 @@ nonisolated enum WorktreeScanner {
         return found
     }
 
+    /// The first or last 64 KB of a transcript, as text.
+    static func read(_ transcript: URL, fromEnd: Bool) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: transcript) else { return "" }
+        defer { try? handle.close() }
+        let length = 65_536
+        if fromEnd, let end = try? handle.seekToEnd(), end > UInt64(length) { try? handle.seek(toOffset: end - UInt64(length)) }
+        else { try? handle.seek(toOffset: 0) }
+        return String(decoding: handle.readData(ofLength: length), as: UTF8.self)
+    }
+
     // MARK: - Repositories
 
     /// The folders with a `.claude/worktrees` among: each session folder, the folders above it, and
-    /// the ones directly inside it (for a folder that holds several repositories).
-    static func repositories(for folders: some Sequence<String>, fileManager: FileManager = .default) -> [String] {
+    /// the ones directly inside it (for a folder that holds several repositories). A folder `access`
+    /// does not let through is neither listed nor asked about.
+    static func repositories(for folders: some Sequence<String>, access: DiskAccess = .open, fileManager: FileManager = .default) -> [String] {
         var candidates: Set<String> = []
         for folder in folders {
             if let range = folder.range(of: "/\(Self.folder)/") {
@@ -144,11 +165,12 @@ nonisolated enum WorktreeScanner {
                 candidates.insert(url.path)
                 url.deleteLastPathComponent()
             }
+            guard access.mayRead(folder) else { continue }
             for child in (try? fileManager.contentsOfDirectory(atPath: folder)) ?? [] where !child.hasPrefix(".") {
                 candidates.insert(folder + "/" + child)
             }
         }
-        return candidates.filter { isDirectory($0 + "/" + Self.folder, fileManager) }.sorted()
+        return candidates.filter { access.mayRead($0) && isDirectory($0 + "/" + Self.folder, fileManager) }.sorted()
     }
 
     // MARK: - Worktrees

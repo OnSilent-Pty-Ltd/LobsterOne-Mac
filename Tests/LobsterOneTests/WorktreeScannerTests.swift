@@ -280,4 +280,148 @@ private final class FakeRepository {
         }
         #expect(FileManager.default.fileExists(atPath: elsewhere))
     }
+
+    @Test func aFolderGitDoesNotKnowGoesToTheTrashNotAway() throws {
+        let repo = try FakeRepository()
+        let stray = "\(repo.root)/\(WorktreeScanner.folder)/stray"
+        try repo.write("maybe work\n", to: "notes.txt", in: stray)
+        let real = try repo.worktree("real")
+        let claude = URL(fileURLWithPath: repo.root + "/no-claude")
+        var trashed: [String] = []
+        let discard: (URL) throws -> Void = { trashed.append($0.path) }
+
+        // A real worktree is not trashed, and a stray one is not removed with git.
+        #expect(throws: WorktreeRemover.Failure.changed) {
+            try WorktreeRemover.trash(repo.state(real), claudeDirectory: claude, git: repo.git, discard: discard)
+        }
+        #expect(throws: WorktreeRemover.Failure.changed) {
+            try WorktreeRemover.remove(repo.state(stray), claudeDirectory: claude, git: repo.git)
+        }
+        #expect(trashed.isEmpty)
+        try WorktreeRemover.trash(repo.state(stray), claudeDirectory: claude, git: repo.git, discard: discard)
+        #expect(trashed == [stray])
+    }
+
+    @Test func onlyMergedWorktreesLeftForAWeekGoByThemselves() {
+        let now = Date()
+        func tree(_ name: String, _ state: Worktree.State, days: Double?) -> Worktree {
+            Worktree(path: "/repo/.claude/worktrees/\(name)", repository: "/repo", branch: name, state: state,
+                     lastUsed: days.map { now.addingTimeInterval(-$0 * 86_400) })
+        }
+        let trees = [tree("old-merged", .merged, days: 8), tree("new-merged", .merged, days: 2), tree("undated", .merged, days: nil),
+                     tree("old-unmerged", .unmerged, days: 30), tree("old-unsaved", .unsaved(["a"]), days: 30), tree("old-stray", .orphaned, days: 30)]
+        let snapshot = WorktreeSnapshot(scannedAt: now, repositories: [.init(root: "/repo", trees: trees)])
+        #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, now: now).map(\.name) == ["old-merged"])
+    }
+}
+
+@Suite struct DiskAccessTests {
+    @Test func guardedFoldersAreNotTouchedUntilAgreed() throws {
+        let fm = FileManager.default
+        let base = WorktreeScanner.resolved(fm.temporaryDirectory.appendingPathComponent("disk-access-\(UUID().uuidString)").path)
+        defer { try? fm.removeItem(atPath: base) }
+        for repo in ["Desktop/app", "Desktop/umbrella/one", "code/tool"] {
+            try fm.createDirectory(atPath: "\(base)/\(repo)/.claude/worktrees/x", withIntermediateDirectories: true)
+        }
+        let sessions = ["\(base)/Desktop/app/src", "\(base)/Desktop/umbrella", "\(base)/code/tool", base]
+        var access = DiskAccess(roots: ["\(base)/Desktop", "\(base)/Documents"], allowed: false)
+        #expect(access.root(of: "\(base)/Desktop") == "\(base)/Desktop")
+        #expect(access.root(of: "\(base)/Desktop/app/src") == "\(base)/Desktop")
+        #expect(access.root(of: "\(base)/Desktop-old/app") == nil)
+        #expect(!access.mayRead("\(base)/Desktop/app"))
+        #expect(access.mayRead("\(base)/code/tool"))
+        // A session in the home folder lists its children; the guarded one among them is still left alone.
+        #expect(WorktreeScanner.repositories(for: sessions, access: access) == ["\(base)/code/tool"])
+        access.allowed = true
+        #expect(WorktreeScanner.repositories(for: sessions, access: access)
+                == ["\(base)/Desktop/app", "\(base)/Desktop/umbrella/one", "\(base)/code/tool"])
+    }
+
+    @Test func theScanSaysWhichGuardedFoldersItLeftOut() throws {
+        let fm = FileManager.default
+        let base = WorktreeScanner.resolved(fm.temporaryDirectory.appendingPathComponent("disk-access-\(UUID().uuidString)").path)
+        defer { try? fm.removeItem(atPath: base) }
+        let claude = URL(fileURLWithPath: base + "/claude")
+        for (project, cwd) in [("a", "\(base)/Desktop/app"), ("b", "\(base)/Documents/site/src"), ("c", "\(base)/code/tool")] {
+            try fm.createDirectory(atPath: cwd + "/.claude/worktrees/stray", withIntermediateDirectories: true)
+            let file = claude.appendingPathComponent("projects/\(project)/s.jsonl")
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try #"{"type":"user","cwd":"\#(cwd)"}"#.write(to: file, atomically: true, encoding: .utf8)
+        }
+        var access = DiskAccess(roots: ["\(base)/Desktop", "\(base)/Documents", "\(base)/Downloads"], allowed: false)
+        let before = WorktreeScanner.scan(claudeDirectory: claude, git: nil, access: access)
+        #expect(before.repositories.map(\.name) == ["tool"])
+        #expect(before.unchecked == ["Desktop", "Documents"])
+        #expect(before.blocked.isEmpty)
+        access.allowed = true
+        let after = WorktreeScanner.scan(claudeDirectory: claude, git: nil, access: access)
+        #expect(after.repositories.map(\.name) == ["app", "src", "tool"])
+        #expect(after.unchecked.isEmpty)
+        #expect(after.blocked.isEmpty)
+    }
+
+    @Test func aBuildIsNotCalledOrphanedWhileItsFolderCannotBeRead() throws {
+        let fm = FileManager.default
+        let base = WorktreeScanner.resolved(fm.temporaryDirectory.appendingPathComponent("disk-access-\(UUID().uuidString)").path)
+        defer { try? fm.removeItem(atPath: base) }
+        let derived = base + "/DerivedData", old = Date().addingTimeInterval(-3 * 86_400)
+        try fm.createDirectory(atPath: base + "/Desktop", withIntermediateDirectories: true)
+        for (name, workspace) in [("Gone-aaaaaaaa", "\(base)/Desktop/gone/Gone.xcodeproj"), ("Away-bbbbbbbb", "\(base)/code/away/Away.xcodeproj")] {
+            try fm.createDirectory(atPath: "\(derived)/\(name)", withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["WorkspacePath": workspace], format: .xml, options: 0)
+                .write(to: URL(fileURLWithPath: "\(derived)/\(name)/info.plist"))
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: "\(derived)/\(name)")
+        }
+        var access = DiskAccess(roots: ["\(base)/Desktop"], allowed: false)
+        #expect(DiskScanner.builds(derivedData: derived, access: access).map(\.title) == ["Away"])
+        access.allowed = true
+        #expect(DiskScanner.builds(derivedData: derived, access: access).map(\.title) == ["Away", "Gone"])
+    }
+
+    @Test func foldersReadAsAPhrase() {
+        #expect(DiskAccess.list(["Desktop"]) == "Desktop")
+        #expect(DiskAccess.list(["Desktop", "Documents"]) == "Desktop and Documents")
+        #expect(DiskAccess.list(["Desktop", "Documents", "Downloads"]) == "Desktop, Documents and Downloads")
+        #expect(DiskAccess.name("/Users/me/Library/Mobile Documents") == "iCloud Drive")
+        #expect(DiskAccess.name("/Volumes") == "external disks")
+        #expect(!DiskAccess.isBlocked("/no/such/folder/\(UUID().uuidString)"))
+    }
+}
+
+@Suite struct WorktreeSharingTests {
+    @Test func sharingWritesTheSettingAndKeepsTheRestOfTheFile() throws {
+        let repo = try FakeRepository()
+        let fm = FileManager.default
+        for folder in ["node_modules/pkg", "api/node_modules/pkg", "api/src", ".venv/bin", "docs"] {
+            try fm.createDirectory(atPath: repo.root + "/" + folder, withIntermediateDirectories: true)
+        }
+        try fm.createSymbolicLink(atPath: repo.root + "/web", withDestinationPath: repo.root + "/api")
+        #expect(WorktreeSharing.candidates(in: repo.root) == [".venv", "node_modules", "api/node_modules"])
+
+        try repo.write(#"{"permissions": {"allow": ["Bash(ls)"]}, "worktree": {"baseRef": "head", "symlinkDirectories": ["vendor"]}}"#,
+                       to: WorktreeSharing.file, in: repo.root)
+        try WorktreeSharing.share(["node_modules", "api/node_modules"], in: repo.root, git: repo.git)
+        try WorktreeSharing.share(["node_modules"], in: repo.root, git: repo.git)
+        #expect(WorktreeSharing.shared(in: repo.root) == ["vendor", "node_modules", "api/node_modules"])
+        let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: repo.root + "/" + WorktreeSharing.file))) as? [String: Any])
+        #expect((json["permissions"] as? [String: [String]])?["allow"] == ["Bash(ls)"])
+        #expect((json["worktree"] as? [String: Any])?["baseRef"] as? String == "head")
+
+        try WorktreeSharing.stop(["node_modules", "api/node_modules"], in: repo.root)
+        #expect(WorktreeSharing.shared(in: repo.root) == ["vendor"])
+    }
+
+    @Test func aNewSettingsFileIsKeptOutOfGitAndABrokenOneIsLeftAlone() throws {
+        let repo = try FakeRepository()
+        try WorktreeSharing.share(["node_modules"], in: repo.root, git: repo.git)
+        #expect(WorktreeSharing.shared(in: repo.root) == ["node_modules"])
+        #expect(try repo.run("status", "--porcelain") == "")
+        try WorktreeSharing.stop(["node_modules"], in: repo.root)
+        #expect(try String(contentsOfFile: repo.root + "/" + WorktreeSharing.file, encoding: .utf8).filter { !$0.isWhitespace } == "{}")
+
+        let broken = "{ not json"
+        try repo.write(broken, to: WorktreeSharing.file, in: repo.root)
+        #expect(throws: WorktreeSharing.Failure.self) { try WorktreeSharing.share(["node_modules"], in: repo.root, git: repo.git) }
+        #expect(try String(contentsOfFile: repo.root + "/" + WorktreeSharing.file, encoding: .utf8) == broken)
+    }
 }

@@ -163,7 +163,7 @@ struct MenuPopoverView: View {
             spendCard(burn, now: now)
         }
 
-        WorktreesCard(monitor: controller.worktreeMonitor) { controller.perform(.worktrees) }
+        DiskCard(monitor: controller.diskMonitor) { controller.perform(.disk) }
             .padding(.horizontal, hPad)
 
         if !controller.sourceStatuses.isEmpty {
