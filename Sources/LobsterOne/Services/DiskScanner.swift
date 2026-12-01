@@ -1,9 +1,9 @@
 import Foundation
 
-/// Something an agent tool left on disk, other than a worktree: a session's scratch folder, or an
-/// installed version of the tool.
+/// Something an agent tool left on disk, other than a worktree: a session's scratch folder, an
+/// installed version of the tool, an Xcode build folder for a checkout that is gone, or a tool npx fetched.
 nonisolated struct DiskItem: Identifiable, Equatable, Sendable {
-    enum Kind: String, Sendable { case scratch, version }
+    enum Kind: String, Sendable { case scratch, version, build, npx }
 
     enum State: Equatable, Sendable {
         /// Nothing is using it, and what it holds can be made again.
@@ -15,9 +15,9 @@ nonisolated struct DiskItem: Identifiable, Equatable, Sendable {
     let path: String
     var id: String { path }
     let kind: Kind
-    /// A session's title, or a tool and its version.
+    /// A session's title, a tool and its version, a project's name, or the packages npx fetched.
     let title: String
-    /// The project a session ran in, or where a version is installed.
+    /// The project a session ran in, where a version is installed, or the checkout a build was for.
     let detail: String?
     let state: State
     let lastUsed: Date?
@@ -25,13 +25,16 @@ nonisolated struct DiskItem: Identifiable, Equatable, Sendable {
     var bytes: Int?
 }
 
-/// Finds scratch folders and old tool versions, and clears the ones nothing is using. Worktrees are
+/// Finds scratch folders, old tool versions, orphaned build folders and stale npx tools, and clears the ones nothing is using. Worktrees are
 /// `WorktreeScanner`'s. Reads names, dates and sizes only; nothing here is uploaded.
 ///
 /// - Scratch: `/private/tmp/claude-<uid>/<project>/<session>/`, where Claude Code sessions keep
 ///   temporary files. macOS empties it at restart; a Mac that is rarely restarted keeps it all.
 /// - Versions: `~/.local/share/claude/versions` (the command line tool) and
 ///   `~/Library/Application Support/Claude/claude-code` (the copy the desktop app runs).
+/// - Builds: `~/Library/Developer/Xcode/DerivedData`. Xcode keeps one folder per checkout path, so
+///   every worktree that was built leaves one. Only those whose checkout no longer exists are listed.
+/// - npx: `~/.npm/_npx`, where `npx` keeps each tool it ran: MCP servers and command line tools, mostly.
 nonisolated enum DiskScanner {
     /// A scratch folder counts as in use for this long after it or its session was last written to.
     static let scratchWindow: TimeInterval = 24 * 3600
@@ -166,17 +169,111 @@ nonisolated enum DiskScanner {
 
     /// The program file of every running process, with links followed.
     static func runningPrograms() -> [String] {
+        Set(ps("comm=").filter { $0.hasPrefix("/") }.map(WorktreeScanner.resolved)).sorted()
+    }
+
+    // MARK: - Builds
+
+    static var defaultDerivedData: String { NSHomeDirectory() + "/Library/Developer/Xcode/DerivedData" }
+
+    /// Xcode build folders whose project is no longer on disk. Folders for projects that still exist
+    /// are Xcode's working state and are not listed; neither is one with no record of its project.
+    static func builds(derivedData: String = defaultDerivedData, now: Date = Date(), fileManager: FileManager = .default) -> [DiskItem] {
+        children(of: derivedData, fileManager).compactMap { name -> DiskItem? in
+            let path = derivedData + "/" + name
+            guard isRealDirectory(path, fileManager),
+                  let data = fileManager.contents(atPath: path + "/info.plist"),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let workspace = plist["WorkspacePath"] as? String, workspace.hasPrefix("/"),
+                  !fileManager.fileExists(atPath: workspace), !isOnMissingVolume(workspace, fileManager) else { return nil }
+            let lastUsed = modified(path, fileManager)
+            // A build just made for a checkout that was then removed may still be linking.
+            let fresh = lastUsed.map { now.timeIntervalSince($0) < scratchWindow } ?? true
+            return DiskItem(path: path, kind: .build, title: projectTitle(name), detail: abbreviated(workspace),
+                            state: fresh ? .kept("In use") : .clearable, lastUsed: lastUsed)
+        }
+    }
+
+    /// A project on an external disk that is not plugged in is away, not gone.
+    static func isOnMissingVolume(_ path: String, _ fileManager: FileManager = .default) -> Bool {
+        let parts = path.split(separator: "/")
+        guard parts.count >= 2, parts[0] == "Volumes" else { return false }
+        return !fileManager.fileExists(atPath: "/Volumes/" + parts[1])
+    }
+
+    /// "LobsterOne-hggnsnmyhfyrypdqsbobuosemdph" reads as "LobsterOne".
+    static func projectTitle(_ folder: String) -> String {
+        guard let dash = folder.lastIndex(of: "-"), dash != folder.startIndex,
+              folder[folder.index(after: dash)...].allSatisfy(\.isLetter) else { return folder }
+        return String(folder[..<dash])
+    }
+
+    private static func abbreviated(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    // MARK: - npx
+
+    static var defaultNpxRoot: String { NSHomeDirectory() + "/.npm/_npx" }
+    /// A tool npx fetched counts as stale once nothing in it has changed for this long. npx fetches it again when asked.
+    static let npxWindow: TimeInterval = 30 * 24 * 3600
+
+    /// The tools `npx` has kept. Kept: any used in the last 30 days, and any a running command names.
+    static func npx(root: String = defaultNpxRoot, running: [String] = runningCommands(), now: Date = Date(),
+                    fileManager: FileManager = .default) -> [DiskItem] {
+        children(of: root, fileManager).compactMap { name -> DiskItem? in
+            let path = root + "/" + name
+            guard isRealDirectory(path, fileManager), fileManager.fileExists(atPath: path + "/package.json") else { return nil }
+            let lastUsed = [path, path + "/package.json", path + "/node_modules", path + "/node_modules/.package-lock.json"]
+                .compactMap { modified($0, fileManager) }.max()
+            let state: DiskItem.State =
+                running.contains(where: { $0.contains(path + "/") }) ? .kept("In use")
+                : lastUsed.map({ now.timeIntervalSince($0) < npxWindow }) ?? true ? .kept("Recent")
+                : .clearable
+            return DiskItem(path: path, kind: .npx, title: npxTitle(path + "/package.json", fileManager) ?? name, detail: nil,
+                            state: state, lastUsed: lastUsed)
+        }
+    }
+
+    /// The packages the entry was made for, from its package.json: "tsx", or "@scope/a, b".
+    private static func npxTitle(_ file: String, _ fileManager: FileManager) -> String? {
+        guard let data = fileManager.contents(atPath: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let names = (json["dependencies"] as? [String: Any])?.keys.sorted(), !names.isEmpty else { return nil }
+        return names.joined(separator: ", ")
+    }
+
+    /// The full command line of every running process.
+    static func runningCommands() -> [String] {
+        ps("command=")
+    }
+
+    private static func ps(_ column: String) -> [String] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-axo", "comm="]
+        process.arguments = ["-axo", column]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return [] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return Set(String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("/") }.map(WorktreeScanner.resolved)).sorted()
+        return String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// Where each kind is looked for. The defaults are the real places; tests pass their own.
+    struct Places: Equatable, Sendable {
+        var scratch = DiskScanner.defaultScratchRoot
+        var stores = DiskScanner.defaultStores()
+        var derivedData = DiskScanner.defaultDerivedData
+        var npx = DiskScanner.defaultNpxRoot
+    }
+
+    /// Everything but worktrees, in one pass.
+    static func scan(places: Places = Places(), claudeDirectory: URL = TeamScanner.defaultClaudeDirectory, now: Date = Date()) -> [DiskItem] {
+        scratch(root: places.scratch, claudeDirectory: claudeDirectory, now: now) + versions(stores: places.stores)
+            + builds(derivedData: places.derivedData, now: now) + npx(root: places.npx, now: now)
     }
 
     // MARK: - Clearing
@@ -187,21 +284,21 @@ nonisolated enum DiskScanner {
 
         var errorDescription: String? {
             switch self {
-            case .notKnown: "It is not where scratch folders or tool versions are kept."
+            case .notKnown: "It is not where the app looks for leftovers."
             case .changed: "It has come into use since it was checked."
             }
         }
     }
 
     /// Deletes one item for good, if a fresh look still calls it clearable. The look is the scanner's
-    /// own, so only a path it would list itself can go: a session's folder in the scratch root, or a
-    /// version in a store.
-    static func remove(_ item: DiskItem, scratchRoot: String = defaultScratchRoot, claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
-                       stores: [VersionStore] = defaultStores(), running: [String] = runningPrograms(), now: Date = Date(),
-                       fileManager: FileManager = .default) throws {
+    /// own, so only a path it would list itself can go.
+    static func remove(_ item: DiskItem, places: Places = Places(), claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
+                       running: [String]? = nil, now: Date = Date(), fileManager: FileManager = .default) throws {
         let fresh: [DiskItem] = switch item.kind {
-        case .scratch: scratch(root: scratchRoot, claudeDirectory: claudeDirectory, now: now, fileManager: fileManager)
-        case .version: versions(stores: stores, running: running, fileManager: fileManager)
+        case .scratch: scratch(root: places.scratch, claudeDirectory: claudeDirectory, now: now, fileManager: fileManager)
+        case .version: versions(stores: places.stores, running: running ?? runningPrograms(), fileManager: fileManager)
+        case .build: builds(derivedData: places.derivedData, now: now, fileManager: fileManager)
+        case .npx: npx(root: places.npx, running: running ?? runningCommands(), now: now, fileManager: fileManager)
         }
         guard let found = fresh.first(where: { $0.path == item.path }) else { throw Failure.notKnown }
         guard found.state == .clearable else { throw Failure.changed }

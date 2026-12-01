@@ -280,4 +280,75 @@ private final class FakeRepository {
         }
         #expect(FileManager.default.fileExists(atPath: elsewhere))
     }
+
+    @Test func aFolderGitDoesNotKnowGoesToTheTrashNotAway() throws {
+        let repo = try FakeRepository()
+        let stray = "\(repo.root)/\(WorktreeScanner.folder)/stray"
+        try repo.write("maybe work\n", to: "notes.txt", in: stray)
+        let real = try repo.worktree("real")
+        let claude = URL(fileURLWithPath: repo.root + "/no-claude")
+        var trashed: [String] = []
+        let discard: (URL) throws -> Void = { trashed.append($0.path) }
+
+        // A real worktree is not trashed, and a stray one is not removed with git.
+        #expect(throws: WorktreeRemover.Failure.changed) {
+            try WorktreeRemover.trash(repo.state(real), claudeDirectory: claude, git: repo.git, discard: discard)
+        }
+        #expect(throws: WorktreeRemover.Failure.changed) {
+            try WorktreeRemover.remove(repo.state(stray), claudeDirectory: claude, git: repo.git)
+        }
+        #expect(trashed.isEmpty)
+        try WorktreeRemover.trash(repo.state(stray), claudeDirectory: claude, git: repo.git, discard: discard)
+        #expect(trashed == [stray])
+    }
+
+    @Test func onlyMergedWorktreesLeftForAWeekGoByThemselves() {
+        let now = Date()
+        func tree(_ name: String, _ state: Worktree.State, days: Double?) -> Worktree {
+            Worktree(path: "/repo/.claude/worktrees/\(name)", repository: "/repo", branch: name, state: state,
+                     lastUsed: days.map { now.addingTimeInterval(-$0 * 86_400) })
+        }
+        let trees = [tree("old-merged", .merged, days: 8), tree("new-merged", .merged, days: 2), tree("undated", .merged, days: nil),
+                     tree("old-unmerged", .unmerged, days: 30), tree("old-unsaved", .unsaved(["a"]), days: 30), tree("old-stray", .orphaned, days: 30)]
+        let snapshot = WorktreeSnapshot(scannedAt: now, repositories: [.init(root: "/repo", trees: trees)])
+        #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, now: now).map(\.name) == ["old-merged"])
+    }
+}
+
+@Suite struct WorktreeSharingTests {
+    @Test func sharingWritesTheSettingAndKeepsTheRestOfTheFile() throws {
+        let repo = try FakeRepository()
+        let fm = FileManager.default
+        for folder in ["node_modules/pkg", "api/node_modules/pkg", "api/src", ".venv/bin", "docs"] {
+            try fm.createDirectory(atPath: repo.root + "/" + folder, withIntermediateDirectories: true)
+        }
+        try fm.createSymbolicLink(atPath: repo.root + "/web", withDestinationPath: repo.root + "/api")
+        #expect(WorktreeSharing.candidates(in: repo.root) == [".venv", "node_modules", "api/node_modules"])
+
+        try repo.write(#"{"permissions": {"allow": ["Bash(ls)"]}, "worktree": {"baseRef": "head", "symlinkDirectories": ["vendor"]}}"#,
+                       to: WorktreeSharing.file, in: repo.root)
+        try WorktreeSharing.share(["node_modules", "api/node_modules"], in: repo.root, git: repo.git)
+        try WorktreeSharing.share(["node_modules"], in: repo.root, git: repo.git)
+        #expect(WorktreeSharing.shared(in: repo.root) == ["vendor", "node_modules", "api/node_modules"])
+        let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: repo.root + "/" + WorktreeSharing.file))) as? [String: Any])
+        #expect((json["permissions"] as? [String: [String]])?["allow"] == ["Bash(ls)"])
+        #expect((json["worktree"] as? [String: Any])?["baseRef"] as? String == "head")
+
+        try WorktreeSharing.stop(["node_modules", "api/node_modules"], in: repo.root)
+        #expect(WorktreeSharing.shared(in: repo.root) == ["vendor"])
+    }
+
+    @Test func aNewSettingsFileIsKeptOutOfGitAndABrokenOneIsLeftAlone() throws {
+        let repo = try FakeRepository()
+        try WorktreeSharing.share(["node_modules"], in: repo.root, git: repo.git)
+        #expect(WorktreeSharing.shared(in: repo.root) == ["node_modules"])
+        #expect(try repo.run("status", "--porcelain") == "")
+        try WorktreeSharing.stop(["node_modules"], in: repo.root)
+        #expect(try String(contentsOfFile: repo.root + "/" + WorktreeSharing.file, encoding: .utf8).filter { !$0.isWhitespace } == "{}")
+
+        let broken = "{ not json"
+        try repo.write(broken, to: WorktreeSharing.file, in: repo.root)
+        #expect(throws: WorktreeSharing.Failure.self) { try WorktreeSharing.share(["node_modules"], in: repo.root, git: repo.git) }
+        #expect(try String(contentsOfFile: repo.root + "/" + WorktreeSharing.file, encoding: .utf8) == broken)
+    }
 }

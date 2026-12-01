@@ -2,14 +2,14 @@ import Combine
 import Foundation
 
 /// Holds what the Disk window shows: the worktrees (through `WorktreeMonitor`), scratch folders, old
-/// tool versions, and how much the session history takes. Scans off the main thread, sizes after.
+/// tool versions, orphaned build folders, stale npx tools, and how much the session history takes. Scans off the main thread, sizes after.
 @MainActor
 final class DiskMonitor: ObservableObject {
     /// The popover opening does not start a scan more often than this.
     static let minimumInterval: TimeInterval = 600
 
     let worktrees: WorktreeMonitor
-    /// Scratch folders and tool versions; nil until the first scan.
+    /// Everything but the worktrees; nil until the first scan.
     @Published private(set) var items: [DiskItem]?
     /// `~/.claude/projects`. Shown, never cleared: it is the person's record, and Claude Code expires it itself.
     @Published private(set) var historyBytes: Int?
@@ -20,8 +20,7 @@ final class DiskMonitor: ObservableObject {
     @Published private(set) var kept: [String] = []
 
     private let claudeDirectory: URL
-    private let scratchRoot: String
-    private let stores: [DiskScanner.VersionStore]
+    private let places: DiskScanner.Places
     private let now: () -> Date
     private var scannedAt: Date?
     /// Sizes by path, good while the item's last use has not moved.
@@ -29,13 +28,12 @@ final class DiskMonitor: ObservableObject {
     private var forwarding: AnyCancellable?
 
     init(worktrees: WorktreeMonitor? = nil, claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
-         scratchRoot: String = DiskScanner.defaultScratchRoot, stores: [DiskScanner.VersionStore] = DiskScanner.defaultStores(),
+         places: DiskScanner.Places = DiskScanner.Places(),
          now: @escaping () -> Date = Date.init) {
         let worktrees = worktrees ?? WorktreeMonitor()
         self.worktrees = worktrees
         self.claudeDirectory = claudeDirectory
-        self.scratchRoot = scratchRoot
-        self.stores = stores
+        self.places = places
         self.now = now
         // Views watch this one object; a change in the worktrees is a change here.
         forwarding = worktrees.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
@@ -59,7 +57,11 @@ final class DiskMonitor: ObservableObject {
         async let trees: Void = worktrees.refresh(ifOlderThan: maxAge)
         await refreshItems(ifOlderThan: maxAge)
         await trees
+        if isMeasured { DiskAlertNotifier.check(safeBytes: safeBytes) }
     }
+
+    /// What one press of "Clear everything safe" would free.
+    var safeBytes: Int { WorktreeSnapshot.bytes(worktrees.snapshot?.merged ?? []) + Self.bytes(clearable) }
 
     private func refreshItems(ifOlderThan maxAge: TimeInterval) async {
         guard !isRefreshing, clearing.isEmpty else { return }
@@ -67,9 +69,9 @@ final class DiskMonitor: ObservableObject {
         if let scannedAt, current.timeIntervalSince(scannedAt) < maxAge { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        let (claudeDirectory, scratchRoot, stores) = (claudeDirectory, scratchRoot, stores)
+        let (claudeDirectory, places) = (claudeDirectory, places)
         var fresh = await Task.detached(priority: .utility) {
-            DiskScanner.scratch(root: scratchRoot, claudeDirectory: claudeDirectory, now: current) + DiskScanner.versions(stores: stores)
+            DiskScanner.scan(places: places, claudeDirectory: claudeDirectory, now: current)
         }.value
         for index in fresh.indices {
             if let known = sizes[fresh[index].path], known.lastUsed == fresh[index].lastUsed { fresh[index].bytes = known.bytes }
@@ -91,12 +93,12 @@ final class DiskMonitor: ObservableObject {
         guard clearing.isEmpty, !chosen.isEmpty else { return }
         clearing = Set(chosen.map(\.path))
         kept = []
-        let (claudeDirectory, scratchRoot, stores, current) = (claudeDirectory, scratchRoot, stores, now())
+        let (claudeDirectory, places, current) = (claudeDirectory, places, now())
         var problems: [String] = []
         for item in chosen {
             let problem = await Task.detached(priority: .userInitiated) { () -> String? in
                 do {
-                    try DiskScanner.remove(item, scratchRoot: scratchRoot, claudeDirectory: claudeDirectory, stores: stores, now: current)
+                    try DiskScanner.remove(item, places: places, claudeDirectory: claudeDirectory, now: current)
                     return nil
                 } catch {
                     return error.localizedDescription
@@ -116,7 +118,7 @@ final class DiskMonitor: ObservableObject {
         await refreshItems(ifOlderThan: 0)
     }
 
-    /// Everything the window calls safe: merged worktrees, idle scratch folders, old versions.
+    /// Everything the window calls safe: merged worktrees and every clearable item.
     func clearSafe() async {
         let items = clearable
         await worktrees.remove(worktrees.snapshot?.merged ?? [])

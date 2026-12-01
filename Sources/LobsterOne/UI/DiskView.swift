@@ -6,6 +6,8 @@ nonisolated enum DiskFormat {
         switch kind {
         case .scratch: "Scratch folders"
         case .version: "Old tool versions"
+        case .build: "Xcode build folders"
+        case .npx: "Tools run with npx"
         }
     }
 
@@ -13,12 +15,20 @@ nonisolated enum DiskFormat {
         switch kind {
         case .scratch: "Temporary files a session made while working: test builds, screenshots, downloads. macOS clears them at restart."
         case .version: "Copies of Claude Code that an update left behind. The current one, and any that is running, stay."
+        case .build: "Xcode keeps a build folder for every checkout it has built, worktrees included. These are for checkouts that no longer exist."
+        case .npx: "MCP servers and command line tools that npx fetched and kept. One not used for 30 days is fetched again when it is next asked for."
         }
     }
 
     static func label(_ item: DiskItem) -> String {
         switch item.state {
-        case .clearable: item.kind == .scratch ? "Not in use" : "Old"
+        case .clearable:
+            switch item.kind {
+            case .scratch: "Not in use"
+            case .version: "Old"
+            case .build: "Project gone"
+            case .npx: "Not used lately"
+            }
         case .kept(let why): why
         }
     }
@@ -27,6 +37,18 @@ nonisolated enum DiskFormat {
         switch kind {
         case .scratch: count == 1 ? "1 scratch folder" : "\(count) scratch folders"
         case .version: count == 1 ? "1 old version" : "\(count) old versions"
+        case .build: count == 1 ? "1 build folder" : "\(count) build folders"
+        case .npx: count == 1 ? "1 tool" : "\(count) tools"
+        }
+    }
+
+    /// Said under the question before clearing.
+    static func reassurance(_ kind: DiskItem.Kind) -> String {
+        switch kind {
+        case .scratch: "Temporary files only. The sessions and their history stay."
+        case .version: "The current version, and any that is running, stay."
+        case .build: "Xcode builds again from the source if the project ever comes back."
+        case .npx: "npx fetches a tool again the next time it is asked for."
         }
     }
 
@@ -129,7 +151,7 @@ struct DiskCard: View {
             WorktreeBar(merged: totals.safe, other: totals.look, inUse: totals.kept)
                 .padding(.top, 10)
             HStack(spacing: 8) {
-                Text("Worktrees, scratch, old versions")
+                Text("Worktrees, builds, scratch, old tools")
                     .font(BrandFonts.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
                     .lineLimit(1)
@@ -181,6 +203,7 @@ struct DiskView: View {
     @ObservedObject var monitor: DiskMonitor
     @State var page: Page = .overview
     @State private var confirming = false
+    @AppStorage(DiskAlert.enabledKey) private var alertEnabled = false
 
     var body: some View {
         switch page {
@@ -212,9 +235,21 @@ struct DiskView: View {
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
                     itemsRow(.version, symbol: "square.stack.3d.up")
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    itemsRow(.build, symbol: "hammer")
+                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    itemsRow(.npx, symbol: "shippingbox")
+                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
                     historyRow
                 }
                 .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
+                Toggle("Tell me when more than \(WorktreeFormat.size(DiskAlert.threshold)) is safe to clear", isOn: $alertEnabled)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(BrandFonts.sans(13))
+                    .padding(.horizontal, 4)
+                    .onChange(of: alertEnabled) { _, on in
+                        if on { DiskAlertNotifier.requestPermission() }
+                    }
             }
             .padding(.horizontal, 22)
             .padding(.top, 6)
@@ -280,6 +315,8 @@ struct DiskView: View {
             switch kind {
             case .scratch: "\(items.count) from sessions \u{00B7} \(clearable.count) not in use"
             case .version: "Claude Code keeps \(items.count) \u{00B7} \(clearable.count) not current"
+            case .build: items.count == 1 ? "1 for a checkout that is gone" : "\(items.count) for checkouts that are gone"
+            case .npx: "\(items.count) kept \u{00B7} \(clearable.count) not used for 30 days"
             }
         }
         return row(symbol: symbol, title: DiskFormat.title(kind), detail: detail,
@@ -343,7 +380,7 @@ struct DiskView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Clear everything safe and free \(WorktreeFormat.size(totals.safe))?")
                         .font(BrandFonts.sans(13.5, weight: .semibold))
-                    Text("Merged worktrees, scratch folders not in use, and old versions. Branches and session history stay.")
+                    Text("Merged worktrees and everything marked safe in each list. Branches and session history stay.")
                         .font(BrandFonts.sans(12.5))
                         .foregroundStyle(PopoverPalette.secondary)
                 }
@@ -477,7 +514,7 @@ struct DiskItemsView: View {
 
     private func chip(_ item: DiskItem) -> some View {
         let clearable = item.state == .clearable
-        let busy = item.state == .kept("In use") || item.state == .kept("Current")
+        let busy = item.state != .clearable && item.state != .kept("Unknown")
         return Text(DiskFormat.label(item))
             .font(BrandFonts.sans(11.5, weight: .medium))
             .lineLimit(1)
@@ -517,8 +554,7 @@ struct DiskItemsView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(question).font(BrandFonts.sans(13.5, weight: .semibold))
-                    Text(kind == .scratch ? "Temporary files only. The sessions and their history stay."
-                         : "The current version, and any that is running, stay.")
+                    Text(DiskFormat.reassurance(kind))
                         .font(BrandFonts.sans(12.5))
                         .foregroundStyle(PopoverPalette.secondary)
                 }

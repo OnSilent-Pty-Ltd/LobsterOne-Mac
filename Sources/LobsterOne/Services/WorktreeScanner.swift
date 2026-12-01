@@ -43,6 +43,9 @@ nonisolated struct WorktreeSnapshot: Equatable, Sendable {
         var id: String { root }
         var name: String { URL(fileURLWithPath: root).lastPathComponent }
         var trees: [Worktree]
+        /// Dependency folders in the main checkout that new worktrees could link to, and the ones they already do.
+        var shareable: [String] = []
+        var shared: [String] = []
     }
 
     let scannedAt: Date
@@ -76,7 +79,8 @@ nonisolated enum WorktreeScanner {
         let sessions = sessions(projects: claudeDirectory.appendingPathComponent("projects"), now: now)
         let repositories = repositories(for: sessions.keys).compactMap { root -> WorktreeSnapshot.Repository? in
             let trees = worktrees(in: root, sessions: sessions, now: now, git: git)
-            return trees.isEmpty ? nil : WorktreeSnapshot.Repository(root: root, trees: trees)
+            return trees.isEmpty ? nil : WorktreeSnapshot.Repository(root: root, trees: trees, shareable: WorktreeSharing.candidates(in: root),
+                                                                     shared: WorktreeSharing.shared(in: root))
         }
         return WorktreeSnapshot(scannedAt: now, repositories: repositories.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
     }

@@ -7,6 +7,10 @@ private final class FakeDisk {
     let base: String
     var scratch: String { base + "/tmp/claude-501" }
     var claude: URL { URL(fileURLWithPath: base + "/claude") }
+    /// Every place inside the throwaway folder, so a test can never reach the real ones.
+    var places: DiskScanner.Places {
+        DiskScanner.Places(scratch: scratch, stores: [], derivedData: base + "/DerivedData", npx: base + "/npx")
+    }
     private let fm = FileManager.default
 
     init() throws {
@@ -90,12 +94,12 @@ private final class FakeDisk {
         let idle = try disk.session(used: old)
         let other = try disk.session(used: old)
         let items = disk.scan(now: now)
-        try DiskScanner.remove(try #require(items.first { $0.path == idle }), scratchRoot: disk.scratch, claudeDirectory: disk.claude, now: now)
+        try DiskScanner.remove(try #require(items.first { $0.path == idle }), places: disk.places, claudeDirectory: disk.claude, now: now)
         #expect(!FileManager.default.fileExists(atPath: idle))
         // The other came back into use after the scan.
         try disk.write("new\n", to: other + "/scratchpad/new.txt")
         #expect(throws: DiskScanner.Failure.changed) {
-            try DiskScanner.remove(try #require(items.first { $0.path == other }), scratchRoot: disk.scratch, claudeDirectory: disk.claude, now: now)
+            try DiskScanner.remove(try #require(items.first { $0.path == other }), places: disk.places, claudeDirectory: disk.claude, now: now)
         }
         #expect(FileManager.default.fileExists(atPath: other + "/scratchpad/out.txt"))
     }
@@ -105,11 +109,11 @@ private final class FakeDisk {
         try disk.write("keep\n", to: disk.base + "/documents/thesis.txt", modified: old)
         let outside = DiskItem(path: disk.base + "/documents", kind: .scratch, title: "x", detail: nil, state: .clearable, lastUsed: old)
         #expect(throws: DiskScanner.Failure.notKnown) {
-            try DiskScanner.remove(outside, scratchRoot: disk.scratch, claudeDirectory: disk.claude, now: now)
+            try DiskScanner.remove(outside, places: disk.places, claudeDirectory: disk.claude, now: now)
         }
         let project = DiskItem(path: disk.scratch, kind: .scratch, title: "x", detail: nil, state: .clearable, lastUsed: old)
         #expect(throws: DiskScanner.Failure.notKnown) {
-            try DiskScanner.remove(project, scratchRoot: disk.scratch, claudeDirectory: disk.claude, now: now)
+            try DiskScanner.remove(project, places: disk.places, claudeDirectory: disk.claude, now: now)
         }
         #expect(FileManager.default.fileExists(atPath: disk.base + "/documents/thesis.txt"))
     }
@@ -123,19 +127,91 @@ private final class FakeDisk {
         let stores = [DiskScanner.VersionStore(folder: cli, label: "Command line", current: disk.base + "/claude"),
                       DiskScanner.VersionStore(folder: app, label: "Desktop app", current: nil)]
         let running = ["\(app)/2.1.7/abc/claude.app/Contents/MacOS/claude"]
+        var places = disk.places
+        places.stores = stores
         let items = DiskScanner.versions(stores: stores, running: running)
         #expect(items.map(\.title) == ["Claude Code 2.1.2", "Claude Code 2.1.9", "Claude Code 2.1.10",
                                        "Claude Code 2.1.5", "Claude Code 2.1.7", "Claude Code 2.1.8"])
         #expect(items.map(\.state) == [.clearable, .kept("Current"), .kept("Current"), .clearable, .kept("In use"), .kept("Current")])
 
-        try DiskScanner.remove(items[0], stores: stores, running: running)
+        try DiskScanner.remove(items[0], places: places, running: running)
         #expect(!FileManager.default.fileExists(atPath: "\(cli)/2.1.2"))
-        #expect(throws: DiskScanner.Failure.changed) { try DiskScanner.remove(items[4], stores: stores, running: running) }
+        #expect(throws: DiskScanner.Failure.changed) { try DiskScanner.remove(items[4], places: places, running: running) }
         // It was old when scanned, and has been started since.
         #expect(throws: DiskScanner.Failure.changed) {
-            try DiskScanner.remove(items[3], stores: stores, running: ["\(app)/2.1.5/abc/claude.app/Contents/MacOS/claude"])
+            try DiskScanner.remove(items[3], places: places, running: ["\(app)/2.1.5/abc/claude.app/Contents/MacOS/claude"])
         }
         #expect(FileManager.default.fileExists(atPath: "\(app)/2.1.5"))
+    }
+
+    @Test func buildFoldersAreListedOnlyWhenTheirProjectIsGone() throws {
+        let disk = try FakeDisk()
+        let derived = disk.places.derivedData
+        func build(_ name: String, workspace: String?, used: Date) throws {
+            try disk.write("o\n", to: "\(derived)/\(name)/Build/app.o", modified: used)
+            if let workspace {
+                let plist = try PropertyListSerialization.data(fromPropertyList: ["WorkspacePath": workspace], format: .xml, options: 0)
+                try plist.write(to: URL(fileURLWithPath: "\(derived)/\(name)/info.plist"))
+            }
+            try disk.age("\(derived)/\(name)", used)
+        }
+        try disk.write("project\n", to: disk.base + "/app/App.xcodeproj/project.pbxproj")
+        try build("App-abcdefgh", workspace: disk.base + "/app/App.xcodeproj", used: old)
+        try build("App-zyxwvuts", workspace: disk.base + "/app/.claude/worktrees/gone/App.xcodeproj", used: old)
+        try build("Fresh-qqqqqqqq", workspace: disk.base + "/removed/Fresh.xcodeproj", used: now.addingTimeInterval(-60))
+        try build("NoRecord-pppppppp", workspace: nil, used: old)
+        try build("ModuleCache.noindex", workspace: nil, used: old)
+        let items = DiskScanner.builds(derivedData: derived, now: now)
+        #expect(items.map(\.title) == ["App", "Fresh"])
+        #expect(items.map(\.state) == [.clearable, .kept("In use")])
+        #expect(items[0].detail?.hasSuffix("/app/.claude/worktrees/gone/App.xcodeproj") == true)
+
+        try DiskScanner.remove(items[0], places: disk.places, now: now)
+        #expect(!FileManager.default.fileExists(atPath: "\(derived)/App-zyxwvuts"))
+        // The build of a project that is still there is not the scanner's to list, so not its to clear.
+        let live = DiskItem(path: "\(derived)/App-abcdefgh", kind: .build, title: "App", detail: nil, state: .clearable, lastUsed: old)
+        #expect(throws: DiskScanner.Failure.notKnown) { try DiskScanner.remove(live, places: disk.places, now: now) }
+        #expect(FileManager.default.fileExists(atPath: "\(derived)/App-abcdefgh/Build/app.o"))
+        #expect(DiskScanner.projectTitle("Robocog---Mac-fioeszqhbcklfoeqblzegqsytosw") == "Robocog---Mac")
+        #expect(DiskScanner.isOnMissingVolume("/Volumes/No Such Disk \(UUID().uuidString)/app/App.xcodeproj"))
+        #expect(!DiskScanner.isOnMissingVolume(disk.base + "/app/App.xcodeproj"))
+    }
+
+    @Test func npxToolsGoStaleAfterAMonthUnlessRunning() throws {
+        let disk = try FakeDisk()
+        let root = disk.places.npx
+        func tool(_ hash: String, packages: [String], used: Date) throws {
+            let deps = packages.map { "\"\($0)\": \"^1.0.0\"" }.joined(separator: ", ")
+            try disk.write("module.exports = 1\n", to: "\(root)/\(hash)/node_modules/\(packages[0])/index.js", modified: used)
+            try disk.write("{ \"dependencies\": { \(deps) } }", to: "\(root)/\(hash)/package.json", modified: used)
+            for path in ["\(root)/\(hash)/node_modules", "\(root)/\(hash)"] { try disk.age(path, used) }
+        }
+        let stale = now.addingTimeInterval(-60 * 86_400)
+        try tool("aaa", packages: ["tsx"], used: stale)
+        try tool("bbb", packages: ["@scope/server", "zod"], used: stale)
+        try tool("ccc", packages: ["recent-tool"], used: now.addingTimeInterval(-86_400))
+        try disk.write("x\n", to: "\(root)/not-a-tool/readme.txt", modified: stale)
+        let running = ["node \(root)/bbb/node_modules/.bin/server --stdio"]
+        let items = DiskScanner.npx(root: root, running: running, now: now)
+        #expect(items.map(\.title) == ["tsx", "@scope/server, zod", "recent-tool"])
+        #expect(items.map(\.state) == [.clearable, .kept("In use"), .kept("Recent")])
+
+        try DiskScanner.remove(items[0], places: disk.places, running: running, now: now)
+        #expect(!FileManager.default.fileExists(atPath: "\(root)/aaa"))
+        // Clearable when scanned, then started.
+        let started = DiskItem(path: "\(root)/bbb", kind: .npx, title: "x", detail: nil, state: .clearable, lastUsed: stale)
+        #expect(throws: DiskScanner.Failure.changed) { try DiskScanner.remove(started, places: disk.places, running: running, now: now) }
+        #expect(FileManager.default.fileExists(atPath: "\(root)/bbb/package.json"))
+    }
+
+    @Test func theDiskAlertFiresOncePerPileUp() {
+        let over = DiskAlert.threshold + 1, under = DiskAlert.threshold - 1
+        #expect(DiskAlert.decide(safeBytes: over, enabled: true, notified: false) == (true, true))
+        #expect(DiskAlert.decide(safeBytes: over, enabled: true, notified: true) == (false, true))
+        // Cleared, so the next pile-up is news again.
+        #expect(DiskAlert.decide(safeBytes: under, enabled: true, notified: true) == (false, false))
+        // Switched off: silent, and turning it on later still tells about what is already there.
+        #expect(DiskAlert.decide(safeBytes: over, enabled: false, notified: false) == (false, false))
     }
 
     @Test func versionsCompareByNumber() {

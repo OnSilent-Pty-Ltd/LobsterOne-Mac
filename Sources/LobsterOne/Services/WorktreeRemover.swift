@@ -26,13 +26,7 @@ nonisolated enum WorktreeRemover {
     static func remove(_ tree: Worktree, leaving batch: Set<String> = [], claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
                        now: Date = Date(), git: WorktreeGit, fileManager: FileManager = .default) throws {
         let root = tree.repository
-        let folder = root + "/" + WorktreeScanner.folder
-        // The path is the scanner's, but it is checked again here: a direct child of the worktrees
-        // folder, and the same place once links are followed.
-        guard URL(fileURLWithPath: tree.path).deletingLastPathComponent().path == folder,
-              WorktreeScanner.resolved(tree.path) == WorktreeScanner.resolved(folder) + "/" + tree.name else {
-            throw Failure.notAWorktree
-        }
+        let folder = try checkedFolder(of: tree)
         // Minutes may have passed since the scan the person is looking at.
         let sessions = WorktreeScanner.sessions(projects: claudeDirectory.appendingPathComponent("projects"), now: now)
         let fresh = WorktreeScanner.classify(tree.path, repository: root, sessions: sessions, now: now, git: git)
@@ -48,6 +42,31 @@ nonisolated enum WorktreeRemover {
             throw Failure.git("")
         }
         guard removed.ok else { throw Failure.git(removed.line) }
+    }
+
+    /// Moves a folder git does not know to the Trash. Git cannot say whether it holds unsaved work,
+    /// so it is not deleted: it stays in the Trash until the person empties it. Never part of a batch.
+    static func trash(_ tree: Worktree, claudeDirectory: URL = TeamScanner.defaultClaudeDirectory, now: Date = Date(),
+                      git: WorktreeGit?, fileManager: FileManager = .default,
+                      discard: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
+        let folder = try checkedFolder(of: tree)
+        let sessions = WorktreeScanner.sessions(projects: claudeDirectory.appendingPathComponent("projects"), now: now)
+        let fresh = WorktreeScanner.classify(tree.path, repository: tree.repository, sessions: sessions, now: now, git: git)
+        let busy = sessions.contains { ($0.key == tree.path || $0.key.hasPrefix(tree.path + "/")) && now.timeIntervalSince($0.value) < WorktreeScanner.inUseWindow }
+        guard fresh.state == .orphaned, !busy else { throw Failure.changed }
+        if let user = dependent(on: tree.path, in: folder, besides: [tree.path], fileManager) { throw Failure.shared(user) }
+        try discard(URL(fileURLWithPath: tree.path))
+    }
+
+    /// The worktrees folder the path sits in. The path is the scanner's, but it is checked again
+    /// here: a direct child of that folder, and the same place once links are followed.
+    private static func checkedFolder(of tree: Worktree) throws -> String {
+        let folder = tree.repository + "/" + WorktreeScanner.folder
+        guard URL(fileURLWithPath: tree.path).deletingLastPathComponent().path == folder,
+              WorktreeScanner.resolved(tree.path) == WorktreeScanner.resolved(folder) + "/" + tree.name else {
+            throw Failure.notAWorktree
+        }
+        return folder
     }
 
     /// Drops git's records of worktrees whose folders are gone.

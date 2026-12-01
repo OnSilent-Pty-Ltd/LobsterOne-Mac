@@ -26,7 +26,7 @@ nonisolated enum WorktreeFormat {
         case .unsaved(let files):
             let shown = files.prefix(3).joined(separator: ", ")
             return files.count > 3 ? "\(shown) and \(files.count - 3) more" : shown
-        case .orphaned: return "A folder git does not list as a worktree. Open it to decide."
+        case .orphaned: return "A folder git does not list as a worktree, so the app cannot check it for unsaved work."
         case .unchecked(let reason): return reason
         case .merged, .unmerged, .inUse: return nil
         }
@@ -99,6 +99,7 @@ struct WorktreesView: View {
     @ObservedObject var monitor: WorktreeMonitor
     /// Leads back to the Disk window's first page.
     var back: (() -> Void)?
+    @AppStorage(WorktreeMonitor.autoRemoveKey) private var autoRemove = false
     /// What the person has asked to remove and not yet confirmed.
     @State private var pending: [Worktree] = []
     @State private var collapsed: Set<String> = []
@@ -134,6 +135,13 @@ struct WorktreesView: View {
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+            Toggle("Remove merged worktrees by themselves, a week after their last use", isOn: $autoRemove)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(BrandFonts.sans(13))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 26)
+                .padding(.top, 12)
             footer
                 .padding(.horizontal, 22)
                 .padding(.vertical, 14)
@@ -193,7 +201,7 @@ struct WorktreesView: View {
 
     private var keptNotice: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(monitor.kept.count == 1 ? "1 worktree was kept" : "\(monitor.kept.count) worktrees were kept")
+            Text("Left as it was")
                 .font(BrandFonts.sans(13, weight: .semibold))
             ForEach(monitor.kept, id: \.self) { line in
                 Text(line).font(BrandFonts.sans(12.5)).fixedSize(horizontal: false, vertical: true)
@@ -235,6 +243,10 @@ struct WorktreesView: View {
             .buttonStyle(.plain)
             .help(repository.root)
             .accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open, !repository.shareable.isEmpty {
+                Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                sharing(repository)
+            }
             if open {
                 ForEach(shown) { tree in
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
@@ -255,6 +267,24 @@ struct WorktreesView: View {
             }
         }
         .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// The offer to stop each new worktree installing its own dependencies, or the way back.
+    private func sharing(_ repository: WorktreeSnapshot.Repository) -> some View {
+        let on = repository.shareable.allSatisfy(repository.shared.contains)
+        let folders = repository.shareable.joined(separator: ", ")
+        return HStack(spacing: 10) {
+            Text(on ? "New worktrees link to the main checkout's \(folders)."
+                 : "Each new worktree installs its own \(folders). They can link to the main checkout's instead.")
+                .font(BrandFonts.sans(12.5))
+                .foregroundStyle(PopoverPalette.secondary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            link(on ? "Stop" : "Share") { Task { await monitor.setSharing(!on, in: repository) } }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .help("Sets Claude Code's worktree.symlinkDirectories in this repository's .claude/settings.local.json. A worktree on a branch with other dependencies sees the main checkout's install until it runs its own.")
     }
 
     private func repositorySummary(_ repository: WorktreeSnapshot.Repository) -> String {
@@ -284,8 +314,8 @@ struct WorktreesView: View {
                 Text(tree.bytes.map(WorktreeFormat.size) ?? "\u{2026}")
                     .frame(width: 72, alignment: .trailing)
                 // In a stack of its own: a row with no action must keep the column.
-                HStack(spacing: 0) { action(tree) }
-                    .frame(width: 76, alignment: .trailing)
+                HStack(spacing: 12) { action(tree) }
+                    .frame(width: 100, alignment: .trailing)
             }
             .font(BrandFonts.sans(13))
             if let note = WorktreeFormat.note(tree.state) {
@@ -329,6 +359,11 @@ struct WorktreesView: View {
         } else if tree.state != .inUse {
             link("Show") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }
                 .help("Show the folder in Finder")
+            if tree.state == .orphaned {
+                link("Trash") { pending = [tree] }
+                    .disabled(!monitor.removing.isEmpty)
+                    .help("Move the folder to the Trash")
+            }
         }
     }
 
@@ -357,7 +392,7 @@ struct WorktreesView: View {
                 Spacer()
                 pill("Cancel", filled: false) { pending = [] }
                     .keyboardShortcut(.cancelAction)
-                pill("Remove", filled: true) {
+                pill(pending.first?.state == .orphaned ? "Move to Trash" : "Remove", filled: true) {
                     let trees = pending
                     pending = []
                     Task { await monitor.remove(trees) }
@@ -393,11 +428,15 @@ struct WorktreesView: View {
     private var question: String {
         let measured = pending.allSatisfy { $0.bytes != nil }
         let freeing = measured ? " and free \(WorktreeFormat.size(WorktreeSnapshot.bytes(pending)))" : ""
+        if pending.count == 1, let tree = pending.first, tree.state == .orphaned { return "Move \(tree.name) to the Trash?" }
         if pending.count == 1, let tree = pending.first { return "Remove \(tree.name)\(freeing)?" }
         return "Remove \(WorktreeFormat.count(pending.count))\(freeing)?"
     }
 
     private var reassurance: String {
+        if pending.count == 1, pending.first?.state == .orphaned {
+            return "Git has no record of it, so it is not checked for unsaved work. It stays in the Trash until you empty it."
+        }
         if pending.count == 1, let tree = pending.first, tree.state == .unmerged {
             return tree.branch.map { "Its commits stay on \($0)." } ?? "Its commits stay in the repository."
         }
