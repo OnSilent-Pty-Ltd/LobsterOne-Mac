@@ -163,14 +163,10 @@ struct DiskSharingPane: View {
                 DiskEmpty(art: .branches, title: monitor.snapshot == nil ? "Looking" : "Nothing to share",
                           text: "A repository shows up here once it has worktrees and installed dependencies of its own.")
             } else {
-                HStack(spacing: 0) {
-                    picture(shared: false, title: "Apart", text: "Each worktree installs its own copy.")
-                    Rectangle().fill(PopoverPalette.divider).frame(width: 1, height: 96)
-                    picture(shared: true, title: "Shared", text: "Worktrees link to the main checkout's.")
+                HStack(alignment: .top, spacing: 12) {
+                    SharingPicture(shared: false, bytes: example(repositories))
+                    SharingPicture(shared: true, bytes: example(repositories))
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 18)
-                .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
 
                 VStack(alignment: .leading, spacing: 8) {
                     DiskSectionTitle(text: "Your repositories")
@@ -192,13 +188,9 @@ struct DiskSharingPane: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private func picture(shared: Bool, title: String, text: String) -> some View {
-        VStack(spacing: 6) {
-            SharingDiagram(shared: shared)
-            Text(title).font(DiskFont.sans(13.5, weight: .semibold))
-            Text(text).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary)
-        }
-        .frame(maxWidth: .infinity)
+    /// A real size for the picture: what one of these repositories' dependencies take.
+    private func example(_ repositories: [WorktreeSnapshot.Repository]) -> Int? {
+        repositories.compactMap(\.shareableBytes).filter { $0 > 0 }.max()
     }
 
     private func row(_ repository: WorktreeSnapshot.Repository) -> some View {
@@ -261,5 +253,69 @@ struct DiskHistoryPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, 60)
         }
+    }
+}
+
+/// Sharing shown with the things themselves: a main checkout and two worktrees, and what each
+/// holds. Without sharing, every one has a full copy of the dependencies; with it, the worktrees
+/// hold a link to the main checkout's, which takes no space. The total underneath is the point.
+struct SharingPicture: View {
+    let shared: Bool
+    /// What one copy takes, when a repository's has been measured.
+    let bytes: Int?
+
+    var body: some View {
+        let copies = shared ? 1 : 3
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(shared ? "With sharing" : "Without sharing")
+                .font(DiskFont.sans(13.5, weight: .semibold))
+                .padding(.bottom, 10)
+            folder("Main", linked: false)
+            folder("Worktree 1", linked: shared)
+            folder("Worktree 2", linked: shared)
+            Rectangle().fill(PopoverPalette.divider).frame(height: 1).padding(.vertical, 10)
+            HStack {
+                Text(copies == 1 ? "1 copy" : "\(copies) copies")
+                Spacer()
+                if let bytes { Text(WorktreeFormat.size(bytes * copies)).fontWeight(.semibold) }
+            }
+            .font(DiskFont.sans(13))
+            .foregroundStyle(shared ? PopoverPalette.successText : PopoverPalette.text)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A folder and the dependencies inside it: a solid block for a real copy, an outline with an
+    /// arrow for a link to the main checkout's.
+    private func folder(_ name: String, linked: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "folder")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(PopoverPalette.secondary)
+                .frame(width: 18)
+            Text(name).font(DiskFont.sans(13)).lineLimit(1).fixedSize()
+            Spacer(minLength: 6)
+            HStack(spacing: 5) {
+                Image(systemName: linked ? "arrow.turn.left.up" : "shippingbox.fill").font(.system(size: 9, weight: .bold))
+                Text(linked ? "link to Main" : bytes.map(WorktreeFormat.size) ?? "own copy")
+                    .font(DiskFont.sans(11.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(linked ? PopoverPalette.brandText : PopoverPalette.onBrand)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background {
+                if linked {
+                    Capsule().strokeBorder(PopoverPalette.brand, style: StrokeStyle(lineWidth: 1.2, dash: [3, 2.5]))
+                } else {
+                    Capsule().fill(PopoverPalette.brand)
+                }
+            }
+        }
+        .frame(height: 34)
     }
 }

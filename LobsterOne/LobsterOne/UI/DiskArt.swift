@@ -38,41 +38,6 @@ struct DiskArt: View {
         cache[name] = image
         return image
     }
-
-    /// The three things every drawing is made of.
-    struct Pen {
-        var context: GraphicsContext
-        let ink = GraphicsContext.Shading.color(PopoverPalette.text)
-        let soft = GraphicsContext.Shading.color(PopoverPalette.lineStrong)
-        let accent = GraphicsContext.Shading.color(PopoverPalette.brand)
-        let paper = GraphicsContext.Shading.color(PopoverPalette.background)
-        let style = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
-
-        func line(_ points: CGPoint..., soft: Bool = false) {
-            var path = Path()
-            path.addLines(points)
-            context.stroke(path, with: soft ? self.soft : ink, style: style)
-        }
-
-        func stroke(_ path: Path, soft: Bool = false) {
-            context.stroke(path, with: soft ? self.soft : ink, style: style)
-        }
-
-        /// A shape that hides what is behind it, then gets its outline.
-        func solid(_ path: Path, accent filled: Bool = false) {
-            context.fill(path, with: filled ? accent : paper)
-            context.stroke(path, with: ink, style: style)
-        }
-
-        func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, radius: CGFloat = 5) -> Path {
-            Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: radius)
-        }
-
-        func circle(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> Path {
-            Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
-        }
-    }
-
 }
 
 /// A page's quiet state: a drawing, a line and a sentence, centred in the space the list would take.
@@ -95,34 +60,5 @@ struct DiskEmpty: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, 60)
-    }
-}
-
-/// Sharing as a picture: the main checkout and three worktrees. Apart, each holds its own copy;
-/// shared, the worktrees are empty frames on a line to the first.
-struct SharingDiagram: View {
-    let shared: Bool
-
-    var body: some View {
-        Canvas { context, size in
-            let scale = size.width / 200
-            context.scaleBy(x: scale, y: scale)
-            let pen = DiskArt.Pen(context: context)
-            if shared {
-                pen.line(CGPoint(x: 38, y: 30), CGPoint(x: 176, y: 30))
-            }
-            pen.solid(pen.rect(10, 14, 32, 32, radius: 6), accent: true)
-            for x in [78.0, 118.0, 158.0] {
-                let box = pen.rect(x, 18, 24, 24, radius: 5)
-                if shared {
-                    pen.solid(box)
-                } else {
-                    context.fill(box, with: .color(PopoverPalette.bar))
-                    pen.stroke(box)
-                }
-            }
-        }
-        .frame(width: 200, height: 60)
-        .accessibilityHidden(true)
     }
 }
