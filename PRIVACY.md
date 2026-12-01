@@ -55,6 +55,7 @@ Once an hour the app fetches `releases.lobsterone.ai/mac/appcast.xml` to look fo
 - **AWS cost figures**, as above.
 - **The debug log** keeps its last 300 lines in memory for Settings → About → Diagnostics, and writes every line to `~/Library/Logs/LobsterOne/debug.log` (up to about 6 MB across three rotating files) so older problems can still be traced. It records what the app fetched and whether it worked, never whole tokens or keys: anything that looks like one is replaced with `[redacted]` before it is written. Nothing in it is sent anywhere unless you copy it out yourself.
 - **Worktrees.** To list the checkouts agents left in `.claude/worktrees`, the app takes the folders your Claude Code sessions ran in from `~/.claude/projects/`, then runs `git` there to see whether each worktree has unsaved files and whether its branch is already in the main branch. Nothing is fetched and nothing is sent. Git is run with hooks and `core.fsmonitor` switched off, and not at all in a repository whose own config names a program git would run (a filter, a diff or merge driver).
+- **Disk.** To show what coding agents have left behind, the app reads names, dates and sizes in Claude Code's scratch folders (`/private/tmp/claude-<your user id>/`), its installed versions (`~/.local/share/claude/versions` and `~/Library/Application Support/Claude/claude-code`), and the size of `~/.claude/projects`. It reads a session's title from its transcript to name its scratch folder, and the list of running programs to see which version is in use. None of it is sent.
 - **The scan cache** in `~/Library/Caches/LobsterOne/`. It records how far each session file has been read, so lines aren't sent twice.
 
 ## What the app changes on your Mac
@@ -68,7 +69,9 @@ Each file it edits gets a `.lobsterone-backup` copy first, where noted.
 | `~/.codex/hooks.json` (backup), `~/.vibe/hooks.toml` (backup) | Sound-cue hooks that run `afplay` | When you turn on sounds |
 | `~/.lobsterone/config.json` | A copy of the telemetry settings, used to repair them | Setup |
 | `~/.claude/agents/` and `~/.claude/agent-memory/` | Agent files for crew you hire. Only files the app wrote are ever changed or removed | When you hire or let go of crew |
-| `.claude/worktrees/` in your repositories | Removes a worktree folder with `git worktree remove`, never with `--force`, so git refuses one that has unsaved files. An untracked `node_modules`, `.venv` or `venv` in it is deleted first. The branch is kept | Only when you press Remove in the Worktrees window |
+| `.claude/worktrees/` in your repositories | Removes a worktree folder with `git worktree remove`, never with `--force`, so git refuses one that has unsaved files. An untracked `node_modules`, `.venv` or `venv` in it is deleted first. The branch is kept | Only when you press Remove or Clear in the Disk window |
+| `/private/tmp/claude-<your user id>/` | Deletes the scratch folder of a session that has not written for a day | Only when you press Clear in the Disk window |
+| `~/.local/share/claude/versions`, `~/Library/Application Support/Claude/claude-code` | Deletes a version of Claude Code that is not the current one, not the newest, and not running | Only when you press Clear in the Disk window |
 | `~/.zshrc`, `~/.bashrc`, `~/.zprofile`, `~/.bash_profile` | Comments out old telemetry lines | Only when you choose that fix in Diagnostics |
 
 ## Stopping it

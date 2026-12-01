@@ -111,13 +111,8 @@ nonisolated enum WorktreeScanner {
     /// The `cwd` values in the first or last 64 KB of a transcript, in order, each once. Matched in
     /// the text, since a line can be longer than what is read; a quoted `"cwd"` inside another
     /// string is escaped there and does not match.
-    private static func workingFolders(in transcript: URL, fromEnd: Bool) -> [String] {
-        guard let handle = try? FileHandle(forReadingFrom: transcript) else { return [] }
-        defer { try? handle.close() }
-        let length = 65_536
-        if fromEnd, let end = try? handle.seekToEnd(), end > UInt64(length) { try? handle.seek(toOffset: end - UInt64(length)) }
-        else { try? handle.seek(toOffset: 0) }
-        let text = String(decoding: handle.readData(ofLength: length), as: UTF8.self)
+    static func workingFolders(in transcript: URL, fromEnd: Bool) -> [String] {
+        let text = read(transcript, fromEnd: fromEnd)
         var found: [String] = []
         for match in cwdPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let range = Range(match.range(at: 1), in: text),
@@ -126,6 +121,16 @@ nonisolated enum WorktreeScanner {
             found.append(cwd)
         }
         return found
+    }
+
+    /// The first or last 64 KB of a transcript, as text.
+    static func read(_ transcript: URL, fromEnd: Bool) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: transcript) else { return "" }
+        defer { try? handle.close() }
+        let length = 65_536
+        if fromEnd, let end = try? handle.seekToEnd(), end > UInt64(length) { try? handle.seek(toOffset: end - UInt64(length)) }
+        else { try? handle.seek(toOffset: 0) }
+        return String(decoding: handle.readData(ofLength: length), as: UTF8.self)
     }
 
     // MARK: - Repositories

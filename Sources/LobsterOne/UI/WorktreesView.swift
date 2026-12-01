@@ -66,7 +66,7 @@ nonisolated enum WorktreeFormat {
 }
 
 /// Merged, the rest, and in use, as shares of the space the worktrees take.
-private struct WorktreeBar: View {
+struct WorktreeBar: View {
     let merged: Int
     let other: Int
     let inUse: Int
@@ -89,98 +89,16 @@ private struct WorktreeBar: View {
     }
 }
 
-private extension WorktreeSnapshot {
+extension WorktreeSnapshot {
     var inUse: [Worktree] { trees.filter { $0.state == .inUse } }
     var other: [Worktree] { trees.filter { $0.state != .merged && $0.state != .inUse } }
 }
 
-/// The popover's card: how much disk the worktrees take, and the way into the window. Hidden until there is one.
-struct WorktreesCard: View {
-    @ObservedObject var monitor: WorktreeMonitor
-    let open: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        if let snapshot = monitor.snapshot, !snapshot.trees.isEmpty {
-            Button(action: open) { card(snapshot) }
-                .buttonStyle(.plain)
-                .onHover { hovering = $0 }
-                .help("See the checkouts your agents left behind, and remove the ones already merged")
-        }
-    }
-
-    private func card(_ snapshot: WorktreeSnapshot) -> some View {
-        let merged = snapshot.merged
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Worktrees")
-                    .font(BrandFonts.sans(14))
-                    .foregroundStyle(PopoverPalette.secondary)
-                Spacer(minLength: 0)
-                Text(snapshot.isMeasured ? WorktreeFormat.size(WorktreeSnapshot.bytes(snapshot.trees)) : "Measuring\u{2026}")
-                    .font(BrandFonts.sans(snapshot.isMeasured ? 25 : 14, weight: snapshot.isMeasured ? .semibold : .regular))
-                    .foregroundStyle(snapshot.isMeasured ? PopoverPalette.text : PopoverPalette.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            WorktreeBar(merged: WorktreeSnapshot.bytes(merged), other: WorktreeSnapshot.bytes(snapshot.other),
-                        inUse: WorktreeSnapshot.bytes(snapshot.inUse))
-                .padding(.top, 10)
-            HStack(spacing: 8) {
-                Text(summary(snapshot, merged: merged.count))
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
-                Text(merged.isEmpty ? "Review" : snapshot.isMeasured ? "Free \(WorktreeFormat.size(WorktreeSnapshot.bytes(merged)))" : "Review")
-                    .font(BrandFonts.sans(12.5, weight: .semibold))
-                    .foregroundStyle(PopoverPalette.brandText)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.top, 8)
-        }
-        .padding(14)
-        .background(hovering ? PopoverPalette.cardHover : PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
-        .contentShape(RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-    }
-
-    private func summary(_ snapshot: WorktreeSnapshot, merged: Int) -> String {
-        let repos = snapshot.repositories.count
-        let place = repos == 1 ? "1 repo" : "\(repos) repos"
-        return "\(snapshot.trees.count) in \(place) \u{00B7} \(merged) merged"
-    }
-}
-
-/// The Worktrees window: every checkout agents left behind, by repository, with what removing each would cost.
-@MainActor
-final class WorktreesWindow {
-    static let shared = WorktreesWindow()
-    private var window: NSWindow?
-
-    func show(monitor: WorktreeMonitor) {
-        window?.close()
-        let host = NSHostingController(rootView: WorktreesView(monitor: monitor))
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Worktrees"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        Task { await monitor.refresh(ifOlderThan: 60) }
-    }
-}
-
+/// The Disk window's worktrees page: every checkout agents left behind, by repository, with what removing each would cost.
 struct WorktreesView: View {
     @ObservedObject var monitor: WorktreeMonitor
+    /// Leads back to the Disk window's first page.
+    var back: (() -> Void)?
     /// What the person has asked to remove and not yet confirmed.
     @State private var pending: [Worktree] = []
     @State private var collapsed: Set<String> = []
@@ -228,6 +146,7 @@ struct WorktreesView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 1) {
+            if let back { DiskBackLink(action: back).padding(.bottom, 6) }
             Text("Worktrees")
                 .font(BrandFonts.sans(20, weight: .bold))
                 .tracking(-0.03 * 20)
@@ -364,7 +283,8 @@ struct WorktreesView: View {
                     .frame(width: 76, alignment: .trailing)
                 Text(tree.bytes.map(WorktreeFormat.size) ?? "\u{2026}")
                     .frame(width: 72, alignment: .trailing)
-                action(tree)
+                // In a stack of its own: a row with no action must keep the column.
+                HStack(spacing: 0) { action(tree) }
                     .frame(width: 76, alignment: .trailing)
             }
             .font(BrandFonts.sans(13))
