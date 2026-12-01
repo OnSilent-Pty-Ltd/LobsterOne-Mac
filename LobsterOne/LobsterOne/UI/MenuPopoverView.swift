@@ -163,6 +163,9 @@ struct MenuPopoverView: View {
             spendCard(burn, now: now)
         }
 
+        WorktreesCard(monitor: controller.worktreeMonitor) { controller.perform(.worktrees) }
+            .padding(.horizontal, hPad)
+
         if !controller.sourceStatuses.isEmpty {
             toolChips
         }

@@ -25,6 +25,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     let teamMonitor = TeamMonitor()
     /// The crew's calendar: jobs set for a day and time, and what came of each.
     let calendarMonitor = CrewCalendarMonitor()
+    /// The checkouts agents left behind, for the popover's Worktrees card and its window.
+    let worktreeMonitor = WorktreeMonitor()
     private var crewWatcher: CrewWatcher?
     private var crewSubscriptions: Set<AnyCancellable> = []
     /// Shows a dot in the menu bar while a crew member needs attention.
@@ -57,6 +59,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         updateDisplay()
         buildMenu()
         startCrew()
+        Task { await worktreeMonitor.refresh() }
     }
 
     /// Watches the crew's files and keeps the menu bar in step, while the Team page is switched on.
@@ -219,6 +222,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
                 Task { await teamMonitor.menuOpened() }
             }
         }
+        Task { await worktreeMonitor.menuOpened() }
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -279,6 +283,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case crewDigest
         /// Opens the crew's calendar.
         case crewCalendar
+        /// Opens the Worktrees window.
+        case worktrees
         case awsSettings
         case openURL(URL)
         /// Opens a file a crew member named, in the editor for source code rather than the file's
@@ -318,6 +324,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             CrewDigestWindow.shared.show(monitor: teamMonitor)
         case .crewCalendar:
             CrewCalendarWindow.shared.show(calendar: calendarMonitor, team: teamMonitor)
+        case .worktrees:
+            WorktreesWindow.shared.show(monitor: worktreeMonitor)
         case .removeCrew(let name):
             do {
                 try CrewInstaller().remove(agentNamed: name)
