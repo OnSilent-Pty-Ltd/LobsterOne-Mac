@@ -173,6 +173,17 @@ final class DiskWindow {
 
 // MARK: - Shared pieces
 
+/// The Disk window's type: the brand face, a step larger than the popover's, since this is a
+/// window people read at arm's length and not a glance at the menu bar. One place to change it.
+@MainActor
+enum DiskFont {
+    static let scale: CGFloat = 1.14
+
+    static func sans(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        BrandFonts.sans((size * scale * 2).rounded() / 2, weight: weight)
+    }
+}
+
 /// A question asked before anything is deleted, shown in the middle of a dimmed window so it
 /// cannot be missed. `run` is what Yes does.
 struct DiskQuestion: Identifiable {
@@ -204,11 +215,11 @@ struct DiskPill: View {
         Button(action: action) {
             HStack(spacing: 7) {
                 if busy { DiskSpinner().colorScheme(filled ? .dark : .light) }
-                Text(title).font(BrandFonts.sans(13, weight: .semibold))
+                Text(title).font(DiskFont.sans(13, weight: .semibold))
             }
             .foregroundStyle(filled ? PopoverPalette.onBrand : PopoverPalette.text)
-            .padding(.horizontal, 16)
-            .frame(height: 34)
+            .padding(.horizontal, 18)
+            .frame(height: 38)
             .background(filled ? (hovering ? PopoverPalette.primaryHover : PopoverPalette.brand)
                                : (hovering ? PopoverPalette.cardHover : PopoverPalette.card), in: Capsule())
             .opacity(enabled ? 1 : 0.55)
@@ -232,7 +243,7 @@ struct DiskLink: View {
         } else {
             Button(action: action) {
                 Text(title)
-                    .font(BrandFonts.sans(13, weight: .semibold))
+                    .font(DiskFont.sans(13, weight: .semibold))
                     .foregroundStyle(PopoverPalette.brandText)
                     .contentShape(Rectangle())
             }
@@ -256,11 +267,11 @@ struct DiskChip: View {
         }
         HStack(spacing: 4) {
             if tick { LineGlyph(data: HorizonGlyphs.check, size: 10, lineWidth: 2.6) }
-            Text(text).font(BrandFonts.sans(11.5, weight: .medium)).lineLimit(1)
+            Text(text).font(DiskFont.sans(11.5, weight: .medium)).lineLimit(1)
         }
         .foregroundStyle(ink)
-        .padding(.horizontal, 8)
-        .frame(height: 20)
+        .padding(.horizontal, 9)
+        .frame(height: 23)
         .background(ground, in: Capsule())
     }
 }
@@ -275,10 +286,10 @@ struct DiskPaneHeader<Trailing: View>: View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(BrandFonts.sans(22, weight: .bold))
+                    .font(DiskFont.sans(22, weight: .bold))
                     .tracking(-0.03 * 22)
                 Text(about)
-                    .font(BrandFonts.sans(13.5))
+                    .font(DiskFont.sans(13.5))
                     .foregroundStyle(PopoverPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -295,7 +306,7 @@ struct DiskSectionTitle: View {
 
     var body: some View {
         Text(text)
-            .font(BrandFonts.sans(12, weight: .semibold))
+            .font(DiskFont.sans(12, weight: .semibold))
             .foregroundStyle(PopoverPalette.secondary)
             .padding(.leading, 2)
     }
@@ -309,8 +320,8 @@ struct DiskTile: View {
         Image(systemName: symbol)
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(PopoverPalette.secondary)
-            .frame(width: 32, height: 32)
-            .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 9))
+            .frame(width: 36, height: 36)
+            .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -327,7 +338,7 @@ struct DiskView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 222)
+            sidebar.frame(width: 244)
             Rectangle().fill(PopoverPalette.divider).frame(width: 1)
             VStack(alignment: .leading, spacing: 16) {
                 banners
@@ -341,7 +352,7 @@ struct DiskView: View {
         .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
-        .font(BrandFonts.sans(14))
+        .font(DiskFont.sans(14))
         .overlay { if let question { dialog(question) } }
         .animation(.easeOut(duration: 0.15), value: question?.id)
     }
@@ -406,7 +417,7 @@ struct DiskView: View {
                 .help("Check again")
                 .accessibilityLabel("Check again")
             }
-            .font(BrandFonts.sans(12))
+            .font(DiskFont.sans(12))
             .foregroundStyle(PopoverPalette.secondary)
             .padding(.leading, 10)
         }
@@ -419,7 +430,7 @@ struct DiskView: View {
 
     private func group(_ title: String) -> some View {
         Text(title)
-            .font(BrandFonts.sans(11.5, weight: .semibold))
+            .font(DiskFont.sans(11.5, weight: .semibold))
             .foregroundStyle(PopoverPalette.secondary)
             .padding(.horizontal, 10)
             .padding(.top, 18)
@@ -436,27 +447,27 @@ struct DiskView: View {
                     .foregroundStyle(selected ? PopoverPalette.brandText : PopoverPalette.secondary)
                     .frame(width: 18)
                 Text(title)
-                    .font(BrandFonts.sans(13.5, weight: selected ? .semibold : .regular))
+                    .font(DiskFont.sans(13.5, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if flag {
                     Circle().fill(PopoverPalette.warningText).frame(width: 6, height: 6)
                 } else if let free, free > 0 {
                     Text(WorktreeFormat.size(free))
-                        .font(BrandFonts.sans(12, weight: .medium))
+                        .font(DiskFont.sans(12, weight: .medium))
                         .foregroundStyle(PopoverPalette.brandText)
                         .lineLimit(1)
                         .fixedSize()
                 } else if let note {
                     Text(note)
-                        .font(BrandFonts.sans(12))
+                        .font(DiskFont.sans(12))
                         .foregroundStyle(PopoverPalette.secondary)
                         .lineLimit(1)
                         .fixedSize()
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 34)
+            .frame(height: 38)
             .background(selected ? PopoverPalette.background : .clear, in: RoundedRectangle(cornerRadius: 9))
             .contentShape(RoundedRectangle(cornerRadius: 9))
         }
@@ -491,10 +502,10 @@ struct DiskView: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 LineGlyph(data: HorizonGlyphs.check, size: 13, lineWidth: 2.6)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(notice.text).font(BrandFonts.sans(13.5, weight: .semibold))
+                    Text(notice.text).font(DiskFont.sans(13.5, weight: .semibold))
                     if notice.trashedBytes > 0 {
                         Text("It still takes \(WorktreeFormat.size(notice.trashedBytes)) until you empty the Trash.")
-                            .font(BrandFonts.sans(12.5))
+                            .font(DiskFont.sans(12.5))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -523,9 +534,9 @@ struct DiskView: View {
         if !kept.isEmpty, !monitor.isWorking {
             VStack(alignment: .leading, spacing: 3) {
                 Text(kept.count == 1 ? "1 was left as it was" : "\(kept.count) were left as they were")
-                    .font(BrandFonts.sans(13, weight: .semibold))
+                    .font(DiskFont.sans(13, weight: .semibold))
                 ForEach(kept, id: \.self) { line in
-                    Text(line).font(BrandFonts.sans(12.5)).fixedSize(horizontal: false, vertical: true)
+                    Text(line).font(DiskFont.sans(12.5)).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .foregroundStyle(PopoverPalette.warningText)
@@ -550,12 +561,12 @@ struct DiskView: View {
                     .frame(width: 42, height: 42)
                     .background(PopoverPalette.blush, in: Circle())
                 Text(question.title)
-                    .font(BrandFonts.sans(17, weight: .bold))
+                    .font(DiskFont.sans(17, weight: .bold))
                     .tracking(-0.02 * 17)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 14)
                 Text(question.message)
-                    .font(BrandFonts.sans(13.5))
+                    .font(DiskFont.sans(13.5))
                     .foregroundStyle(PopoverPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
@@ -572,7 +583,7 @@ struct DiskView: View {
                 .padding(.top, 22)
             }
             .padding(22)
-            .frame(width: 420)
+            .frame(width: 460)
             .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(PopoverPalette.border))
             .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
@@ -591,10 +602,10 @@ struct DiskView: View {
             HStack(alignment: .center, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(!totals.measured ? "Adding it up" : totals.safe > 0 ? "Safe to clear" : "Nothing to clear")
-                        .font(BrandFonts.sans(13.5))
+                        .font(DiskFont.sans(13.5))
                         .foregroundStyle(PopoverPalette.secondary)
                     Text(!totals.measured ? "\u{2026}" : totals.safe > 0 ? WorktreeFormat.size(totals.safe) : "All clear")
-                        .font(BrandFonts.sans(44, weight: .semibold))
+                        .font(DiskFont.sans(44, weight: .semibold))
                         .tracking(-0.03 * 44)
                     if totals.measured, totals.safe > 0 {
                         DiskPill(title: monitor.isWorking ? "Clearing" : "Clear it all", filled: true, busy: monitor.isWorking) {
@@ -654,7 +665,7 @@ struct DiskView: View {
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
                 Text("\(title) \(WorktreeFormat.size(bytes))")
-                    .font(BrandFonts.sans(12.5))
+                    .font(DiskFont.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
             }
         }
@@ -665,11 +676,11 @@ struct DiskView: View {
         Button(action: open) {
             HStack(spacing: 12) {
                 DiskTile(symbol: symbol)
-                Text(title).font(BrandFonts.sans(14, weight: .medium))
+                Text(title).font(DiskFont.sans(14, weight: .medium))
                 Spacer(minLength: 8)
                 if let trailing {
                     Text(trailing)
-                        .font(BrandFonts.sans(13.5))
+                        .font(DiskFont.sans(13.5))
                         .foregroundStyle(warn ? PopoverPalette.warningText : PopoverPalette.secondary)
                 } else {
                     DiskSpinner()
@@ -679,7 +690,7 @@ struct DiskView: View {
                     .foregroundStyle(PopoverPalette.secondary)
             }
             .padding(.horizontal, 14)
-            .frame(height: 54)
+            .frame(height: 62)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -715,7 +726,7 @@ struct DiskItemsPane: View {
             }
             if monitor.items == nil {
                 HStack(spacing: 8) { DiskSpinner(); Text("Looking\u{2026}") }
-                    .font(BrandFonts.sans(13.5))
+                    .font(DiskFont.sans(13.5))
                     .foregroundStyle(PopoverPalette.secondary)
             } else if items.isEmpty {
                 DiskEmpty(art: DiskFormat.art(kind), title: "Nothing here", text: "When there is something to clear, it is listed on this page.")
@@ -751,8 +762,8 @@ struct DiskItemsPane: View {
         let detail = [item.detail, item.lastUsed.map { TeamFormat.when($0, now: Date()) }].compactMap { $0 }.joined(separator: " \u{00B7} ")
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(BrandFonts.sans(13.5, weight: .medium)).lineLimit(1)
-                Text(detail).font(BrandFonts.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1).truncationMode(.middle)
+                Text(item.title).font(DiskFont.sans(13.5, weight: .medium)).lineLimit(1)
+                Text(detail).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1).truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !clearable {
@@ -761,7 +772,7 @@ struct DiskItemsPane: View {
             Group {
                 if let bytes = item.bytes { Text(WorktreeFormat.size(bytes)) } else { DiskSpinner() }
             }
-            .frame(width: 74, alignment: .trailing)
+            .frame(width: 86, alignment: .trailing)
             // In a stack of its own: a row with no action must keep the column.
             HStack(spacing: 0) {
                 if clearable {
@@ -771,11 +782,11 @@ struct DiskItemsPane: View {
                     DiskLink(title: "Show") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) }
                 }
             }
-            .frame(width: 48, alignment: .trailing)
+            .frame(width: 54, alignment: .trailing)
         }
-        .font(BrandFonts.sans(13))
+        .font(DiskFont.sans(13))
         .padding(.horizontal, 14)
-        .frame(height: 54)
+        .frame(height: 62)
         .opacity(monitor.clearing.contains(item.path) ? 0.55 : 1)
         .help(item.path)
     }
@@ -785,22 +796,22 @@ struct DiskItemsPane: View {
         let small = all.filter { $0.state == .clearable }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(all.count) small ones").font(BrandFonts.sans(13.5, weight: .medium))
+                Text("\(all.count) small ones").font(DiskFont.sans(13.5, weight: .medium))
                 DiskLink(title: folded ? "Show them" : "Hide them") { showingSmall.toggle() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(WorktreeFormat.size(DiskMonitor.bytes(all)))
-                .frame(width: 74, alignment: .trailing)
+                .frame(width: 86, alignment: .trailing)
             HStack(spacing: 0) {
                 if !small.isEmpty {
                     DiskLink(title: "Clear", busy: folded && small.contains { monitor.clearing.contains($0.path) }) { askToClear(small) }
                         .disabled(monitor.isWorking)
                 }
             }
-            .frame(width: 48, alignment: .trailing)
+            .frame(width: 54, alignment: .trailing)
         }
-        .font(BrandFonts.sans(13))
+        .font(DiskFont.sans(13))
         .padding(.horizontal, 14)
-        .frame(height: 54)
+        .frame(height: 62)
     }
 }

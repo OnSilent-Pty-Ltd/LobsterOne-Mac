@@ -114,7 +114,7 @@ struct WorktreesPane: View {
         let snapshot = monitor.snapshot
         let merged = snapshot?.merged ?? []
         return VStack(alignment: .leading, spacing: 16) {
-            DiskPaneHeader(title: "Worktrees", about: "Checkouts your agents left behind. Branches always stay.") {
+            DiskPaneHeader(title: "Worktrees", about: "Checkouts your agents left behind.") {
                 if !merged.isEmpty {
                     let measured = merged.allSatisfy { $0.bytes != nil }
                     DiskPill(title: disk.isWorking ? "Removing" : "Remove merged" + (measured ? " \u{00B7} \(WorktreeFormat.size(WorktreeSnapshot.bytes(merged)))" : ""),
@@ -145,7 +145,7 @@ struct WorktreesPane: View {
                 }
             } else {
                 HStack(spacing: 8) { DiskSpinner(); Text("Looking for worktrees\u{2026}") }
-                    .font(BrandFonts.sans(13.5))
+                    .font(DiskFont.sans(13.5))
                     .foregroundStyle(PopoverPalette.secondary)
             }
         }
@@ -163,10 +163,10 @@ struct WorktreesPane: View {
             DiskArt(kind: .branches, width: 170)
                 .padding(.bottom, 16)
             Text("Check \(list)?")
-                .font(BrandFonts.sans(18, weight: .bold))
+                .font(DiskFont.sans(18, weight: .bold))
                 .tracking(-0.02 * 18)
             Text("Your agents worked in repositories there. Their worktrees are inside.")
-                .font(BrandFonts.sans(13.5))
+                .font(DiskFont.sans(13.5))
                 .foregroundStyle(PopoverPalette.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 4)
@@ -190,7 +190,7 @@ struct WorktreesPane: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(PopoverPalette.brandText)
                 .frame(width: 20)
-            Text(text).font(BrandFonts.sans(13.5))
+            Text(text).font(DiskFont.sans(13.5))
         }
     }
 
@@ -198,13 +198,13 @@ struct WorktreesPane: View {
     private func unchecked(_ folders: [String]) -> some View {
         HStack(spacing: 12) {
             Text("\(DiskAccess.list(folders)) \(folders.count == 1 ? "has" : "have") not been checked.")
-                .font(BrandFonts.sans(13.5, weight: .medium))
+                .font(DiskFont.sans(13.5, weight: .medium))
             Spacer(minLength: 8)
             DiskPill(title: monitor.isRefreshing ? "Checking" : "Check", busy: monitor.isRefreshing) { Task { await disk.allowAccess() } }
         }
         .padding(.leading, 14)
         .padding(.trailing, 8)
-        .frame(height: 50)
+        .frame(height: 56)
         .background(PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 14))
         .help("macOS will ask you to confirm, once for each folder.")
     }
@@ -212,14 +212,14 @@ struct WorktreesPane: View {
     private func blocked(_ folders: [String]) -> some View {
         HStack(spacing: 12) {
             Text("macOS is not letting LobsterOne look in \(DiskAccess.list(folders)).")
-                .font(BrandFonts.sans(13.5, weight: .medium))
+                .font(DiskFont.sans(13.5, weight: .medium))
                 .foregroundStyle(PopoverPalette.warningText)
             Spacer(minLength: 8)
             DiskPill(title: "Open Settings") { NSWorkspace.shared.open(DiskAccess.settingsURL) }
         }
         .padding(.leading, 14)
         .padding(.trailing, 8)
-        .frame(height: 50)
+        .frame(height: 56)
         .background(PopoverPalette.warningBackground, in: RoundedRectangle(cornerRadius: 14))
         .help("Allow it under Privacy & Security, Files and Folders.")
     }
@@ -241,14 +241,14 @@ struct WorktreesPane: View {
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .foregroundStyle(PopoverPalette.secondary)
                         .frame(width: 12)
-                    Text(repository.name).font(BrandFonts.sans(14, weight: .semibold))
+                    Text(repository.name).font(DiskFont.sans(14, weight: .semibold))
                     Spacer()
                     Text(summary(repository))
-                        .font(BrandFonts.sans(13))
+                        .font(DiskFont.sans(13))
                         .foregroundStyle(PopoverPalette.secondary)
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 46)
+                .frame(height: 52)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -263,10 +263,10 @@ struct WorktreesPane: View {
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
                     Button { showingAll.insert(repository.id) } label: {
                         Text(moreLabel(trees.dropFirst(Self.rowLimit)))
-                            .font(BrandFonts.sans(13, weight: .semibold))
+                            .font(DiskFont.sans(13, weight: .semibold))
                             .foregroundStyle(PopoverPalette.brandText)
                             .padding(.horizontal, 14)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -291,9 +291,9 @@ struct WorktreesPane: View {
             ?? [tree.branch, tree.lastUsed.map { TeamFormat.when($0, now: Date()) }].compactMap { $0 }.joined(separator: " \u{00B7} ")
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(tree.name).font(BrandFonts.sans(13.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Text(tree.name).font(DiskFont.sans(13.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 Text(detail)
-                    .font(BrandFonts.sans(12))
+                    .font(DiskFont.sans(12))
                     .foregroundStyle(PopoverPalette.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -303,14 +303,14 @@ struct WorktreesPane: View {
             Group {
                 if let bytes = tree.bytes { Text(WorktreeFormat.size(bytes)) } else { DiskSpinner() }
             }
-            .frame(width: 74, alignment: .trailing)
+            .frame(width: 86, alignment: .trailing)
             // In a stack of its own: a row with no action must keep the column.
             HStack(spacing: 0) { action(tree, going: going) }
-                .frame(width: 60, alignment: .trailing)
+                .frame(width: 68, alignment: .trailing)
         }
-        .font(BrandFonts.sans(13))
+        .font(DiskFont.sans(13))
         .padding(.horizontal, 14)
-        .frame(height: 54)
+        .frame(height: 62)
         .opacity(going ? 0.55 : 1)
         .help(tree.path)
     }

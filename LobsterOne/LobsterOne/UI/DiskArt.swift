@@ -85,13 +85,13 @@ struct DiskEmpty: View {
         VStack(spacing: 6) {
             DiskArt(kind: art, width: 170)
                 .padding(.bottom, 10)
-            Text(title).font(BrandFonts.sans(16, weight: .semibold))
+            Text(title).font(DiskFont.sans(16, weight: .semibold))
             Text(text)
-                .font(BrandFonts.sans(13))
+                .font(DiskFont.sans(13))
                 .foregroundStyle(PopoverPalette.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 340)
+                .frame(maxWidth: 400)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, 60)

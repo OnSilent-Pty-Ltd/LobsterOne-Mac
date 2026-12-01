@@ -34,8 +34,8 @@ struct DiskAutoCleanRow: View {
         HStack(spacing: 12) {
             DiskTile(symbol: symbol)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(BrandFonts.sans(14, weight: .medium))
-                Text(caption).font(BrandFonts.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1)
+                Text(title).font(DiskFont.sans(14, weight: .medium))
+                Text(caption).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             Picker("Days without use", selection: $days) {
@@ -53,7 +53,7 @@ struct DiskAutoCleanRow: View {
                 .tint(PopoverPalette.brand)
         }
         .padding(.horizontal, 14)
-        .frame(height: 58)
+        .frame(height: 66)
     }
 
     private var caption: String {
@@ -86,7 +86,7 @@ struct DiskAutomationPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .center, spacing: 16) {
-                DiskPaneHeader(title: "Automation", about: "Let LobsterOne clear what is already safe, once it has sat unused.") { EmptyView() }
+                DiskPaneHeader(title: "Automation", about: "Clear what is already safe, once it sits unused.") { EmptyView() }
                 DiskArt(kind: .clock, width: 120)
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -106,7 +106,7 @@ struct DiskAutomationPane: View {
                 }
                 .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
                 Text("Checked when LobsterOne starts and when you open it. Only what a page already marks as safe is ever cleared.")
-                    .font(BrandFonts.sans(12))
+                    .font(DiskFont.sans(12))
                     .foregroundStyle(PopoverPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 2)
@@ -116,7 +116,7 @@ struct DiskAutomationPane: View {
                 HStack(spacing: 12) {
                     DiskTile(symbol: "bell")
                     Text("When more than \(WorktreeFormat.size(DiskAlert.threshold)) is safe to clear")
-                        .font(BrandFonts.sans(14, weight: .medium))
+                        .font(DiskFont.sans(14, weight: .medium))
                     Spacer(minLength: 8)
                     Toggle("Tell me when more than \(WorktreeFormat.size(DiskAlert.threshold)) is safe to clear", isOn: $alertEnabled)
                         .labelsHidden()
@@ -128,7 +128,7 @@ struct DiskAutomationPane: View {
                         }
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 58)
+                .frame(height: 66)
                 .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
             }
         }
@@ -182,7 +182,7 @@ struct DiskSharingPane: View {
                     }
                     .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
                     Text("Applies to worktrees made from now on. One on a branch with different dependencies should run its own install.")
-                        .font(BrandFonts.sans(12))
+                        .font(DiskFont.sans(12))
                         .foregroundStyle(PopoverPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 2)
@@ -195,8 +195,8 @@ struct DiskSharingPane: View {
     private func picture(shared: Bool, title: String, text: String) -> some View {
         VStack(spacing: 6) {
             SharingDiagram(shared: shared)
-            Text(title).font(BrandFonts.sans(13.5, weight: .semibold))
-            Text(text).font(BrandFonts.sans(12)).foregroundStyle(PopoverPalette.secondary)
+            Text(title).font(DiskFont.sans(13.5, weight: .semibold))
+            Text(text).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary)
         }
         .frame(maxWidth: .infinity)
     }
@@ -208,8 +208,8 @@ struct DiskSharingPane: View {
         return HStack(spacing: 12) {
             DiskTile(symbol: on ? "link" : "square.on.square")
             VStack(alignment: .leading, spacing: 2) {
-                Text(repository.name).font(BrandFonts.sans(14, weight: .medium)).lineLimit(1)
-                Text(folders + cost).font(BrandFonts.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1)
+                Text(repository.name).font(DiskFont.sans(14, weight: .medium)).lineLimit(1)
+                Text(folders + cost).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             if monitor.sharing.contains(repository.root) {
@@ -225,7 +225,7 @@ struct DiskSharingPane: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 58)
+        .frame(height: 66)
         .help("Covers \(repository.shareable.joined(separator: ", ")). Sets Claude Code's worktree.symlinkDirectories in this repository's .claude/settings.local.json.")
     }
 }
@@ -242,17 +242,17 @@ struct DiskHistoryPane: View {
                     .padding(.bottom, 10)
                 if let bytes = monitor.historyBytes {
                     Text(WorktreeFormat.size(bytes))
-                        .font(BrandFonts.sans(34, weight: .semibold))
+                        .font(DiskFont.sans(34, weight: .semibold))
                         .tracking(-0.03 * 34)
                 } else {
                     DiskSpinner()
                 }
                 Text("LobsterOne never clears it. Claude Code removes old sessions itself, and most of the size is screenshots.")
-                    .font(BrandFonts.sans(13))
+                    .font(DiskFont.sans(13))
                     .foregroundStyle(PopoverPalette.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 340)
+                    .frame(maxWidth: 400)
                 DiskPill(title: "Show in Finder") {
                     NSWorkspace.shared.open(TeamScanner.defaultClaudeDirectory.appendingPathComponent("projects"))
                 }
