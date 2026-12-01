@@ -44,6 +44,8 @@ To show your real Claude subscription usage, the app calls `api.anthropic.com/ap
 
 Only if you set up AWS costs. The app calls AWS Cost Explorer, Organizations and STS directly, signing the requests with your AWS credentials, which come from `~/.aws/` or keys you paste into the app (kept in your Keychain). The figures stay on your Mac. Nothing about your AWS account is sent to LobsterOne.
 
+For profiles that sign in through AWS SSO, the app can start `aws sso login` for you. It does so only when you click Sign in, never in the background; the AWS CLI then opens your browser and you approve there. While a sign-in is needed, the app watches `~/.aws/sso/cache` for changes, so it can tell when you have signed in and read the missing costs. It only learns that the folder changed: it does not open the token files in it.
+
 ### To check for updates
 
 Once an hour the app fetches `releases.lobsterone.ai/mac/appcast.xml` to look for a new version. It doesn't send a system profile.
@@ -97,4 +99,4 @@ All of this can be confirmed in the source. The places to look:
 - `Services/ConfigService.swift`: the telemetry settings written to each tool
 - `Services/APIClient.swift`, `Services/AuthService.swift`: everything else sent to LobsterOne
 - `Services/AnthropicAPIClient.swift`, `Services/ClaudeCredentialService.swift`: the Anthropic call and the token it uses
-- `AWS/`: the AWS calls
+- `AWS/`: the AWS calls; `AWS/AWSSignInWatcher.swift` and `signInToFailed` in `Services/AWSCostService.swift`: the sign-in

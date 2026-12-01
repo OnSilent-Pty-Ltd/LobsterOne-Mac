@@ -9,6 +9,9 @@ nonisolated struct CombinedCostFetcher<Key: Hashable & Sendable>: CostFetching {
         let fetcher: any CostFetching
         /// A reading of this login taken moments ago, used instead of paying for another.
         var reuse: CostSnapshot? = nil
+        /// Set when only other logins are being read again: this one's reading stands
+        /// however old it is, as long as it is of this month.
+        var reuseAtAnyAge = false
     }
 
     let parts: [Part]
@@ -24,7 +27,7 @@ nonisolated struct CombinedCostFetcher<Key: Hashable & Sendable>: CostFetching {
             for (index, part) in parts.enumerated() {
                 group.addTask {
                     if let reuse = part.reuse, reuse.month == month,
-                       now.timeIntervalSince(reuse.fetchedAt) < Self.reuseAge {
+                       part.reuseAtAnyAge || now.timeIntervalSince(reuse.fetchedAt) < Self.reuseAge {
                         return (index, .success(reuse))
                     }
                     do {
@@ -58,6 +61,14 @@ nonisolated struct CombinedCostFetcher<Key: Hashable & Sendable>: CostFetching {
         }
         return merged
     }
+}
+
+/// Stands in for a login that is known to be failing while others are read again: it
+/// repeats the failure without asking AWS.
+nonisolated struct FailedCostFetcher: CostFetching {
+    let error: CostError
+
+    func fetch(now: Date) async throws -> CostSnapshot { throw error }
 }
 
 extension CostMath {

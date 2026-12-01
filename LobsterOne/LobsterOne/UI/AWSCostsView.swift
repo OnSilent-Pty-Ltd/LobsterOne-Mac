@@ -62,7 +62,7 @@ struct AWSCostsView: View {
     let perform: (StatusBarController.PopoverAction) -> Void
     /// Set when the list may not be the whole bill: a login couldn't be read, or the one
     /// connected login sees a single account.
-    var note: String?
+    var note: AWSCostService.PageNote?
     /// How many logins a refresh reads through; each is one billed request.
     @State private var expandedID: String?
     @State private var copiedCommand = false
@@ -71,7 +71,7 @@ struct AWSCostsView: View {
     private let hPad: CGFloat = 16
 
     init(monitor: CostMonitor, now: Date, perform: @escaping (StatusBarController.PopoverAction) -> Void,
-         expandedID: String? = nil, note: String? = nil) {
+         expandedID: String? = nil, note: AWSCostService.PageNote? = nil) {
         self.note = note
         self.monitor = monitor
         self.now = now
@@ -114,14 +114,22 @@ struct AWSCostsView: View {
         return SpendTrend(thisMonth: total, lastMonth: monitor.lastMonthTotal ?? 0, forecast: monitor.forecastTotal)
     }
 
-    private func scopeNote(_ text: String) -> some View {
+    private func scopeNote(_ note: AWSCostService.PageNote) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(text)
+            if note.action == .waiting {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.8)
+                    .frame(width: 14, height: 14)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                    .accessibilityHidden(true)
+            }
+            Text(note.text)
                 .font(BrandFonts.sans(12.5))
                 .foregroundStyle(PopoverPalette.warningText)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Open Settings") { perform(.awsSettings) }
+            Button(Self.linkTitle(note.action)) { perform(Self.linkAction(note.action)) }
                 .buttonStyle(.plain)
                 .font(BrandFonts.sans(12.5, weight: .semibold))
                 .foregroundStyle(PopoverPalette.warningText)
@@ -132,6 +140,22 @@ struct AWSCostsView: View {
         .padding(.vertical, 9)
         .background(PopoverPalette.warningBackground, in: RoundedRectangle(cornerRadius: 12))
         .padding(.horizontal, hPad)
+    }
+
+    static func linkTitle(_ action: AWSCostService.PageNote.Action) -> String {
+        switch action {
+        case .openSettings: "Open Settings"
+        case .signIn: "Sign in"
+        case .waiting: "Cancel"
+        }
+    }
+
+    private static func linkAction(_ action: AWSCostService.PageNote.Action) -> StatusBarController.PopoverAction {
+        switch action {
+        case .openSettings: .awsSettings
+        case .signIn: .awsSignIn
+        case .waiting: .awsCancelSignIn
+        }
     }
 
     private func totalCard(_ accounts: [AccountCost]) -> some View {
@@ -233,6 +257,22 @@ struct AWSCostsView: View {
                 .padding(.vertical, 4)
                 .frame(minHeight: 32)
                 .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 8))
+            }
+            if let note, note.action != .openSettings, case .needsSignIn = error {
+                // Every login failed on an expired sign-in: the same one click renews them.
+                HStack(spacing: 8) {
+                    if note.action == .waiting {
+                        ProgressView().controlSize(.small).scaleEffect(0.8).frame(width: 14, height: 14)
+                        Text(note.text).font(BrandFonts.sans(12.5))
+                    }
+                    Button { perform(Self.linkAction(note.action)) } label: {
+                        Text(Self.linkTitle(note.action))
+                            .font(BrandFonts.sans(13, weight: .semibold))
+                            .underline()
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             if let action = info.action {
                 Button {

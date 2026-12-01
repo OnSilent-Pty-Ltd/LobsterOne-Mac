@@ -33,7 +33,11 @@ final class AWSCostService: ObservableObject {
     /// The accounts each login returned costs for at the last refresh.
     @Published private(set) var coverage: [AWSConnection: Set<String>] = [:]
     /// Logins that couldn't be read at the last refresh, while others could.
-    @Published private(set) var fetchProblems: [AWSConnection: CostError] = [:]
+    @Published private(set) var fetchProblems: [AWSConnection: CostError] = [:] {
+        didSet { problemsChanged() }
+    }
+    /// Where the sign-in started from the popover stands.
+    @Published private(set) var signIn: SignIn = .idle
     /// Whether each profile in ~/.aws can sign in right now, by profile name. Filled by
     /// `checkProfiles`, so Settings can say which logins work before one is chosen.
     @Published private(set) var checks: [String: LoginCheck] = [:]
@@ -49,6 +53,18 @@ final class AWSCostService: ObservableObject {
     private let transport: AWSAPI.Transport
     private let now: () -> Date
     private let plan: FetchPlan
+    private let runner: any AWSProcessRunning
+    private let locateCLI: @Sendable () async -> String?
+    private let watcher: any AWSSignInWatching
+    private var isWatching = false
+    /// Where each login that needs a sign-in can get one, re-read when the failures change.
+    private var signInTargets: [AWSConnection: AWSProfiles.SignInTarget] = [:]
+    private var signInAttempt = 0
+    private var cacheRetry: Task<Void, Never>?
+    private var cacheChangedAgain = false
+    private static let cacheQuietTime: TimeInterval = 5
+    private var isRetrying = false
+    private var retryWanted = false
     private var profilesCheckedAt: Date?
     private var refreshWanted = false
     private var refreshLoop: Task<Void, Never>?
@@ -57,6 +73,8 @@ final class AWSCostService: ObservableObject {
          home: URL = FileManager.default.homeDirectoryForCurrentUser,
          secrets: any AWSSecretStoring = AWSKeychainSecrets(),
          runner: any AWSProcessRunning = AWSProcessRunner(),
+         locateCLI: (@Sendable () async -> String?)? = nil,
+         watcher: (any AWSSignInWatching)? = nil,
          transport: @escaping AWSAPI.Transport = AWSAPI.urlSession(),
          cacheURL: URL? = CostMonitor.defaultCacheURL,
          alertStore: CostAlertStore = CostAlertStore(),
@@ -67,7 +85,11 @@ final class AWSCostService: ObservableObject {
         self.secrets = secrets
         self.transport = transport
         self.now = now
-        let provider = AWSCredentialProvider(home: home, runner: runner, secrets: secrets)
+        self.runner = runner
+        let locateCLI = locateCLI ?? { await AWSCLI.locate(runner: runner) }
+        self.locateCLI = locateCLI
+        self.watcher = watcher ?? AWSSignInWatcher(home: home)
+        let provider = AWSCredentialProvider(home: home, runner: runner, secrets: secrets, locateCLI: locateCLI)
         self.provider = provider
         let plan = FetchPlan()
         self.plan = plan
@@ -81,12 +103,27 @@ final class AWSCostService: ObservableObject {
             makeFetcher: {
                 let connections = Self.loadConnections(defaults)
                 guard !connections.isEmpty else { throw CostError.notConnected }
+                func read(_ connection: AWSConnection) -> AWSCostFetcher {
+                    AWSCostFetcher(api: AWSAPI(provider: provider, connection: connection, transport: transport))
+                }
+                // After a failed login came back: only it is asked. The others keep their
+                // reading, or their failure, as it stands.
+                if let retry = plan.takeRetry() {
+                    return CombinedCostFetcher(
+                        parts: connections.map { connection in
+                            if retry.only.contains(connection) { return .init(key: connection, fetcher: read(connection)) }
+                            if let problem = retry.standing[connection] {
+                                return .init(key: connection, fetcher: FailedCostFetcher(error: problem))
+                            }
+                            return .init(key: connection, fetcher: read(connection),
+                                         reuse: retry.readings[connection], reuseAtAnyAge: true)
+                        },
+                        report: { read, problems in await plan.deliver(read, problems) })
+                }
                 let reusable = plan.takeReusable()
                 return CombinedCostFetcher(
                     parts: connections.map { connection in
-                        .init(key: connection,
-                              fetcher: AWSCostFetcher(api: AWSAPI(provider: provider, connection: connection, transport: transport)),
-                              reuse: reusable[connection])
+                        .init(key: connection, fetcher: read(connection), reuse: reusable[connection])
                     },
                     report: { read, problems in await plan.deliver(read, problems) })
             },
@@ -218,7 +255,11 @@ final class AWSCostService: ObservableObject {
     @discardableResult
     func identify(_ connection: AWSConnection) async -> Result<AWSIdentity, CostError> {
         let result = await whoIs(AWSAPI(provider: provider, connection: connection, transport: transport))
-        if case .success(let who) = result, connections.contains(connection) { identities[connection] = who }
+        if case .success(let who) = result, connections.contains(connection) {
+            identities[connection] = who
+            // Settings shows the same check per profile; keep it from contradicting this one.
+            if case .profile(let name) = connection, checks[name] != nil { checks[name] = .ready(who) }
+        }
         return result
     }
 
@@ -275,23 +316,212 @@ final class AWSCostService: ObservableObject {
         }
     }
 
-    /// One line for the popover when the list may not be the whole bill: a login that
+    /// The popover's yellow notice: what to say, and what its link does.
+    struct PageNote: Equatable {
+        enum Action: Equatable { case openSettings, signIn, waiting }
+
+        let text: String
+        let action: Action
+    }
+
+    /// Up to this many failed logins are named in the notice; beyond it they are counted.
+    nonisolated static let namedInNote = 3
+
+    /// The notice for the popover when the list may not be the whole bill: a login that
     /// couldn't be read, or a lone login that sees a single account. Nil when there's
     /// nothing to say.
-    var pageNote: String? {
+    var pageNote: PageNote? {
         let failed = connections.filter { fetchProblems[$0] != nil }
-        if let first = failed.first {
-            if failed.count > 1 { return "\(failed.count) logins couldn't be read, so their accounts are missing from the total." }
-            let name = Self.label(first)
-            return "\(name.prefix(1).uppercased() + name.dropFirst()) couldn't be read, so its accounts are missing from the total."
+        if !failed.isEmpty {
+            if signIn == .waiting { return PageNote(text: "Waiting for you to approve in the browser", action: .waiting) }
+            let canSignIn = Self.signInCovers(failed, problems: fetchProblems, targets: signInTargets)
+            var text = Self.failureText(failed.map(Self.label), needSignIn: Self.allNeedSignIn(failed, problems: fetchProblems))
+            if case .failed(let why) = signIn { text = "\(why) \(text)" }
+            return PageNote(text: text, action: canSignIn ? .signIn : .openSettings)
         }
         guard connections.count == 1, let only = connections.first, identities[only]?.scope == .oneAccount else { return nil }
         let wider = checks.sorted { $0.key < $1.key }.first { entry in
             if case .ready(let who) = entry.value { return who.scope == .allAccounts }
             return false
         }?.key
-        if let wider { return "This login sees one AWS account. Add \(wider) to see them all." }
-        return "This login sees one AWS account. Add your other logins to see them together."
+        if let wider { return PageNote(text: "This login sees one AWS account. Add \(wider) to see them all.", action: .openSettings) }
+        return PageNote(text: "This login sees one AWS account. Add your other logins to see them together.", action: .openSettings)
+    }
+
+    /// Which logins failed and what that means for the total. A few are named; many are counted.
+    nonisolated static func failureText(_ names: [String], needSignIn: Bool) -> String {
+        let one = names.count == 1
+        let who: String
+        if names.count > namedInNote {
+            who = "\(names.count) logins"
+        } else if let last = names.last, !one {
+            who = names.dropLast().joined(separator: ", ") + " and " + last
+        } else {
+            who = names.first ?? "A login"
+        }
+        let subject = who.prefix(1).uppercased() + who.dropFirst()
+        let what = needSignIn ? (one ? "needs you to sign in again" : "need you to sign in again") : "couldn't be read"
+        return "\(subject) \(what), so \(one ? "its" : "their") accounts are missing from the total."
+    }
+
+    nonisolated static func allNeedSignIn(_ failed: [AWSConnection], problems: [AWSConnection: CostError]) -> Bool {
+        !failed.isEmpty && failed.allSatisfy {
+            if case .needsSignIn = problems[$0] { return true }
+            return false
+        }
+    }
+
+    /// Whether one click can fix every failure: each is an expired sign-in, and each login
+    /// has somewhere `aws sso login` can renew it. Anything else is for Settings to explain.
+    nonisolated static func signInCovers(_ failed: [AWSConnection], problems: [AWSConnection: CostError],
+                                         targets: [AWSConnection: AWSProfiles.SignInTarget]) -> Bool {
+        allNeedSignIn(failed, problems: problems) && failed.allSatisfy { targets[$0] != nil }
+    }
+
+    // MARK: - Getting failed logins back
+
+    /// A sign-in the person started from the notice.
+    enum SignIn: Equatable {
+        case idle
+        /// The browser is open and `aws sso login` is waiting for the person to approve.
+        case waiting
+        /// It didn't go through; the notice says why until the next try.
+        case failed(String)
+    }
+
+    /// How long `aws sso login` may wait for the person. Closing the browser tab tells the
+    /// CLI nothing, so this is what ends a sign-in that was walked away from.
+    static let signInTimeout: TimeInterval = 180
+
+    /// The logins a retry may ask about: the ones a free STS check can vouch for.
+    nonisolated static func retryable(_ connections: [AWSConnection], problems: [AWSConnection: CostError]) -> [AWSConnection] {
+        connections.filter { problems[$0]?.clearsWhenSignedIn == true }
+    }
+
+    /// Watches for a sign-in while one is needed, and stops when none is.
+    private func problemsChanged() {
+        signInTargets = fetchProblems.reduce(into: [:]) { targets, entry in
+            if case .needsSignIn = entry.value, case .profile(let name) = entry.key {
+                targets[entry.key] = AWSProfiles.signInTargetFromDisk(name, home: home)
+            }
+        }
+        let wanted = fetchProblems.values.contains {
+            if case .needsSignIn = $0 { return true }
+            return false
+        }
+        // What an earlier sign-in ran into no longer matters once none is needed.
+        if !wanted, case .failed = signIn { signIn = .idle }
+        guard wanted != isWatching else { return }
+        isWatching = wanted
+        if wanted {
+            watcher.start { [weak self] in self?.signInCacheChanged() }
+        } else {
+            watcher.stop()
+        }
+    }
+
+    /// The watched folder changed. Changes that arrive during a retry, or just after one,
+    /// lead to a single further retry, so the CLI's own writes can't keep this going flat out.
+    private func signInCacheChanged() {
+        if cacheRetry != nil { cacheChangedAgain = true; return }
+        cacheRetry = Task { [weak self] in
+            repeat {
+                self?.cacheChangedAgain = false
+                await self?.retryFailed()
+                try? await Task.sleep(for: .seconds(Self.cacheQuietTime))
+            } while self?.cacheChangedAgain == true && self?.isWatching == true
+            self?.cacheRetry = nil
+        }
+    }
+
+    /// Asks STS, free, whether each failed login works again, and reads costs through the
+    /// ones that do. Logins that were read keep their figures, so nothing is paid for twice,
+    /// and nothing here can open the browser. A call made while one is running is not
+    /// dropped: one more pass follows.
+    func retryFailed() async {
+        if isRetrying { retryWanted = true; return }
+        isRetrying = true
+        defer { isRetrying = false }
+        repeat {
+            retryWanted = false
+            await retryFailedOnce()
+        } while retryWanted
+    }
+
+    private func retryFailedOnce() async {
+        let failed = Self.retryable(connections, problems: fetchProblems)
+        guard !failed.isEmpty else { return }
+        let provider = provider
+        var back: Set<AWSConnection> = []
+        await withTaskGroup(of: (AWSConnection, Bool).self) { group in
+            for connection in failed {
+                group.addTask {
+                    await provider.invalidate(connection)
+                    if case .success = await self.identify(connection) { return (connection, true) }
+                    return (connection, false)
+                }
+            }
+            for await (connection, works) in group where works { back.insert(connection) }
+        }
+        while monitor.isRefreshing { try? await Task.sleep(for: .milliseconds(50)) }
+        // A refresh that ran meanwhile may already have read some of them.
+        back = back.filter { fetchProblems[$0] != nil && connections.contains($0) }
+        guard !back.isEmpty else { return }
+        plan.retryOnce(only: back, standing: fetchProblems.filter { !back.contains($0.key) })
+        await monitor.refreshRecovered()
+        plan.cancelRetry()
+    }
+
+    /// The person clicked Sign in: runs `aws sso login` once per expired session, which
+    /// opens the browser for them to approve, then retries the failed logins. This is the
+    /// only place the app starts a sign-in, and only a click leads here.
+    func signInToFailed() {
+        guard signIn != .waiting else { return }
+        let failed = connections.filter { fetchProblems[$0] != nil }
+        var targets: [AWSProfiles.SignInTarget] = []
+        for connection in failed {
+            if let target = signInTargets[connection], !targets.contains(target) { targets.append(target) }
+        }
+        guard !targets.isEmpty else { return }
+        signIn = .waiting
+        signInAttempt += 1
+        let attempt = signInAttempt
+        Task {
+            let problem = await runSignIn(targets)
+            await retryFailed()
+            // Cancelled, or started again, while this one was waiting.
+            guard attempt == signInAttempt else { return }
+            if let problem, !signInTargets.isEmpty {
+                signIn = .failed(problem)
+            } else {
+                signIn = .idle
+            }
+        }
+    }
+
+    /// Puts the notice back while the browser is still open. The CLI is left to finish or
+    /// time out; if the person approves after all, the watched folder says so.
+    func cancelSignIn() {
+        guard signIn == .waiting else { return }
+        signInAttempt += 1
+        signIn = .idle
+    }
+
+    /// Nil when every sign-in went through, else what to tell the person.
+    private func runSignIn(_ targets: [AWSProfiles.SignInTarget]) async -> String? {
+        guard let aws = await locateCLI() else { return "The aws CLI isn't installed on this Mac." }
+        for target in targets {
+            let result: AWSProcessResult
+            do {
+                result = try await runner.run(executable: aws, arguments: target.arguments,
+                                              environment: AWSCLI.environment(), timeout: Self.signInTimeout)
+            } catch {
+                return "The aws CLI couldn't be started."
+            }
+            if result.timedOut { return "The sign-in wasn't approved in time." }
+            if result.exitCode != 0 { return "The sign-in didn't go through." }
+        }
+        return nil
     }
 
     // MARK: - Account names
@@ -430,6 +660,7 @@ private final class FetchPlan: @unchecked Sendable {
     private let lock = NSLock()
     private var readings: [AWSConnection: CostSnapshot] = [:]
     private var reusable: Set<AWSConnection> = []
+    private var retry: (only: Set<AWSConnection>, standing: [AWSConnection: CostError])?
     @MainActor var onResults: (([AWSConnection: CostSnapshot], [AWSConnection: CostError]) -> Void)?
 
     /// Lets the next fetch, and only that one, reuse fresh readings of these logins.
@@ -444,12 +675,29 @@ private final class FetchPlan: @unchecked Sendable {
         }
     }
 
+    /// Makes the next fetch ask only these logins. The rest keep their reading or, for the
+    /// ones in `standing`, their failure.
+    func retryOnce(only: Set<AWSConnection>, standing: [AWSConnection: CostError]) {
+        lock.withLock { retry = (only, standing) }
+    }
+
+    func takeRetry() -> (only: Set<AWSConnection>, standing: [AWSConnection: CostError], readings: [AWSConnection: CostSnapshot])? {
+        lock.withLock {
+            defer { retry = nil }
+            return retry.map { ($0.only, $0.standing, readings) }
+        }
+    }
+
+    func cancelRetry() {
+        lock.withLock { retry = nil }
+    }
+
     func drop(_ connection: AWSConnection) {
         lock.withLock { readings[connection] = nil }
     }
 
     func clear() {
-        lock.withLock { readings = [:]; reusable = [] }
+        lock.withLock { readings = [:]; reusable = []; retry = nil }
     }
 
     func deliver(_ read: [AWSConnection: CostSnapshot], _ problems: [AWSConnection: CostError]) async {

@@ -32,7 +32,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// Shows a dot in the menu bar while a crew member needs attention.
     static let crewInMenuBarKey = "crewInMenuBar"
     /// Said on the AWS page when the list may not be the whole bill.
-    @Published var awsNote: String?
+    @Published var awsNote: AWSCostService.PageNote?
     /// How many logins a refresh reads through; each is one billed request.
     @Published var awsLoginCount = 1
     /// Adds this month's AWS total to the menu bar title (on unless switched off in Settings).
@@ -211,6 +211,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         if awsConnected, let monitor = costMonitor,
            UserDefaults.standard.string(forKey: "popoverPage") == PopoverPage.aws.rawValue {
             Task { await monitor.menuOpened() }
+            onAWSPageOpened?()
         }
         if TeamMonitor.isEnabled() {
             // A dot in the menu bar leads to the Team page; opening it is the look that clears the dot.
@@ -258,6 +259,11 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     var onRefreshNow: (() -> Void)?
     var onShowDiagnostics: (() -> Void)?
     var onShowAWSSettings: (() -> Void)?
+    var onAWSSignIn: (() -> Void)?
+    var onAWSCancelSignIn: (() -> Void)?
+    /// The AWS page came into view. Logins that failed get a free check each time,
+    /// however recent the figures are.
+    var onAWSPageOpened: (() -> Void)?
     var onNotificationsViewed: (() -> Void)?
     /// Join from a town invite row: AppDelegate opens the town in the browser.
     var onJoinTown: ((String) -> Void)?
@@ -286,6 +292,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         /// Opens the Disk window.
         case disk
         case awsSettings
+        /// Starts `aws sso login` for the logins whose sign-in expired. Only a click sends this.
+        case awsSignIn
+        case awsCancelSignIn
         case openURL(URL)
         /// Opens a file a crew member named, in the editor for source code rather than the file's
         /// own app, so a script or `.command` file is read, never run.
@@ -296,7 +305,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// open in front instead of behind a still-open popover.
     func perform(_ action: PopoverAction) {
         let staysOpen: Bool = switch action {
-        case .refresh, .refreshCosts, .refreshTeam, .removeCrew: true
+        case .refresh, .refreshCosts, .refreshTeam, .removeCrew, .awsSignIn, .awsCancelSignIn: true
         default: false
         }
         if !staysOpen { popover?.performClose(nil) }
@@ -334,6 +343,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             }
             Task { await teamMonitor.refresh() }
         case .awsSettings: onShowAWSSettings?()
+        case .awsSignIn: onAWSSignIn?()
+        case .awsCancelSignIn: onAWSCancelSignIn?()
         case .openURL(let url): NSWorkspace.shared.open(url)
         case .openSource(let url):
             let editor = NSWorkspace.shared.urlForApplication(toOpen: .sourceCode)

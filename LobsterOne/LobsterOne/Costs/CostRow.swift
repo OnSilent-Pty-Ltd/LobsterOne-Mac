@@ -3,8 +3,8 @@ import Foundation
 nonisolated enum CostError: Error, Equatable, Sendable {
     /// No AWS connection has been set up.
     case notConnected
-    /// An SSO or role sign-in has expired. Renewing it opens the browser, so only the person
-    /// can do it; a background refresh must never try.
+    /// An SSO or role sign-in has expired. Renewing it opens the browser, so it only starts
+    /// when the person clicks Sign in; a background refresh must never try.
     case needsSignIn(profile: String?)
     /// The profile gets its credentials through the aws CLI, which isn't installed.
     case cliMissing
@@ -15,6 +15,16 @@ nonisolated enum CostError: Error, Equatable, Sendable {
     case credentialsInvalid
     case network
     case other(String)
+
+    /// Whether the free STS check can tell that this failure is over. It can for anything
+    /// that stops a login from signing in; it can't for a login that signs in but may not
+    /// read costs, and asking Cost Explorer again to find out is billed.
+    var clearsWhenSignedIn: Bool {
+        switch self {
+        case .needsSignIn, .cliMissing, .credentialsInvalid, .network, .notConnected: true
+        case .notEnabled, .accessDenied, .other: false
+        }
+    }
 
     /// Maps any error from a fetch to a `CostError`. The AWS client throws `CostError` itself
     /// wherever it knows better; this only covers what it passes through.
