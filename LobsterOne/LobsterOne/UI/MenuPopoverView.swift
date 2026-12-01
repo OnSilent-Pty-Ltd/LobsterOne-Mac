@@ -123,7 +123,10 @@ struct MenuPopoverView: View {
         }
         .padding(.top, 16)
         .onChange(of: page) { _, page in
-            if page == .aws, let monitor = awsMonitor { Task { await monitor.menuOpened() } }
+            if page == .aws, let monitor = awsMonitor {
+                Task { await monitor.menuOpened() }
+                controller.onAWSPageOpened?()
+            }
             if page == .team, teamEnabled { Task { await controller.teamMonitor.menuOpened() } }
         }
     }

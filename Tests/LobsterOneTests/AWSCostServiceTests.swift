@@ -364,7 +364,7 @@ private func settle(_ service: AWSCostService) async {
     #expect(service.pageNote == nil)
     service.connect(.profile(name: "work"))
     await settle(service)
-    #expect(service.pageNote == "This login sees one AWS account. Add your other logins to see them together.")
+    #expect(service.pageNote?.text == "This login sees one AWS account. Add your other logins to see them together.")
     // The one account still gets a readable name: the profile that signed in to it.
     #expect(service.monitor.accounts.first { $0.accountId == "111111111111" }?.displayName == "work")
 }
@@ -495,7 +495,7 @@ private func severalLogins() throws -> ServiceRig {
     #expect(service.monitor.monthToDateTotal == 10)
     #expect(service.monitor.error == nil, "the page still has figures to show")
     #expect(service.fetchProblems[.profile(name: "b")] != nil)
-    #expect(service.pageNote == "B couldn't be read, so its accounts are missing from the total.")
+    #expect(service.pageNote?.text == "B couldn't be read, so its accounts are missing from the total.")
 }
 
 @MainActor @Test func aLoginSavedByAnEarlierBuildIsKept() throws {
@@ -517,4 +517,351 @@ private func severalLogins() throws -> ServiceRig {
     #expect(merged?.estimated == true)
     #expect(merged?.accountNames == ["1": "Production", "2": "Staging"])
     #expect(CostMath.merge([]) == nil)
+}
+
+// MARK: - Getting failed logins back
+
+/// Stands in for the aws CLI: exports keys for the profiles that are signed in, says the
+/// token has expired for the rest, and records each `sso login` it is asked to run.
+private final class FakeCLI: AWSProcessRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _signedIn: Set<String> = []
+    private var _logins: [(arguments: [String], timeout: TimeInterval)] = []
+    private var _installed = true
+    private var _held = false
+    private var _loginResult = AWSProcessResult(exitCode: 0, stdout: Data(), stderr: "", timedOut: false)
+    /// The profiles a successful `sso login` signs in.
+    var loginSignsIn: Set<String> = []
+
+    var signedIn: Set<String> {
+        get { lock.withLock { _signedIn } }
+        set { lock.withLock { _signedIn = newValue } }
+    }
+    var logins: [(arguments: [String], timeout: TimeInterval)] { lock.withLock { _logins } }
+    var installed: Bool {
+        get { lock.withLock { _installed } }
+        set { lock.withLock { _installed = newValue } }
+    }
+    /// While set, `sso login` doesn't return: the person hasn't approved yet.
+    var held: Bool {
+        get { lock.withLock { _held } }
+        set { lock.withLock { _held = newValue } }
+    }
+    var loginResult: AWSProcessResult {
+        get { lock.withLock { _loginResult } }
+        set { lock.withLock { _loginResult = newValue } }
+    }
+
+    func run(executable: String, arguments: [String], environment: [String: String]?,
+             timeout: TimeInterval) async throws -> AWSProcessResult {
+        if arguments.prefix(2) == ["sso", "login"] {
+            lock.withLock { _logins.append((arguments, timeout)) }
+            while held { try? await Task.sleep(for: .milliseconds(5)) }
+            let result = loginResult
+            if result.exitCode == 0, !result.timedOut { lock.withLock { _signedIn.formUnion(loginSignsIn) } }
+            return result
+        }
+        let profile = arguments.last { !$0.hasPrefix("--") && $0 != "process" } ?? ""
+        guard signedIn.contains(profile) else {
+            return AWSProcessResult(exitCode: 255, stdout: Data(),
+                                    stderr: "Error when retrieving token from sso: Token has expired and refresh failed",
+                                    timedOut: false)
+        }
+        let json = #"{"Version":1,"AccessKeyId":"AKID\#(profile.uppercased())","SecretAccessKey":"s","SessionToken":"t","Expiration":"2099-01-01T00:00:00+00:00"}"#
+        return AWSProcessResult(exitCode: 0, stdout: Data(json.utf8), stderr: "", timedOut: false)
+    }
+}
+
+@MainActor
+private final class FakeWatcher: AWSSignInWatching {
+    private var onChange: (@MainActor () -> Void)?
+    var isWatching: Bool { onChange != nil }
+    func start(onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
+    func stop() { onChange = nil }
+    /// The sign-in cache folder changed.
+    func fire() { onChange?() }
+}
+
+private let ssoConfig = """
+[profile dev]
+sso_session = corp
+sso_account_id = 222222222222
+sso_role_name = Billing
+[profile prod]
+sso_session = corp
+sso_account_id = 333333333333
+sso_role_name = Billing
+[profile old]
+sso_start_url = https://example.awsapps.com/start
+sso_region = eu-west-1
+[profile via-dev]
+role_arn = arn:aws:iam::444444444444:role/costs
+source_profile = dev
+[profile token]
+mfa_serial = arn:aws:iam::111111111111:mfa/me
+[sso-session corp]
+sso_start_url = https://example.awsapps.com/start
+sso_region = eu-west-1
+"""
+
+private let ssoCredentials = """
+[a]
+aws_access_key_id = AKIDA
+aws_secret_access_key = s
+"""
+
+/// `a` reads account 1 with plain keys; `dev` and `prod` share one SSO session that has expired.
+@MainActor
+private struct SignInRig {
+    let rig = ServiceRig()
+    let cli = FakeCLI()
+    let watcher = FakeWatcher()
+    let service: AWSCostService
+
+    init() throws {
+        try rig.writeAWSFiles(config: ssoConfig, credentials: ssoCredentials)
+        rig.fake.costByKey = [
+            "AKIDA": (200, RoutingTransport.costs(["111111111111": 10])),
+            "AKIDDEV": (200, RoutingTransport.costs(["222222222222": 5])),
+            "AKIDPROD": (200, RoutingTransport.costs(["333333333333": 2])),
+        ]
+        rig.fake.orgStatus = 400
+        rig.fake.orgBody = #"{"__type":"AccessDeniedException","message":"no"}"#
+        let cli = cli
+        service = AWSCostService(defaults: rig.defaults, home: rig.home, secrets: rig.secrets, runner: cli,
+                                 locateCLI: { cli.installed ? "/opt/homebrew/bin/aws" : nil }, watcher: watcher,
+                                 transport: rig.fake.transport, cacheURL: rig.cache,
+                                 alertStore: CostAlertStore(defaults: rig.defaults), notifier: SilentNotifier(), now: { now })
+    }
+
+    /// Connects all three and waits for the refresh that finds the two SSO logins expired.
+    func connectAll() async {
+        for name in ["a", "dev", "prod"] { service.connect(.profile(name: name)) }
+        await until { service.fetchProblems.count == 2 && !service.monitor.isRefreshing }
+    }
+}
+
+@MainActor
+private func until(_ done: () -> Bool) async {
+    for _ in 0..<500 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    // Let whatever follows the last change land too.
+    try? await Task.sleep(for: .milliseconds(50))
+}
+
+@MainActor @Test func aSignInElsewhereBringsFailedLoginsBackWithoutPayingTwice() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    #expect(t.rig.fake.costCalls == 1, "only a could be read")
+    #expect(t.service.monitor.monthToDateTotal == 10)
+    #expect(t.watcher.isWatching, "a sign-in is needed, so the cache folder is watched")
+
+    // `aws sso login` in Terminal renews the session both profiles share.
+    t.cli.signedIn = ["dev", "prod"]
+    t.watcher.fire()
+    await until { t.service.fetchProblems.isEmpty }
+    #expect(t.service.fetchProblems.isEmpty)
+    #expect(t.service.monitor.monthToDateTotal == 17)
+    #expect(t.rig.fake.costCalls == 3, "dev and prod are read; a's reading is kept")
+    #expect(t.service.pageNote == nil)
+    #expect(!t.watcher.isWatching, "nothing is failing, so nothing is watched")
+    #expect(t.cli.logins.isEmpty, "a retry never starts a sign-in")
+}
+
+@MainActor @Test func aRetryReadsOnlyTheLoginsThatWorkAgain() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    t.cli.signedIn = ["dev"]
+    await t.service.retryFailed()
+    #expect(t.rig.fake.costCalls == 2, "dev only: a is healthy and prod still can't sign in")
+    #expect(Array(t.service.fetchProblems.keys) == [.profile(name: "prod")])
+    #expect(t.service.monitor.monthToDateTotal == 15)
+    #expect(t.watcher.isWatching)
+    #expect(t.service.pageNote?.text == "Prod needs you to sign in again, so its accounts are missing from the total.")
+}
+
+@MainActor @Test func aRetryWithNothingBackCostsNothing() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    await t.service.retryFailed()
+    #expect(t.rig.fake.costCalls == 1)
+    #expect(t.service.fetchProblems.count == 2)
+    #expect(t.service.monitor.monthToDateTotal == 10)
+}
+
+@MainActor @Test func aRetryLeavesAloneLoginsThatSignInButCannotReadCosts() async throws {
+    let rig = try severalLogins()
+    rig.fake.costByKey["AKIDB"] = (400, #"{"__type":"AccessDeniedException","message":"no"}"#)
+    let service = rig.service()
+    service.connect(.profile(name: "a"))
+    service.connect(.profile(name: "b"))
+    await settle(service)
+    let calls = rig.fake.costCalls
+    #expect(service.fetchProblems[.profile(name: "b")] == .accessDenied)
+    await service.retryFailed()
+    #expect(rig.fake.costCalls == calls, "STS can't say whether costs are readable, and asking again is billed")
+    #expect(service.pageNote?.action == .openSettings)
+}
+
+@Test func onlyFailuresAFreeCheckCanVouchForAreRetried() {
+    let a = AWSConnection.profile(name: "a"), b = AWSConnection.profile(name: "b"), c = AWSConnection.profile(name: "c")
+    let problems: [AWSConnection: CostError] = [b: .needsSignIn(profile: "b"), c: .accessDenied]
+    #expect(AWSCostService.retryable([a, b, c], problems: problems) == [b], "a is healthy; c signs in already")
+    #expect(CostError.network.clearsWhenSignedIn)
+    #expect(CostError.cliMissing.clearsWhenSignedIn)
+    #expect(!CostError.notEnabled.clearsWhenSignedIn)
+    #expect(!CostError.other("x").clearsWhenSignedIn)
+}
+
+@Test func theNoticeOffersSignInOnlyWhenThatFixesEveryFailure() {
+    let dev = AWSConnection.profile(name: "dev"), prod = AWSConnection.profile(name: "prod")
+    let expired: [AWSConnection: CostError] = [dev: .needsSignIn(profile: "dev"), prod: .needsSignIn(profile: "prod")]
+    let targets: [AWSConnection: AWSProfiles.SignInTarget] = [dev: .session("corp"), prod: .session("corp")]
+    #expect(AWSCostService.signInCovers([dev, prod], problems: expired, targets: targets))
+    #expect(!AWSCostService.signInCovers([dev, prod], problems: [dev: .needsSignIn(profile: "dev"), prod: .accessDenied],
+                                         targets: targets), "a mix of reasons is for Settings to explain")
+    #expect(!AWSCostService.signInCovers([dev, prod], problems: expired, targets: [dev: .session("corp")]),
+            "prod has nowhere aws sso login can renew it")
+    #expect(!AWSCostService.signInCovers([.accessKeys], problems: [.accessKeys: .needsSignIn(profile: nil)], targets: [:]))
+    #expect(!AWSCostService.signInCovers([], problems: [:], targets: [:]))
+}
+
+@MainActor @Test func theNoticeLinkFollowsTheFailures() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    #expect(t.service.pageNote == .init(
+        text: "Dev and prod need you to sign in again, so their accounts are missing from the total.", action: .signIn))
+    #expect(AWSCostsView.linkTitle(.signIn) == "Sign in")
+    #expect(AWSCostsView.linkTitle(.openSettings) == "Open Settings")
+}
+
+@Test func theNoticeNamesAFewFailedLoginsAndCountsMany() {
+    #expect(AWSCostService.failureText(["dev"], needSignIn: false)
+            == "Dev couldn't be read, so its accounts are missing from the total.")
+    #expect(AWSCostService.failureText(["the pasted access keys", "dev"], needSignIn: false)
+            == "The pasted access keys and dev couldn't be read, so their accounts are missing from the total.")
+    #expect(AWSCostService.failureText(["a", "b", "c"], needSignIn: true)
+            == "A, b and c need you to sign in again, so their accounts are missing from the total.")
+    #expect(AWSCostService.failureText(["a", "b", "c", "d"], needSignIn: true)
+            == "4 logins need you to sign in again, so their accounts are missing from the total.")
+}
+
+@Test func theSignInCommandUsesTheSessionWhenTheProfileHasOne() {
+    func target(_ name: String) -> AWSProfiles.SignInTarget? {
+        AWSProfiles.signInTarget(name, configContents: ssoConfig, credentialsContents: ssoCredentials)
+    }
+    #expect(target("dev") == .session("corp"))
+    #expect(target("dev")?.arguments == ["sso", "login", "--sso-session", "corp"])
+    #expect(target("old") == .profile("old"), "no sso_session: the profile itself is signed in")
+    #expect(target("old")?.arguments == ["sso", "login", "--profile", "old"])
+    #expect(target("via-dev") == .session("corp"), "a role signs in where its source profile does")
+    #expect(target("a") == nil, "plain keys have nothing to renew")
+    #expect(target("token") == nil, "aws sso login can't answer an MFA prompt")
+    #expect(target("nobody") == nil)
+    let odd = "[profile x]\nsso_session = --debug\n"
+    #expect(AWSProfiles.signInTarget("x", configContents: odd, credentialsContents: "") == nil,
+            "a name that would read as a flag is never handed to the CLI")
+}
+
+@MainActor @Test func clickingSignInRunsOneLoginForTheSharedSessionThenRetries() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    t.cli.loginSignsIn = ["dev", "prod"]
+    t.cli.held = true
+    t.service.signInToFailed()
+    await until { !t.cli.logins.isEmpty }
+    #expect(t.service.pageNote == .init(text: "Waiting for you to approve in the browser", action: .waiting))
+    t.service.signInToFailed()
+    #expect(t.cli.logins.count == 1, "a second click while waiting starts nothing")
+
+    t.cli.held = false
+    await until { t.service.signIn == .idle }
+    #expect(t.cli.logins.map(\.arguments) == [["sso", "login", "--sso-session", "corp"]], "one sign-in for both profiles")
+    #expect(t.cli.logins.first?.timeout == AWSCostService.signInTimeout)
+    #expect(t.service.fetchProblems.isEmpty)
+    #expect(t.service.pageNote == nil)
+    #expect(t.rig.fake.costCalls == 3)
+}
+
+@MainActor @Test func aSignInThatIsNeverApprovedPutsTheNoticeBack() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    t.cli.loginResult = AWSProcessResult(exitCode: 15, stdout: Data(), stderr: "", timedOut: true)
+    t.service.signInToFailed()
+    await until { t.service.signIn != .waiting }
+    #expect(t.service.signIn == .failed("The sign-in wasn't approved in time."))
+    #expect(t.service.pageNote == .init(
+        text: "The sign-in wasn't approved in time. Dev and prod need you to sign in again, so their accounts are missing from the total.",
+        action: .signIn))
+    #expect(t.rig.fake.costCalls == 1)
+}
+
+@MainActor @Test func aSignInThatFixesSomeLoginsLeavesTheRestInTheNotice() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    t.cli.loginSignsIn = ["dev"]
+    t.service.signInToFailed()
+    await until { t.service.signIn != .waiting }
+    #expect(t.service.signIn == .idle)
+    #expect(t.service.monitor.monthToDateTotal == 15)
+    #expect(t.service.pageNote == .init(
+        text: "Prod needs you to sign in again, so its accounts are missing from the total.", action: .signIn))
+}
+
+@MainActor @Test func signingInWithoutTheCLISaysSo() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    t.cli.installed = false
+    t.service.signInToFailed()
+    await until { t.service.signIn != .waiting }
+    #expect(t.service.signIn == .failed("The aws CLI isn't installed on this Mac."))
+    #expect(t.cli.logins.isEmpty)
+}
+
+@MainActor @Test func cancellingPutsTheNoticeBackAtOnce() async throws {
+    let t = try SignInRig()
+    await t.connectAll()
+    t.cli.held = true
+    t.service.signInToFailed()
+    await until { !t.cli.logins.isEmpty }
+    t.service.cancelSignIn()
+    #expect(t.service.pageNote?.action == .signIn)
+    t.cli.held = false
+    try? await Task.sleep(for: .milliseconds(200))
+    #expect(t.service.signIn == .idle, "the abandoned sign-in finishing changes nothing")
+}
+
+@MainActor @Test func theWatcherNoticesATokenFileRewrittenInPlace() async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("x-test-home-\(UUID())").resolvingSymlinksInPath()
+    defer { try? FileManager.default.removeItem(at: home) }
+    try FileManager.default.createDirectory(at: home.appending(path: ".aws"), withIntermediateDirectories: true)
+    let watcher = AWSSignInWatcher(home: home)
+    var changes = 0
+    // Started before the cache folder exists, as on a Mac that has never signed in.
+    watcher.start { changes += 1 }
+    defer { watcher.stop() }
+    try? await Task.sleep(for: .milliseconds(300))
+
+    let cache = home.appending(path: ".aws/sso/cache")
+    try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+    let token = cache.appendingPathComponent("abc.json")
+    try Data("{}".utf8).write(to: token)
+    await until { changes > 0 }
+    #expect(changes > 0, "the first sign-in creates the folder and the file")
+    // Give the watcher time to move down to the new folder.
+    try? await Task.sleep(for: .milliseconds(1500))
+
+    // The CLI opens the existing file and writes over it; no file is added or renamed.
+    let seen = changes
+    let handle = try FileHandle(forWritingTo: token)
+    try handle.truncate(atOffset: 0)
+    try handle.write(contentsOf: Data(#"{"renewed":true}"#.utf8))
+    try handle.close()
+    await until { changes > seen }
+    #expect(changes > seen)
+
+    watcher.stop()
+    let after = changes
+    try Data("{}".utf8).write(to: cache.appendingPathComponent("other.json"))
+    try? await Task.sleep(for: .milliseconds(1500))
+    #expect(changes == after, "stopped means stopped")
 }

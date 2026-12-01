@@ -46,6 +46,8 @@ nonisolated struct WorktreeSnapshot: Equatable, Sendable {
         /// Dependency folders in the main checkout that new worktrees could link to, and the ones they already do.
         var shareable: [String] = []
         var shared: [String] = []
+        /// What the shareable folders take in the main checkout: about what each new worktree's own copy costs.
+        var shareableBytes: Int?
     }
 
     let scannedAt: Date

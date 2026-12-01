@@ -302,7 +302,7 @@ private final class FakeRepository {
         #expect(trashed == [stray])
     }
 
-    @Test func onlyMergedWorktreesLeftForAWeekGoByThemselves() {
+    @Test func onlyMergedWorktreesLeftLongEnoughGoByThemselves() {
         let now = Date()
         func tree(_ name: String, _ state: Worktree.State, days: Double?) -> Worktree {
             Worktree(path: "/repo/.claude/worktrees/\(name)", repository: "/repo", branch: name, state: state,
@@ -311,7 +311,8 @@ private final class FakeRepository {
         let trees = [tree("old-merged", .merged, days: 8), tree("new-merged", .merged, days: 2), tree("undated", .merged, days: nil),
                      tree("old-unmerged", .unmerged, days: 30), tree("old-unsaved", .unsaved(["a"]), days: 30), tree("old-stray", .orphaned, days: 30)]
         let snapshot = WorktreeSnapshot(scannedAt: now, repositories: [.init(root: "/repo", trees: trees)])
-        #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, now: now).map(\.name) == ["old-merged"])
+        #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, days: 7, now: now).map(\.name) == ["old-merged"])
+        #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, days: 30, now: now).isEmpty)
     }
 }
 

@@ -4,7 +4,11 @@ import SwiftUI
 nonisolated enum WorktreeFormat {
     /// "10.6 GB", as Finder counts.
     static func size(_ bytes: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        // "0 KB", not "Zero KB".
+        formatter.allowsNonnumericFormatting = false
+        return formatter.string(fromByteCount: Int64(bytes))
     }
 
     static func count(_ count: Int) -> String { count == 1 ? "1 worktree" : "\(count) worktrees" }
@@ -26,7 +30,7 @@ nonisolated enum WorktreeFormat {
         case .unsaved(let files):
             let shown = files.prefix(3).joined(separator: ", ")
             return files.count > 3 ? "\(shown) and \(files.count - 3) more" : shown
-        case .orphaned: return "A folder git does not list as a worktree, so the app cannot check it for unsaved work."
+        case .orphaned: return "Not a worktree git knows, so not checked for unsaved work"
         case .unchecked(let reason): return reason
         case .merged, .unmerged, .inUse: return nil
         }
@@ -94,123 +98,130 @@ extension WorktreeSnapshot {
     var other: [Worktree] { trees.filter { $0.state != .merged && $0.state != .inUse } }
 }
 
-/// The Disk window's worktrees page: every checkout agents left behind, by repository, with what removing each would cost.
-struct WorktreesView: View {
+/// The Disk window's worktrees page: every checkout agents left behind, by repository. The list and
+/// its one button; clearing by itself and sharing dependencies have pages of their own.
+struct WorktreesPane: View {
+    @ObservedObject var disk: DiskMonitor
     @ObservedObject var monitor: WorktreeMonitor
-    /// Leads back to the Disk window's first page.
-    var back: (() -> Void)?
-    @AppStorage(WorktreeMonitor.autoRemoveKey) private var autoRemove = false
-    /// What the person has asked to remove and not yet confirmed.
-    @State private var pending: [Worktree] = []
+    let ask: (DiskQuestion) -> Void
     @State private var collapsed: Set<String> = []
     /// Repositories showing every row, not only the first few.
     @State private var showingAll: Set<String> = []
 
-    private static let rowLimit = 8
+    private static let rowLimit = 6
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                if let snapshot = monitor.snapshot, !snapshot.trees.isEmpty {
-                    totals(snapshot)
-                    if !monitor.kept.isEmpty { keptNotice }
+        let snapshot = monitor.snapshot
+        let merged = snapshot?.merged ?? []
+        return VStack(alignment: .leading, spacing: 16) {
+            DiskPaneHeader(title: "Worktrees", about: "Checkouts your agents left behind.") {
+                if !merged.isEmpty {
+                    let measured = merged.allSatisfy { $0.bytes != nil }
+                    DiskPill(title: disk.isWorking ? "Removing" : "Remove merged" + (measured ? " \u{00B7} \(WorktreeFormat.size(WorktreeSnapshot.bytes(merged)))" : ""),
+                             filled: true, busy: disk.isWorking) {
+                        ask(DiskQuestion(title: "Remove \(merged.count == 1 ? "1 merged worktree" : "\(merged.count) merged worktrees")?",
+                                         message: (measured ? "Frees \(WorktreeFormat.size(WorktreeSnapshot.bytes(merged))). " : "")
+                                             + "Every branch stays, and nothing with unsaved work is touched.",
+                                         confirm: "Remove") { await disk.remove(merged) })
+                    }
+                    .disabled(disk.isWorking)
+                }
+            }
+            if let snapshot {
+                if !snapshot.blocked.isEmpty { blocked(snapshot.blocked) }
+                if snapshot.trees.isEmpty, !snapshot.unchecked.isEmpty {
+                    access(snapshot.unchecked)
+                } else if snapshot.trees.isEmpty, snapshot.blocked.isEmpty {
+                    DiskEmpty(art: .branches, title: "No worktrees left behind", text: "When an agent leaves a checkout in a repository, it is listed here.")
+                } else {
+                    if !snapshot.unchecked.isEmpty { unchecked(snapshot.unchecked) }
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 12) {
                             ForEach(snapshot.repositories) { repository($0) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: .infinity)
-                } else {
-                    Text(monitor.snapshot == nil ? "Looking for worktrees\u{2026}"
-                         : "No worktrees. When an agent leaves a checkout in a repository's .claude/worktrees, it is listed here.")
-                        .font(BrandFonts.sans(13.5))
-                        .foregroundStyle(PopoverPalette.secondary)
                 }
+            } else {
+                HStack(spacing: 8) { DiskSpinner(); Text("Looking for worktrees\u{2026}") }
+                    .font(DiskFont.sans(13.5))
+                    .foregroundStyle(PopoverPalette.secondary)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
-            .padding(.bottom, 20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-            Toggle("Remove merged worktrees by themselves, a week after their last use", isOn: $autoRemove)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(BrandFonts.sans(13))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 26)
-                .padding(.top, 12)
-            footer
-                .padding(.horizontal, 22)
-                .padding(.vertical, 14)
         }
-        .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
-        .background(PopoverPalette.background)
-        .foregroundStyle(PopoverPalette.text)
-        .font(BrandFonts.sans(14))
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            if let back { DiskBackLink(action: back).padding(.bottom, 6) }
-            Text("Worktrees")
-                .font(BrandFonts.sans(20, weight: .bold))
-                .tracking(-0.03 * 20)
-            Text("Checkouts your agents left behind. Removing one keeps its branch.")
-                .font(BrandFonts.sans(13))
+    // MARK: - Folders macOS guards
+
+    /// Said before macOS asks: why the app wants to look in the folders macOS guards, what it reads
+    /// there, and what follows. The button starts the looking, so the system's own dialog comes
+    /// straight after this and not out of nowhere.
+    private func access(_ folders: [String]) -> some View {
+        let list = DiskAccess.list(folders)
+        return VStack(spacing: 0) {
+            DiskArt(kind: .branches, width: 170)
+                .padding(.bottom, 16)
+            Text("Check \(list)?")
+                .font(DiskFont.sans(18, weight: .bold))
+                .tracking(-0.02 * 18)
+            Text("Your agents worked in repositories there. Their worktrees are inside.")
+                .font(DiskFont.sans(13.5))
                 .foregroundStyle(PopoverPalette.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 10) {
+                point("eye", "Only worktree names, sizes and git status are read.")
+                point("lock", "Nothing is uploaded, and nothing is removed unasked.")
+                point("hand.raised", "macOS asks you to confirm, once per folder.")
+            }
+            .padding(.vertical, 22)
+            DiskPill(title: monitor.isRefreshing ? "Checking" : "Check \(list)", filled: true, busy: monitor.isRefreshing) {
+                Task { await disk.allowAccess() }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, 50)
+    }
+
+    private func point(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(PopoverPalette.brandText)
+                .frame(width: 20)
+            Text(text).font(DiskFont.sans(13.5))
         }
     }
 
-    // MARK: - Totals
-
-    private func totals(_ snapshot: WorktreeSnapshot) -> some View {
-        let (merged, other, inUse) = (snapshot.merged, snapshot.other, snapshot.inUse)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(snapshot.isMeasured ? WorktreeFormat.size(WorktreeSnapshot.bytes(snapshot.trees)) : "Measuring\u{2026}")
-                    .font(BrandFonts.sans(25, weight: .semibold))
-                Text("\(WorktreeFormat.count(snapshot.trees.count)) in \(snapshot.repositories.count == 1 ? "1 repository" : "\(snapshot.repositories.count) repositories")")
-                    .font(BrandFonts.sans(13))
-                    .foregroundStyle(PopoverPalette.secondary)
-            }
-            WorktreeBar(merged: WorktreeSnapshot.bytes(merged), other: WorktreeSnapshot.bytes(other), inUse: WorktreeSnapshot.bytes(inUse))
-            HStack(spacing: 18) {
-                legend("Merged", merged, PopoverPalette.brand)
-                legend("Needs a look", other, PopoverPalette.bar)
-                legend("In use", inUse, PopoverPalette.track)
-            }
+    /// Some repositories are listed and others wait for the person's say.
+    private func unchecked(_ folders: [String]) -> some View {
+        HStack(spacing: 12) {
+            Text("\(DiskAccess.list(folders)) \(folders.count == 1 ? "has" : "have") not been checked.")
+                .font(DiskFont.sans(13.5, weight: .medium))
+            Spacer(minLength: 8)
+            DiskPill(title: monitor.isRefreshing ? "Checking" : "Check", busy: monitor.isRefreshing) { Task { await disk.allowAccess() } }
         }
-        .padding(14)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .frame(height: 56)
+        .background(PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 14))
+        .help("macOS will ask you to confirm, once for each folder.")
     }
 
-    @ViewBuilder
-    private func legend(_ title: String, _ trees: [Worktree], _ color: Color) -> some View {
-        if !trees.isEmpty {
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
-                Text("\(title) \(trees.count) \u{00B7} \(WorktreeFormat.size(WorktreeSnapshot.bytes(trees)))")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-            }
+    private func blocked(_ folders: [String]) -> some View {
+        HStack(spacing: 12) {
+            Text("macOS is not letting LobsterOne look in \(DiskAccess.list(folders)).")
+                .font(DiskFont.sans(13.5, weight: .medium))
+                .foregroundStyle(PopoverPalette.warningText)
+            Spacer(minLength: 8)
+            DiskPill(title: "Open Settings") { NSWorkspace.shared.open(DiskAccess.settingsURL) }
         }
-    }
-
-    private var keptNotice: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("Left as it was")
-                .font(BrandFonts.sans(13, weight: .semibold))
-            ForEach(monitor.kept, id: \.self) { line in
-                Text(line).font(BrandFonts.sans(12.5)).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .foregroundStyle(PopoverPalette.warningText)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.warningBackground, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .frame(height: 56)
+        .background(PopoverPalette.warningBackground, in: RoundedRectangle(cornerRadius: 14))
+        .help("Allow it under Privacy & Security, Files and Folders.")
     }
 
     // MARK: - Repositories
@@ -230,23 +241,19 @@ struct WorktreesView: View {
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .foregroundStyle(PopoverPalette.secondary)
                         .frame(width: 12)
-                    Text(repository.name).font(BrandFonts.sans(14, weight: .semibold))
+                    Text(repository.name).font(DiskFont.sans(14, weight: .semibold))
                     Spacer()
-                    Text(repositorySummary(repository))
-                        .font(BrandFonts.sans(13))
+                    Text(summary(repository))
+                        .font(DiskFont.sans(13))
                         .foregroundStyle(PopoverPalette.secondary)
-                    }
-                .padding(.horizontal, 12)
-                .frame(height: 42)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 52)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(repository.root)
             .accessibilityValue(open ? "Expanded" : "Collapsed")
-            if open, !repository.shareable.isEmpty {
-                Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-                sharing(repository)
-            }
             if open {
                 ForEach(shown) { tree in
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
@@ -256,41 +263,22 @@ struct WorktreesView: View {
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
                     Button { showingAll.insert(repository.id) } label: {
                         Text(moreLabel(trees.dropFirst(Self.rowLimit)))
-                            .font(BrandFonts.sans(13, weight: .medium))
+                            .font(DiskFont.sans(13, weight: .semibold))
                             .foregroundStyle(PopoverPalette.brandText)
-                            .padding(.horizontal, 12)
-                            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
+        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
     }
 
-    /// The offer to stop each new worktree installing its own dependencies, or the way back.
-    private func sharing(_ repository: WorktreeSnapshot.Repository) -> some View {
-        let on = repository.shareable.allSatisfy(repository.shared.contains)
-        let folders = repository.shareable.joined(separator: ", ")
-        return HStack(spacing: 10) {
-            Text(on ? "New worktrees link to the main checkout's \(folders)."
-                 : "Each new worktree installs its own \(folders). They can link to the main checkout's instead.")
-                .font(BrandFonts.sans(12.5))
-                .foregroundStyle(PopoverPalette.secondary)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            link(on ? "Stop" : "Share") { Task { await monitor.setSharing(!on, in: repository) } }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .help("Sets Claude Code's worktree.symlinkDirectories in this repository's .claude/settings.local.json. A worktree on a branch with other dependencies sees the main checkout's install until it runs its own.")
-    }
-
-    private func repositorySummary(_ repository: WorktreeSnapshot.Repository) -> String {
-        let count = WorktreeFormat.count(repository.trees.count)
-        guard repository.trees.allSatisfy({ $0.bytes != nil }) else { return count }
-        return "\(count) \u{00B7} \(WorktreeFormat.size(WorktreeSnapshot.bytes(repository.trees)))"
+    private func summary(_ repository: WorktreeSnapshot.Repository) -> String {
+        guard repository.trees.allSatisfy({ $0.bytes != nil }) else { return WorktreeFormat.count(repository.trees.count) }
+        return "\(repository.trees.count) \u{00B7} \(WorktreeFormat.size(WorktreeSnapshot.bytes(repository.trees)))"
     }
 
     private func moreLabel(_ rest: ArraySlice<Worktree>) -> String {
@@ -298,161 +286,72 @@ struct WorktreesView: View {
     }
 
     private func row(_ tree: Worktree) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 10) {
-                (Text(tree.name).fontWeight(.medium)
-                 + Text(tree.branch.map { "  \($0)" } ?? "").foregroundColor(PopoverPalette.secondary))
-                    .font(BrandFonts.sans(13))
+        let going = monitor.removing.contains(tree.path)
+        let detail = WorktreeFormat.note(tree.state)
+            ?? [tree.branch, tree.lastUsed.map { TeamFormat.when($0, now: Date()) }].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tree.name).font(DiskFont.sans(13.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Text(detail)
+                    .font(DiskFont.sans(12))
+                    .foregroundStyle(PopoverPalette.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                chip(tree.state)
-                    .frame(width: 132, alignment: .leading)
-                Text(tree.lastUsed.map { TeamFormat.when($0, now: Date()) } ?? "")
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .frame(width: 76, alignment: .trailing)
-                Text(tree.bytes.map(WorktreeFormat.size) ?? "\u{2026}")
-                    .frame(width: 72, alignment: .trailing)
-                // In a stack of its own: a row with no action must keep the column.
-                HStack(spacing: 12) { action(tree) }
-                    .frame(width: 100, alignment: .trailing)
             }
-            .font(BrandFonts.sans(13))
-            if let note = WorktreeFormat.note(tree.state) {
-                Text(note)
-                    .font(BrandFonts.sans(12))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            chip(tree.state)
+            Group {
+                if let bytes = tree.bytes { Text(WorktreeFormat.size(bytes)) } else { DiskSpinner() }
             }
+            .frame(width: 86, alignment: .trailing)
+            // In a stack of its own: a row with no action must keep the column.
+            HStack(spacing: 0) { action(tree, going: going) }
+                .frame(width: 68, alignment: .trailing)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .font(DiskFont.sans(13))
+        .padding(.horizontal, 14)
+        .frame(height: 62)
+        .opacity(going ? 0.55 : 1)
         .help(tree.path)
     }
 
     private func chip(_ state: Worktree.State) -> some View {
-        let (text, background): (Color, Color) = switch state {
-        case .merged: (PopoverPalette.successText, PopoverPalette.successBackground)
-        case .unsaved: (PopoverPalette.warningText, PopoverPalette.warningBackground)
-        case .inUse: (PopoverPalette.brandText, PopoverPalette.blush)
-        case .unmerged, .orphaned, .unchecked: (PopoverPalette.secondary, PopoverPalette.cardHover)
+        let tone: DiskChip.Tone = switch state {
+        case .merged: .good
+        case .unsaved: .warn
+        case .inUse: .busy
+        case .unmerged, .orphaned, .unchecked: .plain
         }
-        return HStack(spacing: 4) {
-            if state == .merged { LineGlyph(data: HorizonGlyphs.check, size: 10, lineWidth: 2.6) }
-            Text(WorktreeFormat.label(state)).font(BrandFonts.sans(11.5, weight: .medium)).lineLimit(1)
-        }
-        .foregroundStyle(text)
-        .padding(.horizontal, 8)
-        .frame(height: 20)
-        .background(background, in: Capsule())
-        .help(WorktreeFormat.help(state))
+        return DiskChip(text: WorktreeFormat.label(state), tone: tone, tick: state == .merged)
+            .help(WorktreeFormat.help(state))
     }
 
     @ViewBuilder
-    private func action(_ tree: Worktree) -> some View {
-        if monitor.removing.contains(tree.path) {
-            Text("Removing\u{2026}").foregroundStyle(PopoverPalette.secondary)
+    private func action(_ tree: Worktree, going: Bool) -> some View {
+        if going {
+            DiskSpinner()
         } else if tree.canRemove {
-            link("Remove") { pending = [tree] }
-                .disabled(!monitor.removing.isEmpty)
+            DiskLink(title: "Remove") {
+                let frees = tree.bytes.map { "Frees \(WorktreeFormat.size($0)). " } ?? ""
+                let stays = tree.state == .unmerged ? (tree.branch.map { "Its commits stay on \($0)." } ?? "Its commits stay in the repository.")
+                    : "Its branch stays."
+                ask(DiskQuestion(title: "Remove worktree \u{201C}\(tree.name)\u{201D}?", message: frees + stays, confirm: "Remove") {
+                    await disk.remove([tree])
+                })
+            }
+            .disabled(disk.isWorking)
+        } else if tree.state == .orphaned {
+            DiskLink(title: "Trash") {
+                let takes = tree.bytes.map { " It takes \(WorktreeFormat.size($0)), which comes back when you empty the Trash." } ?? ""
+                ask(DiskQuestion(title: "Move \u{201C}\(tree.name)\u{201D} to the Trash?",
+                                 message: "Git has no record of this folder, so it was not checked for unsaved work." + takes,
+                                 confirm: "Move to Trash") { await disk.remove([tree]) })
+            }
+            .disabled(disk.isWorking)
+            .help("Move the folder to the Trash")
         } else if tree.state != .inUse {
-            link("Show") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }
+            DiskLink(title: "Show") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }
                 .help("Show the folder in Finder")
-            if tree.state == .orphaned {
-                link("Trash") { pending = [tree] }
-                    .disabled(!monitor.removing.isEmpty)
-                    .help("Move the folder to the Trash")
-            }
         }
-    }
-
-    private func link(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(PopoverPalette.brandText)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Footer
-
-    @ViewBuilder
-    private var footer: some View {
-        if !pending.isEmpty {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(question).font(BrandFonts.sans(13.5, weight: .semibold))
-                    Text(reassurance)
-                        .font(BrandFonts.sans(12.5))
-                        .foregroundStyle(PopoverPalette.secondary)
-                }
-                Spacer()
-                pill("Cancel", filled: false) { pending = [] }
-                    .keyboardShortcut(.cancelAction)
-                pill(pending.first?.state == .orphaned ? "Move to Trash" : "Remove", filled: true) {
-                    let trees = pending
-                    pending = []
-                    Task { await monitor.remove(trees) }
-                }
-            }
-        } else {
-            HStack(spacing: 12) {
-                pill("Refresh", filled: false) { Task { await monitor.refresh() } }
-                    .disabled(monitor.isRefreshing || !monitor.removing.isEmpty)
-                Text(status)
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                Spacer()
-                if let merged = monitor.snapshot?.merged, !merged.isEmpty {
-                    pill(bulkTitle(merged), filled: true) { pending = merged }
-                        .disabled(!monitor.removing.isEmpty)
-                }
-            }
-        }
-    }
-
-    private var status: String {
-        if !monitor.removing.isEmpty { return "Removing \(WorktreeFormat.count(monitor.removing.count))\u{2026}" }
-        if monitor.isRefreshing { return monitor.snapshot.map { $0.isMeasured ? "Checking\u{2026}" : "Measuring\u{2026}" } ?? "Checking\u{2026}" }
-        return monitor.snapshot.map { "Checked \(TeamFormat.when($0.scannedAt, now: Date()))" } ?? ""
-    }
-
-    private func bulkTitle(_ merged: [Worktree]) -> String {
-        let measured = merged.allSatisfy { $0.bytes != nil }
-        return "Remove \(merged.count) merged" + (measured ? " \u{00B7} \(WorktreeFormat.size(WorktreeSnapshot.bytes(merged)))" : "")
-    }
-
-    private var question: String {
-        let measured = pending.allSatisfy { $0.bytes != nil }
-        let freeing = measured ? " and free \(WorktreeFormat.size(WorktreeSnapshot.bytes(pending)))" : ""
-        if pending.count == 1, let tree = pending.first, tree.state == .orphaned { return "Move \(tree.name) to the Trash?" }
-        if pending.count == 1, let tree = pending.first { return "Remove \(tree.name)\(freeing)?" }
-        return "Remove \(WorktreeFormat.count(pending.count))\(freeing)?"
-    }
-
-    private var reassurance: String {
-        if pending.count == 1, pending.first?.state == .orphaned {
-            return "Git has no record of it, so it is not checked for unsaved work. It stays in the Trash until you empty it."
-        }
-        if pending.count == 1, let tree = pending.first, tree.state == .unmerged {
-            return tree.branch.map { "Its commits stay on \($0)." } ?? "Its commits stay in the repository."
-        }
-        return "Every branch stays. Nothing with unsaved work is touched."
-    }
-
-    private func pill(_ title: String, filled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(filled ? PopoverPalette.onBrand : PopoverPalette.text)
-                .padding(.horizontal, 16)
-                .frame(height: 32)
-                .background(filled ? PopoverPalette.brand : PopoverPalette.card, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 }
