@@ -385,7 +385,7 @@ struct DiskView: View {
                        note: shareable.isEmpty ? nil : "\(sharing) of \(shareable.count)")
 
             group("Kept")
-            sidebarRow(.history, symbol: "text.bubble", title: "Session history",
+            sidebarRow(.history, symbol: "text.bubble", title: "History",
                        note: monitor.historyBytes.map(WorktreeFormat.size))
 
             Spacer(minLength: 0)

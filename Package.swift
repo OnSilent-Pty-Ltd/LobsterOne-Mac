@@ -17,7 +17,7 @@ let package = Package(
             ],
             path: "Sources/LobsterOne",
             exclude: ["Resources/Info.plist", "Resources/LobsterOne.entitlements"],
-            resources: [.copy("Resources/Fonts"), .copy("Resources/ScreensaverStyles"), .copy("Resources/Garry"), .copy("Resources/Packs"), .copy("Resources/Sounds"), .copy("Resources/Crew")]
+            resources: [.copy("Resources/Fonts"), .copy("Resources/ScreensaverStyles"), .copy("Resources/Garry"), .copy("Resources/Packs"), .copy("Resources/Sounds"), .copy("Resources/Crew"), .copy("Resources/Disk")]
         ),
         .testTarget(
             name: "LobsterOneTests",
