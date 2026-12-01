@@ -214,6 +214,54 @@ private final class FakeDisk {
         #expect(DiskAlert.decide(safeBytes: over, enabled: false, notified: false) == (false, false))
     }
 
+    @Test func autoCleanIsOffUntilTurnedOnAndWaitsTheChosenDays() throws {
+        let defaults = try #require(UserDefaults(suiteName: "auto-clean-\(UUID().uuidString)"))
+        #expect(DiskAutoClean.days(.scratch, defaults: defaults) == nil)
+        defaults.set(true, forKey: DiskAutoClean.enabledKey(.scratch))
+        #expect(DiskAutoClean.days(.scratch, defaults: defaults) == 30)
+        defaults.set(14, forKey: DiskAutoClean.daysKey(.scratch))
+        #expect(DiskAutoClean.days(.scratch, defaults: defaults) == 14)
+        // A number the menu does not offer falls back to the default, not to "at once".
+        defaults.set(0, forKey: DiskAutoClean.daysKey(.scratch))
+        #expect(DiskAutoClean.days(.scratch, defaults: defaults) == 30)
+        // One kind's switch says nothing about another's.
+        #expect(DiskAutoClean.days(.npx, defaults: defaults) == nil)
+
+        #expect(DiskAutoClean.isDue(now.addingTimeInterval(-31 * 86_400), days: 30, now: now))
+        #expect(!DiskAutoClean.isDue(now.addingTimeInterval(-29 * 86_400), days: 30, now: now))
+        #expect(!DiskAutoClean.isDue(nil, days: 7, now: now))
+
+        func item(_ name: String, _ state: DiskItem.State, days: Double) -> DiskItem {
+            DiskItem(path: "/tmp/\(name)", kind: .scratch, title: name, detail: nil, state: state, lastUsed: now.addingTimeInterval(-days * 86_400))
+        }
+        let items = [item("old", .clearable, days: 40), item("recent", .clearable, days: 3), item("old-in-use", .kept("In use"), days: 40),
+                     item("old-unknown", .kept("Unknown"), days: 400)]
+        #expect(DiskMonitor.dueForAutoClean(items, days: 30, now: now).map(\.title) == ["old"])
+        #expect(DiskMonitor.dueForAutoClean(items, days: 60, now: now).isEmpty)
+
+        #expect(DiskAutoClean.last(.scratch, defaults: defaults) == nil)
+        let record = DiskAutoClean.Record(date: Date(timeIntervalSince1970: 1_800_000_000), count: 3, bytes: 12_345)
+        DiskAutoClean.record(record, for: .scratch, defaults: defaults)
+        #expect(DiskAutoClean.last(.scratch, defaults: defaults) == record)
+    }
+
+    @Test func theFirstReleasesWorktreeSwitchCarriesOver() throws {
+        let on = try #require(UserDefaults(suiteName: "auto-clean-\(UUID().uuidString)"))
+        on.set(true, forKey: "worktreesAutoRemove")
+        DiskAutoClean.migrate(defaults: on)
+        #expect(DiskAutoClean.days(.worktrees, defaults: on) == 7)
+        #expect(on.object(forKey: "worktreesAutoRemove") == nil)
+        // Run again after the person has changed their mind: their choice stands.
+        on.set(false, forKey: DiskAutoClean.enabledKey(.worktrees))
+        DiskAutoClean.migrate(defaults: on)
+        #expect(DiskAutoClean.days(.worktrees, defaults: on) == nil)
+
+        let off = try #require(UserDefaults(suiteName: "auto-clean-\(UUID().uuidString)"))
+        off.set(false, forKey: "worktreesAutoRemove")
+        DiskAutoClean.migrate(defaults: off)
+        #expect(DiskAutoClean.days(.worktrees, defaults: off) == nil)
+    }
+
     @Test func versionsCompareByNumber() {
         #expect(DiskScanner.isOlder("2.1.99", than: "2.1.325"))
         #expect(!DiskScanner.isOlder("2.10", than: "2.9.9"))

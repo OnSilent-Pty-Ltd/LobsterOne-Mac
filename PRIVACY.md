@@ -70,13 +70,14 @@ Each file it edits gets a `.lobsterone-backup` copy first, where noted.
 | `~/.codex/hooks.json` (backup), `~/.vibe/hooks.toml` (backup) | Sound-cue hooks that run `afplay` | When you turn on sounds |
 | `~/.lobsterone/config.json` | A copy of the telemetry settings, used to repair them | Setup |
 | `~/.claude/agents/` and `~/.claude/agent-memory/` | Agent files for crew you hire. Only files the app wrote are ever changed or removed | When you hire or let go of crew |
-| `.claude/worktrees/` in your repositories | Removes a worktree folder with `git worktree remove`, never with `--force`, so git refuses one that has unsaved files. An untracked `node_modules`, `.venv` or `venv` in it is deleted first. The branch is kept | When you press Remove or Clear in the Disk window. If you turn on "Remove merged worktrees by themselves", also without asking, for worktrees already merged and untouched for a week |
+| `.claude/worktrees/` in your repositories | Removes a worktree folder with `git worktree remove`, never with `--force`, so git refuses one that has unsaved files. An untracked `node_modules`, `.venv` or `venv` in it is deleted first. The branch is kept | When you press Remove or Clear in the Disk window. If you turn on "Remove merged worktrees automatically", also without asking, for worktrees already merged and not used for the days you chose |
 | `/private/tmp/claude-<your user id>/` | Deletes the scratch folder of a session that has not written for a day | Only when you press Clear in the Disk window |
 | `~/.local/share/claude/versions`, `~/Library/Application Support/Claude/claude-code` | Deletes a version of Claude Code that is not the current one, not the newest, and not running | Only when you press Clear in the Disk window |
 | `~/Library/Developer/Xcode/DerivedData` | Deletes a build folder whose project is no longer on disk | Only when you press Clear in the Disk window |
 | `~/.npm/_npx` | Deletes a tool npx fetched that has not been used for 30 days and is not running | Only when you press Clear in the Disk window |
 | A folder in `.claude/worktrees/` that git does not list | Moved to the Trash, not deleted | Only when you press Trash on it in the Disk window |
 | `.claude/settings.local.json` in a repository, and a line in its `.git/info/exclude` if git would otherwise show that file as new | Claude Code's `worktree.symlinkDirectories`, so new worktrees link to the main checkout's `node_modules` or virtual environment | Only when you press Share in the Disk window; Stop takes it out again |
+| Scratch folders, old versions, build folders and npx tools, as above | The same deletions, without asking each time | Only for a kind whose "automatically" switch you have turned on, and only what that page already marks as safe and has not been used for the days you chose. Every switch is off until you turn it on |
 | `~/.zshrc`, `~/.bashrc`, `~/.zprofile`, `~/.bash_profile` | Comments out old telemetry lines | Only when you choose that fix in Diagnostics |
 
 ## Stopping it
