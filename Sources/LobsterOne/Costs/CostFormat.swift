@@ -74,7 +74,7 @@ nonisolated enum CostErrorCopy {
         case .needsSignIn(let profile):
             let command = signInCommand(profile: profile)
             return Info(title: "Your AWS sign-in has expired",
-                        detail: "Run \(command) in Terminal, then refresh. LobsterOne won't open the browser to sign you in on its own.",
+                        detail: "Run \(command) in Terminal and the costs come back on their own. LobsterOne opens the browser to sign you in only when you click Sign in.",
                         action: nil, command: command)
         case .cliMissing:
             return Info(title: "This profile needs the AWS CLI",

@@ -81,6 +81,43 @@ nonisolated enum AWSProfiles {
         return staticKeys(name, configContents: config, credentialsContents: creds)
     }
 
+    /// What `aws sso login` has to be given to renew a profile's sign-in. Several profiles
+    /// can share one `sso_session`, and signing in to it renews them all.
+    enum SignInTarget: Hashable, Sendable {
+        case session(String)
+        case profile(String)
+
+        /// Each value is one argv element, never part of a shell string.
+        var arguments: [String] {
+            switch self {
+            case .session(let name): ["sso", "login", "--sso-session", name]
+            case .profile(let name): ["sso", "login", "--profile", name]
+            }
+        }
+    }
+
+    /// Where a profile signs in, or nil when `aws sso login` can't renew it (keys, MFA, a
+    /// credential process). A role profile signs in wherever its `source_profile` does.
+    static func signInTarget(_ name: String, configContents: String, credentialsContents: String) -> SignInTarget? {
+        var name = name
+        // A role can sit on a role; a loop in the files ends after a few steps.
+        for _ in 0..<5 {
+            guard isValidName(name) else { return nil }
+            let config = settings(of: configHeaders(name), in: configContents)
+            if let session = config["sso_session"] { return isValidName(session) ? .session(session) : nil }
+            if config["sso_start_url"] != nil { return .profile(name) }
+            guard case .assumeRole(let source?) = profileKind(name, configContents: configContents,
+                                                              credentialsContents: credentialsContents) else { return nil }
+            name = source
+        }
+        return nil
+    }
+
+    static func signInTargetFromDisk(_ name: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> SignInTarget? {
+        let (config, creds) = files(home: home)
+        return signInTarget(name, configContents: config, credentialsContents: creds)
+    }
+
     /// Names we are willing to pass to the CLI: letters, digits and `._-@+`,
     /// up to 64 characters, not starting with `-` (which would read as a flag).
     static func isValidName(_ name: String) -> Bool {

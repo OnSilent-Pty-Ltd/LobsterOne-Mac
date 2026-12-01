@@ -166,6 +166,11 @@ struct AWSSettingsPane: View {
                 Text("Covered by \(AWSCostService.label(other))")
                     .foregroundStyle(PopoverPalette.tertiary)
                     .help("Removing this login saves a request and changes nothing in the list")
+            } else if let connection, let problem = service.fetchProblems[connection], !Self.failed(check) {
+                // The login signs in, but its costs couldn't be read at the last refresh.
+                Text(Self.fetchReason(problem))
+                    .foregroundStyle(PopoverPalette.warningText)
+                    .help(CostErrorCopy.describe(problem).detail)
             } else {
             switch check {
             case nil:
@@ -260,6 +265,21 @@ struct AWSSettingsPane: View {
         }
     }
 
+    /// Why a connected login is missing from the total, in a few words.
+    private static func fetchReason(_ error: CostError) -> String {
+        switch error {
+        case .accessDenied: "Not allowed to read costs"
+        case .notEnabled: "Cost Explorer is off"
+        case .other: "Costs couldn't be read"
+        default: shortReason(error)
+        }
+    }
+
+    private static func failed(_ check: AWSCostService.LoginCheck?) -> Bool {
+        if case .failed = check { return true }
+        return false
+    }
+
     private func recheck(_ name: String) {
         Task { await service.check(name) }
     }
@@ -278,7 +298,12 @@ struct AWSSettingsPane: View {
             if connected { Chip(text: "Connected", tone: .success) }
             Spacer(minLength: 8)
             if connected {
-                if let account = service.identities[.accessKeys]?.account {
+                if let problem = service.fetchProblems[.accessKeys] {
+                    Text(Self.fetchReason(problem))
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.warningText)
+                        .help(CostErrorCopy.describe(problem).detail)
+                } else if let account = service.identities[.accessKeys]?.account {
                     Text("Account \(account)")
                         .font(BrandFonts.sans(12.5))
                         .foregroundStyle(PopoverPalette.secondary)

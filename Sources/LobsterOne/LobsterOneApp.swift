@@ -165,6 +165,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusBar.onRefreshNow = { [weak self] in self?.pollingService.refreshNow() }
         statusBar.onShowDiagnostics = { [weak self] in self?.showSettings(tab: .diagnostics) }
         statusBar.onShowAWSSettings = { [weak self] in self?.showSettings(tab: .aws) }
+        statusBar.onAWSSignIn = { [weak self] in self?.awsCosts.signInToFailed() }
+        statusBar.onAWSCancelSignIn = { [weak self] in self?.awsCosts.cancelSignIn() }
+        statusBar.onAWSPageOpened = { [weak self] in
+            Task { await self?.awsCosts.retryFailed() }
+        }
         statusBar.onNotificationsViewed = { [weak self] in
             self?.pollingService.markAllNotificationsRead()
         }
