@@ -178,13 +178,30 @@ nonisolated enum DiskScanner {
 
     /// Xcode build folders whose project is no longer on disk. Folders for projects that still exist
     /// are Xcode's working state and are not listed; neither is one with no record of its project.
-    static func builds(derivedData: String = defaultDerivedData, now: Date = Date(), fileManager: FileManager = .default) -> [DiskItem] {
+    ///
+    /// A project in a folder macOS guards is only judged gone once the person has agreed to have that
+    /// folder looked at and macOS lets it be: a folder the app may not read looks empty, not absent.
+    static func builds(derivedData: String = defaultDerivedData, now: Date = Date(), access: DiskAccess = .standard(),
+                       fileManager: FileManager = .default) -> [DiskItem] {
+        var readable: [String: Bool] = [:]
+        func mayJudge(_ workspace: String) -> Bool {
+            guard let root = access.root(of: workspace) else { return true }
+            guard access.allowed else { return false }
+            if let known = readable[root] { return known }
+            let ok = !DiskAccess.isBlocked(root, fileManager: fileManager)
+            readable[root] = ok
+            return ok
+        }
+        return builds(derivedData: derivedData, now: now, mayJudge: mayJudge, fileManager: fileManager)
+    }
+
+    private static func builds(derivedData: String, now: Date, mayJudge: (String) -> Bool, fileManager: FileManager) -> [DiskItem] {
         children(of: derivedData, fileManager).compactMap { name -> DiskItem? in
             let path = derivedData + "/" + name
             guard isRealDirectory(path, fileManager),
                   let data = fileManager.contents(atPath: path + "/info.plist"),
                   let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  let workspace = plist["WorkspacePath"] as? String, workspace.hasPrefix("/"),
+                  let workspace = plist["WorkspacePath"] as? String, workspace.hasPrefix("/"), mayJudge(workspace),
                   !fileManager.fileExists(atPath: workspace), !isOnMissingVolume(workspace, fileManager) else { return nil }
             let lastUsed = modified(path, fileManager)
             // A build just made for a checkout that was then removed may still be linking.
@@ -271,9 +288,10 @@ nonisolated enum DiskScanner {
     }
 
     /// Everything but worktrees, in one pass.
-    static func scan(places: Places = Places(), claudeDirectory: URL = TeamScanner.defaultClaudeDirectory, now: Date = Date()) -> [DiskItem] {
+    static func scan(places: Places = Places(), claudeDirectory: URL = TeamScanner.defaultClaudeDirectory, now: Date = Date(),
+                     access: DiskAccess = .standard()) -> [DiskItem] {
         scratch(root: places.scratch, claudeDirectory: claudeDirectory, now: now) + versions(stores: places.stores)
-            + builds(derivedData: places.derivedData, now: now) + npx(root: places.npx, now: now)
+            + builds(derivedData: places.derivedData, now: now, access: access) + npx(root: places.npx, now: now)
     }
 
     // MARK: - Clearing
@@ -293,11 +311,12 @@ nonisolated enum DiskScanner {
     /// Deletes one item for good, if a fresh look still calls it clearable. The look is the scanner's
     /// own, so only a path it would list itself can go.
     static func remove(_ item: DiskItem, places: Places = Places(), claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
-                       running: [String]? = nil, now: Date = Date(), fileManager: FileManager = .default) throws {
+                       running: [String]? = nil, now: Date = Date(), access: DiskAccess = .standard(),
+                       fileManager: FileManager = .default) throws {
         let fresh: [DiskItem] = switch item.kind {
         case .scratch: scratch(root: places.scratch, claudeDirectory: claudeDirectory, now: now, fileManager: fileManager)
         case .version: versions(stores: places.stores, running: running ?? runningPrograms(), fileManager: fileManager)
-        case .build: builds(derivedData: places.derivedData, now: now, fileManager: fileManager)
+        case .build: builds(derivedData: places.derivedData, now: now, access: access, fileManager: fileManager)
         case .npx: npx(root: places.npx, running: running ?? runningCommands(), now: now, fileManager: fileManager)
         }
         guard let found = fresh.first(where: { $0.path == item.path }) else { throw Failure.notKnown }

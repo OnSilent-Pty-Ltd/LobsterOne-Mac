@@ -60,6 +60,12 @@ final class DiskMonitor: ObservableObject {
         if isMeasured { DiskAlertNotifier.check(safeBytes: safeBytes) }
     }
 
+    /// The person read why and pressed Continue: guarded folders may be looked at from now on.
+    func allowAccess() async {
+        await worktrees.allowAccess()
+        await refreshItems(ifOlderThan: 0)
+    }
+
     /// What one press of "Clear everything safe" would free.
     var safeBytes: Int { WorktreeSnapshot.bytes(worktrees.snapshot?.merged ?? []) + Self.bytes(clearable) }
 

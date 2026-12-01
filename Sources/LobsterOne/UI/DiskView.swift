@@ -127,7 +127,7 @@ struct DiskCard: View {
 
     var body: some View {
         let totals = DiskTotals(monitor)
-        if monitor.worktrees.snapshot != nil, monitor.items != nil, totals.total > 0 || !totals.measured {
+        if let snapshot = monitor.worktrees.snapshot, monitor.items != nil, totals.total > 0 || !totals.measured || !snapshot.unchecked.isEmpty {
             Button(action: open) { card(totals) }
                 .buttonStyle(.plain)
                 .onHover { hovering = $0 }
@@ -136,7 +136,8 @@ struct DiskCard: View {
     }
 
     private func card(_ totals: DiskTotals) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let unchecked = monitor.worktrees.snapshot?.unchecked ?? []
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Agent leftovers")
                     .font(BrandFonts.sans(14))
@@ -151,13 +152,13 @@ struct DiskCard: View {
             WorktreeBar(merged: totals.safe, other: totals.look, inUse: totals.kept)
                 .padding(.top, 10)
             HStack(spacing: 8) {
-                Text("Worktrees, builds, scratch, old tools")
+                Text(unchecked.isEmpty ? "Worktrees, builds, scratch, old tools" : "\(DiskAccess.list(unchecked)) not checked yet")
                     .font(BrandFonts.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
-                Text(totals.measured && totals.safe > 0 ? "Free \(WorktreeFormat.size(totals.safe))" : "Review")
+                Text(!unchecked.isEmpty ? "Check" : totals.measured && totals.safe > 0 ? "Free \(WorktreeFormat.size(totals.safe))" : "Review")
                     .font(BrandFonts.sans(12.5, weight: .semibold))
                     .foregroundStyle(PopoverPalette.brandText)
                     .lineLimit(1)
@@ -198,7 +199,7 @@ final class DiskWindow {
 }
 
 struct DiskView: View {
-    enum Page: Equatable { case overview, worktrees, items(DiskItem.Kind) }
+    enum Page: Equatable { case overview, worktrees, items(DiskItem.Kind), access }
 
     @ObservedObject var monitor: DiskMonitor
     @State var page: Page = .overview
@@ -210,6 +211,11 @@ struct DiskView: View {
         case .overview: overview
         case .worktrees: WorktreesView(monitor: monitor.worktrees, back: { page = .overview })
         case .items(let kind): DiskItemsView(monitor: monitor, kind: kind, back: { page = .overview })
+        case .access:
+            DiskAccessView(folders: monitor.worktrees.snapshot?.unchecked ?? [], back: { page = .overview }) {
+                page = .overview
+                Task { await monitor.allowAccess() }
+            }
         }
     }
 
@@ -301,17 +307,33 @@ struct DiskView: View {
         let trees = snapshot?.trees ?? []
         let merged = snapshot?.merged ?? []
         let repos = snapshot?.repositories.count ?? 0
-        let detail = snapshot == nil ? "Looking\u{2026}" : trees.isEmpty ? "None left behind"
-            : "\(trees.count) in \(repos == 1 ? "1 repo" : "\(repos) repos") \u{00B7} \(merged.count) already merged"
-        return row(symbol: "arrow.triangle.branch", title: "Worktrees", detail: detail,
-                   bytes: snapshot?.isMeasured == true ? WorktreeSnapshot.bytes(trees) : nil,
+        let found = "\(trees.count) in \(repos == 1 ? "1 repo" : "\(repos) repos") \u{00B7} \(merged.count) already merged"
+        let bytes = snapshot?.isMeasured == true ? WorktreeSnapshot.bytes(trees) : nil
+        // Folders macOS guards come first: until they are looked at, the count below is not the whole story.
+        if let unchecked = snapshot?.unchecked, !unchecked.isEmpty {
+            let folders = DiskAccess.list(unchecked)
+            return row(symbol: "arrow.triangle.branch", title: "Worktrees",
+                       detail: trees.isEmpty ? "Your repositories in \(folders) have not been checked" : "\(found) \u{00B7} \(folders) not checked",
+                       bytes: bytes, free: 0, open: { page = .access }, action: "Check \(folders)")
+        }
+        if let blocked = snapshot?.blocked, !blocked.isEmpty {
+            return row(symbol: "arrow.triangle.branch", title: "Worktrees",
+                       detail: "macOS is not letting LobsterOne look in \(DiskAccess.list(blocked))",
+                       bytes: bytes, free: 0, open: { NSWorkspace.shared.open(DiskAccess.settingsURL) }, action: "Open Settings")
+        }
+        let detail = snapshot == nil ? "Looking\u{2026}" : trees.isEmpty ? "None left behind" : found
+        return row(symbol: "arrow.triangle.branch", title: "Worktrees", detail: detail, bytes: bytes,
                    free: WorktreeSnapshot.bytes(merged), open: trees.isEmpty ? nil : { page = .worktrees })
     }
 
     private func itemsRow(_ kind: DiskItem.Kind, symbol: String) -> some View {
         let items = monitor.items(kind)
         let clearable = items.filter { $0.state == .clearable }
-        let detail: String = if monitor.items == nil { "Looking\u{2026}" } else if items.isEmpty { "None found" } else {
+        let unchecked = monitor.worktrees.snapshot?.unchecked ?? []
+        let detail: String = if monitor.items == nil { "Looking\u{2026}" } else if items.isEmpty {
+            // A project in a folder not yet looked at cannot be called gone.
+            kind == .build && !unchecked.isEmpty ? "Looked for once \(DiskAccess.list(unchecked)) \(unchecked.count == 1 ? "is" : "are") checked" : "None found"
+        } else {
             switch kind {
             case .scratch: "\(items.count) from sessions \u{00B7} \(clearable.count) not in use"
             case .version: "Claude Code keeps \(items.count) \u{00B7} \(clearable.count) not current"
@@ -330,7 +352,7 @@ struct DiskView: View {
     }
 
     private func row(symbol: String, title: String, detail: String, bytes: Int?, free: Int, open: (() -> Void)?,
-                     trailing: String? = nil) -> some View {
+                     trailing: String? = nil, action: String? = nil) -> some View {
         Button { open?() } label: {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
@@ -346,7 +368,7 @@ struct DiskView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(bytes.map(WorktreeFormat.size) ?? "\u{2026}")
+                Text(bytes.map { $0 == 0 ? "" : WorktreeFormat.size($0) } ?? "\u{2026}")
                     .font(BrandFonts.sans(13.5, weight: .medium))
                     .frame(width: 90, alignment: .trailing)
                 Group {
@@ -354,14 +376,16 @@ struct DiskView: View {
                         Text(trailing).foregroundStyle(PopoverPalette.secondary)
                     } else if open != nil {
                         HStack(spacing: 4) {
-                            Text(free > 0 ? "Free \(WorktreeFormat.size(free))" : "Review").fontWeight(.semibold)
+                            Text(action ?? (free > 0 ? "Free \(WorktreeFormat.size(free))" : "Review")).fontWeight(.semibold)
                             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                         }
                         .foregroundStyle(PopoverPalette.brandText)
                     }
                 }
                 .font(BrandFonts.sans(12.5))
-                .frame(width: 130, alignment: .trailing)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 130, alignment: .trailing)
             }
             .padding(.horizontal, 12)
             .frame(height: 56)
@@ -406,6 +430,82 @@ struct DiskView: View {
                 }
             }
         }
+    }
+}
+
+/// Said before macOS asks: why the app wants to look in the folders macOS guards, what it reads
+/// there, and what follows. Continue is what starts the looking, so the system's own dialog comes
+/// straight after this page and not out of nowhere.
+struct DiskAccessView: View {
+    /// The guarded folders sessions ran in, by name.
+    let folders: [String]
+    let back: () -> Void
+    let allow: () -> Void
+
+    var body: some View {
+        let list = DiskAccess.list(folders.isEmpty ? ["Desktop", "Documents"] : folders)
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 1) {
+                    DiskBackLink(action: back).padding(.bottom, 6)
+                    Text("Check \(list)")
+                        .font(BrandFonts.sans(20, weight: .bold))
+                        .tracking(-0.03 * 20)
+                    Text("Your coding agents worked in repositories there. The worktrees they left behind are inside those repositories.")
+                        .font(BrandFonts.sans(13))
+                        .foregroundStyle(PopoverPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    point("folder", "What LobsterOne looks at",
+                          "Only the repositories your Claude Code sessions ran in: the names and sizes of their worktrees, and what git says about each one.")
+                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    point("lock", "What stays put",
+                          "None of it is uploaded. Nothing is removed until you press a button, and your other files are not read.")
+                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    point("hand.raised", "What happens next",
+                          "macOS asks you to confirm, once for each folder. Say no there and LobsterOne leaves that folder alone; you can change your answer in System Settings, under Privacy & Security, Files and Folders.")
+                }
+                .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 6)
+            .padding(.bottom, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+            HStack(spacing: 12) {
+                Spacer()
+                DiskPill(title: "Not now", filled: false, action: back)
+                    .keyboardShortcut(.cancelAction)
+                DiskPill(title: "Continue", filled: true, action: allow)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+        }
+        .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
+        .background(PopoverPalette.background)
+        .foregroundStyle(PopoverPalette.text)
+        .font(BrandFonts.sans(14))
+    }
+
+    private func point(_ symbol: String, _ title: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(PopoverPalette.secondary)
+                .frame(width: 30, height: 30)
+                .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(BrandFonts.sans(14, weight: .semibold))
+                Text(text)
+                    .font(BrandFonts.sans(13))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
     }
 }
 

@@ -315,6 +315,79 @@ private final class FakeRepository {
     }
 }
 
+@Suite struct DiskAccessTests {
+    @Test func guardedFoldersAreNotTouchedUntilAgreed() throws {
+        let fm = FileManager.default
+        let base = WorktreeScanner.resolved(fm.temporaryDirectory.appendingPathComponent("disk-access-\(UUID().uuidString)").path)
+        defer { try? fm.removeItem(atPath: base) }
+        for repo in ["Desktop/app", "Desktop/umbrella/one", "code/tool"] {
+            try fm.createDirectory(atPath: "\(base)/\(repo)/.claude/worktrees/x", withIntermediateDirectories: true)
+        }
+        let sessions = ["\(base)/Desktop/app/src", "\(base)/Desktop/umbrella", "\(base)/code/tool", base]
+        var access = DiskAccess(roots: ["\(base)/Desktop", "\(base)/Documents"], allowed: false)
+        #expect(access.root(of: "\(base)/Desktop") == "\(base)/Desktop")
+        #expect(access.root(of: "\(base)/Desktop/app/src") == "\(base)/Desktop")
+        #expect(access.root(of: "\(base)/Desktop-old/app") == nil)
+        #expect(!access.mayRead("\(base)/Desktop/app"))
+        #expect(access.mayRead("\(base)/code/tool"))
+        // A session in the home folder lists its children; the guarded one among them is still left alone.
+        #expect(WorktreeScanner.repositories(for: sessions, access: access) == ["\(base)/code/tool"])
+        access.allowed = true
+        #expect(WorktreeScanner.repositories(for: sessions, access: access)
+                == ["\(base)/Desktop/app", "\(base)/Desktop/umbrella/one", "\(base)/code/tool"])
+    }
+
+    @Test func theScanSaysWhichGuardedFoldersItLeftOut() throws {
+        let fm = FileManager.default
+        let base = WorktreeScanner.resolved(fm.temporaryDirectory.appendingPathComponent("disk-access-\(UUID().uuidString)").path)
+        defer { try? fm.removeItem(atPath: base) }
+        let claude = URL(fileURLWithPath: base + "/claude")
+        for (project, cwd) in [("a", "\(base)/Desktop/app"), ("b", "\(base)/Documents/site/src"), ("c", "\(base)/code/tool")] {
+            try fm.createDirectory(atPath: cwd + "/.claude/worktrees/stray", withIntermediateDirectories: true)
+            let file = claude.appendingPathComponent("projects/\(project)/s.jsonl")
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try #"{"type":"user","cwd":"\#(cwd)"}"#.write(to: file, atomically: true, encoding: .utf8)
+        }
+        var access = DiskAccess(roots: ["\(base)/Desktop", "\(base)/Documents", "\(base)/Downloads"], allowed: false)
+        let before = WorktreeScanner.scan(claudeDirectory: claude, git: nil, access: access)
+        #expect(before.repositories.map(\.name) == ["tool"])
+        #expect(before.unchecked == ["Desktop", "Documents"])
+        #expect(before.blocked.isEmpty)
+        access.allowed = true
+        let after = WorktreeScanner.scan(claudeDirectory: claude, git: nil, access: access)
+        #expect(after.repositories.map(\.name) == ["app", "src", "tool"])
+        #expect(after.unchecked.isEmpty)
+        #expect(after.blocked.isEmpty)
+    }
+
+    @Test func aBuildIsNotCalledOrphanedWhileItsFolderCannotBeRead() throws {
+        let fm = FileManager.default
+        let base = WorktreeScanner.resolved(fm.temporaryDirectory.appendingPathComponent("disk-access-\(UUID().uuidString)").path)
+        defer { try? fm.removeItem(atPath: base) }
+        let derived = base + "/DerivedData", old = Date().addingTimeInterval(-3 * 86_400)
+        try fm.createDirectory(atPath: base + "/Desktop", withIntermediateDirectories: true)
+        for (name, workspace) in [("Gone-aaaaaaaa", "\(base)/Desktop/gone/Gone.xcodeproj"), ("Away-bbbbbbbb", "\(base)/code/away/Away.xcodeproj")] {
+            try fm.createDirectory(atPath: "\(derived)/\(name)", withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["WorkspacePath": workspace], format: .xml, options: 0)
+                .write(to: URL(fileURLWithPath: "\(derived)/\(name)/info.plist"))
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: "\(derived)/\(name)")
+        }
+        var access = DiskAccess(roots: ["\(base)/Desktop"], allowed: false)
+        #expect(DiskScanner.builds(derivedData: derived, access: access).map(\.title) == ["Away"])
+        access.allowed = true
+        #expect(DiskScanner.builds(derivedData: derived, access: access).map(\.title) == ["Away", "Gone"])
+    }
+
+    @Test func foldersReadAsAPhrase() {
+        #expect(DiskAccess.list(["Desktop"]) == "Desktop")
+        #expect(DiskAccess.list(["Desktop", "Documents"]) == "Desktop and Documents")
+        #expect(DiskAccess.list(["Desktop", "Documents", "Downloads"]) == "Desktop, Documents and Downloads")
+        #expect(DiskAccess.name("/Users/me/Library/Mobile Documents") == "iCloud Drive")
+        #expect(DiskAccess.name("/Volumes") == "external disks")
+        #expect(!DiskAccess.isBlocked("/no/such/folder/\(UUID().uuidString)"))
+    }
+}
+
 @Suite struct WorktreeSharingTests {
     @Test func sharingWritesTheSettingAndKeepsTheRestOfTheFile() throws {
         let repo = try FakeRepository()

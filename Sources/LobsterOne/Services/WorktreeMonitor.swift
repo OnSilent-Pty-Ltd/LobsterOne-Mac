@@ -55,9 +55,9 @@ final class WorktreeMonitor: ObservableObject {
         if let snapshot, current.timeIntervalSince(snapshot.scannedAt) < maxAge { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        let (claudeDirectory, git) = (claudeDirectory, git)
+        let (claudeDirectory, git, access) = (claudeDirectory, git, DiskAccess.standard(defaults: defaults))
         var fresh = await Task.detached(priority: .utility) {
-            WorktreeScanner.scan(claudeDirectory: claudeDirectory, now: current, git: git)
+            WorktreeScanner.scan(claudeDirectory: claudeDirectory, now: current, git: git, access: access)
         }.value
         for r in fresh.repositories.indices {
             for t in fresh.repositories[r].trees.indices {
@@ -129,6 +129,13 @@ final class WorktreeMonitor: ObservableObject {
         removing = []
         kept = problems
         await refresh(ifOlderThan: 0, tidying: false)
+    }
+
+    /// The person read why and pressed Continue: guarded folders may be looked at from now on.
+    /// The scan that follows is what makes macOS ask.
+    func allowAccess() async {
+        defaults.set(true, forKey: DiskAccess.allowedKey)
+        await refresh()
     }
 
     /// Has new worktrees in this repository link to the main checkout's dependency folders, or stops that.
