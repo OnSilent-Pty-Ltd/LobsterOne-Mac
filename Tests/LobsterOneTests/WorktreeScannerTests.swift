@@ -17,6 +17,9 @@ private final class FakeRepository {
         try run("config", "user.email", "test@example.com")
         try run("config", "user.name", "Test")
         try run("config", "commit.gpgsign", "false")
+        // Git's own background upkeep after a commit would write to .git/objects while a test looks at it.
+        try run("config", "gc.auto", "0")
+        try run("config", "maintenance.auto", "false")
         try commit("README.md", "hello\n", in: root)
     }
 
@@ -81,10 +84,11 @@ private final class FakeRepository {
         try repo.run("merge", "-q", "--squash", "squashed")
         try repo.run("commit", "-q", "-m", "Squashed (#1)")
         try repo.commit("later.txt", "main moved on\n", in: repo.root)
-        let objects = try FileManager.default.subpathsOfDirectory(atPath: repo.root + "/.git/objects")
+        let objects = Set(try FileManager.default.subpathsOfDirectory(atPath: repo.root + "/.git/objects"))
         #expect(repo.state(path).state == .merged)
         // The trial merge left nothing behind in the repository.
-        #expect(try FileManager.default.subpathsOfDirectory(atPath: repo.root + "/.git/objects") == objects)
+        let after = Set(try FileManager.default.subpathsOfDirectory(atPath: repo.root + "/.git/objects"))
+        #expect(after.symmetricDifference(objects).isEmpty)
     }
 
     @Test func aCherryPickedBranchIsMerged() throws {
