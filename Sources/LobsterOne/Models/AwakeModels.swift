@@ -1,15 +1,15 @@
+import Combine
 import Foundation
 
 /// One coding session on this Mac, as the keep-awake rules see it.
 struct AwakeSession: Identifiable, Equatable {
-    enum Tool: String, CaseIterable {
-        case claude, codex, vibe
+    enum Tool: String, CaseIterable, Codable {
+        case claude, codex
 
         var name: String {
             switch self {
             case .claude: "Claude Code"
             case .codex: "Codex"
-            case .vibe: "Mistral Vibe"
             }
         }
     }
@@ -51,18 +51,18 @@ enum AwakeHold: Equatable {
     var isHolding: Bool { self != .none }
 }
 
-struct AwakeSettings: Equatable {
+struct AwakeSettings: Equatable, Codable {
     /// What to do while an agent waits on the person.
-    enum Waiting: Hashable {
+    enum Waiting: Hashable, Codable {
         case sleep, hold(minutes: Int), stay
     }
 
     /// The helper that lets the Mac stay awake with its lid closed.
-    enum Helper: Equatable {
+    enum Helper: Equatable, Codable {
         case notSetUp, allowed
     }
 
-    struct App: Identifiable, Equatable {
+    struct App: Identifiable, Equatable, Codable {
         let id: String
         let name: String
         var on: Bool
@@ -89,8 +89,36 @@ struct AwakeSettings: Equatable {
     var longestHours: Int? = 12
     var respectLowPower = true
 
-    static let enabledKey = "awakeWhileAgentsWork"
-    static let quietMinutesKey = "awakeQuietMinutes"
+    static let defaultsKey = "awakeSettings"
+
+    /// The programs the "while apps are open" rule can watch. The ids are `AwakeSystem`'s.
+    static let programs: [App] = [
+        App(id: "app.claude", name: "Claude", on: false, running: false),
+        App(id: "cli.claude", name: "Claude Code", on: false, running: false),
+        App(id: "cli.codex", name: "Codex", on: false, running: false),
+    ]
+
+    /// What is saved on this Mac. With nothing saved every rule is off: the app holds a Mac
+    /// awake only once its owner has said so.
+    static func load(_ defaults: UserDefaults = .standard) -> AwakeSettings {
+        var settings = defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(AwakeSettings.self, from: $0) }
+        if settings == nil {
+            settings = AwakeSettings()
+            settings?.agents = false
+        }
+        // The list of programs is the app's; only whether each is switched on is the person's.
+        let saved = settings?.apps ?? []
+        settings?.apps = programs.map { program in
+            var program = program
+            program.on = saved.first { $0.id == program.id }?.on ?? false
+            return program
+        }
+        return settings ?? AwakeSettings()
+    }
+
+    func save(_ defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.defaultsKey) }
+    }
 
     static let quietChoices = [2, 5, 10, 15, 30, 60]
     static let waitingChoices: [Waiting] = [.sleep, .hold(minutes: 10), .hold(minutes: 30), .hold(minutes: 60), .stay]
@@ -117,19 +145,29 @@ struct AwakeOther: Identifiable, Equatable {
 }
 
 /// One line of the log: the Mac stayed up, went to sleep, or was let go by a limit.
-struct AwakeLogEntry: Identifiable, Equatable {
-    enum Kind: Equatable {
+struct AwakeLogEntry: Identifiable, Equatable, Codable {
+    enum Kind: String, Equatable, Codable {
         case stayed, slept, stopped
     }
 
-    let id = UUID()
+    var id = UUID()
     let date: Date
     let kind: Kind
     let title: String
     let detail: String
 }
 
-/// What the Awake window and the popover card show.
+/// What the person can ask for from the window.
+enum AwakeIntent: Equatable {
+    /// Keep awake until a time, or until told otherwise.
+    case keepAwake(until: Date?)
+    /// Stop holding the Mac awake for anything going on now. New work holds it again.
+    case letSleep
+    /// Stop, or go back to, waiting for one session.
+    case skip(sessionID: String, Bool)
+}
+
+/// What the Awake window and the moon in the popover show.
 @MainActor
 final class AwakeModel: ObservableObject {
     @Published var sessions: [AwakeSession]
@@ -145,6 +183,22 @@ final class AwakeModel: ObservableObject {
     @Published var lidHeldElsewhere: Bool
     /// The moment the figures are for.
     @Published var now: Date
+    /// False until the app can keep a Mac awake with its lid closed; the window leaves that page out.
+    var lidAvailable = true
+    /// False until the app can tell an agent that is waiting on the person from one that is working.
+    var detectsWaiting = true
+    /// What carries out an intent. Without an engine behind the model, it just changes what is shown.
+    var perform: ((AwakeIntent) -> Void)?
+
+    func act(_ intent: AwakeIntent) {
+        if let perform { return perform(intent) }
+        switch intent {
+        case .keepAwake(let until): hold = .timer(until: until)
+        case .letSleep: hold = .none
+        case .skip(let id, let skipped):
+            if let index = sessions.firstIndex(where: { $0.id == id }) { sessions[index].ignored = skipped }
+        }
+    }
 
     init(sessions: [AwakeSession] = [], hold: AwakeHold = .none, settings: AwakeSettings = AwakeSettings(),
          power: AwakePower = AwakePower(), log: [AwakeLogEntry] = [], others: [AwakeOther] = [],

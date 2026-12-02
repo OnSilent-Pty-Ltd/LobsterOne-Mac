@@ -103,7 +103,7 @@ struct AwakeSessionsPane: View {
             DiskPaneHeader(title: "Sessions", about: "What each agent is doing right now.") { EmptyView() }
             if sessions.isEmpty, model.others.isEmpty {
                 DiskEmpty(title: "Nobody is working",
-                          text: "A session shows up here when Claude Code, Codex or Mistral Vibe starts a turn.") {
+                          text: "A session shows up here when Claude Code or Codex starts a turn.") {
                     AwakeArt(kind: .chair, width: 130)
                 }
             } else {
@@ -217,8 +217,7 @@ struct AwakeSessionsPane: View {
     }
 
     private func toggle(_ session: AwakeSession) {
-        guard let index = model.sessions.firstIndex(where: { $0.id == session.id }) else { return }
-        model.sessions[index].ignored.toggle()
+        model.act(.skip(sessionID: session.id, !session.ignored))
     }
 }
 
@@ -243,10 +242,12 @@ struct AwakeAgentsPane: View {
                         "\($0) minutes"
                     }
                 }
-                AwakeDivider()
-                AwakeSettingRow(symbol: "hand.raised", title: "If an agent waits on you", caption: "A permission prompt or a question.") {
-                    AwakeMenu(label: "If an agent waits on you", selection: $model.settings.waiting, choices: AwakeSettings.waitingChoices,
-                              name: AwakeFormat.waiting)
+                if model.detectsWaiting {
+                    AwakeDivider()
+                    AwakeSettingRow(symbol: "hand.raised", title: "If an agent waits on you", caption: "A permission prompt or a question.") {
+                        AwakeMenu(label: "If an agent waits on you", selection: $model.settings.waiting, choices: AwakeSettings.waitingChoices,
+                                  name: AwakeFormat.waiting)
+                    }
                 }
             }
 
@@ -260,7 +261,7 @@ struct AwakeAgentsPane: View {
                 AwakeRows {
                     ForEach(AwakeSession.Tool.allCases, id: \.self) { tool in
                         if tool != AwakeSession.Tool.allCases.first { AwakeDivider() }
-                        AwakeSettingRow(symbol: "terminal", title: tool.name, caption: tool == .vibe ? "Needs Vibe 3.1.1 or newer" : "") {
+                        AwakeSettingRow(symbol: "terminal", title: tool.name, caption: "") {
                             AwakeSwitch(label: "Watch \(tool.name)", isOn: Binding(
                                 get: { model.settings.tools.contains(tool) },
                                 set: { on in
@@ -408,9 +409,9 @@ struct AwakeTimerPane: View {
                         .font(DiskFont.sans(44, weight: .semibold))
                         .tracking(-0.03 * 44)
                     HStack(spacing: 8) {
-                        DiskPill(title: "Stop timer", filled: true) { model.hold = .none }
+                        DiskPill(title: "Stop timer", filled: true) { model.act(.letSleep) }
                         if let until {
-                            DiskPill(title: "Add 30 minutes") { model.hold = .timer(until: until.addingTimeInterval(1800)) }
+                            DiskPill(title: "Add 30 minutes") { model.act(.keepAwake(until: until.addingTimeInterval(1800))) }
                         }
                     }
                     .padding(.top, 12)
@@ -422,10 +423,10 @@ struct AwakeTimerPane: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                     ForEach(AwakeSettings.timerChoices, id: \.self) { minutes in
                         choice(AwakeFormat.length(minutes: minutes), "Until \(AwakeFormat.clock(model.now.addingTimeInterval(TimeInterval(minutes * 60))))") {
-                            model.hold = .timer(until: model.now.addingTimeInterval(TimeInterval(minutes * 60)))
+                            model.act(.keepAwake(until: model.now.addingTimeInterval(TimeInterval(minutes * 60))))
                         }
                     }
-                    choice("Until I say", "No end") { model.hold = .timer(until: nil) }
+                    choice("Until I say", "No end") { model.act(.keepAwake(until: nil)) }
                 }
             }
 
@@ -477,11 +478,6 @@ struct AwakeAppsPane: View {
                         .frame(height: 62)
                     }
                 }
-                HStack(spacing: 8) {
-                    DiskPill(title: "Add an app") {}
-                    Spacer()
-                }
-                .padding(.top, 4)
             }
 
             Text("The Mac stays up as long as the app is open, working or not. The Agents rule follows the work instead.")
@@ -637,7 +633,7 @@ struct AwakeLimitsPane: View {
                 }
             }
 
-            Text("A limit that lets the Mac sleep sends a notification and goes in the log.")
+            Text("When a limit lets the Mac go, it is written in the log.")
                 .font(DiskFont.sans(12.5))
                 .foregroundStyle(PopoverPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)

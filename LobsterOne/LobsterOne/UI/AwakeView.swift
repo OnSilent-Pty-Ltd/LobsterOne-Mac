@@ -194,8 +194,10 @@ struct AwakeView: View {
             sidebarRow(.timer, symbol: "timer", title: "Timer", value: timerValue)
             sidebarRow(.apps, symbol: "macwindow", title: "Apps",
                        note: settings.apps.contains(where: \.on) ? "On" : "Off")
-            sidebarRow(.lid, symbol: "laptopcomputer", title: "Lid closed",
-                       note: settings.helper == .notSetUp ? "Set up" : settings.lidClosed ? "On" : "Off")
+            if model.lidAvailable {
+                sidebarRow(.lid, symbol: "laptopcomputer", title: "Lid closed",
+                           note: settings.helper == .notSetUp ? "Set up" : settings.lidClosed ? "On" : "Off")
+            }
 
             DiskSidebarGroup(title: "Stay safe")
             sidebarRow(.limits, symbol: "battery.50percent", title: "Limits")
@@ -295,9 +297,11 @@ struct AwakeView: View {
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
                     DiskNavRow(symbol: "macwindow", title: "While apps are open", trailing: appsStatus) { page = .apps }
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-                    DiskNavRow(symbol: "laptopcomputer", title: "With the lid closed",
-                               trailing: lidStatus, warn: model.settings.helper == .notSetUp) { page = .lid }
-                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    if model.lidAvailable {
+                        DiskNavRow(symbol: "laptopcomputer", title: "With the lid closed",
+                                   trailing: lidStatus, warn: model.settings.helper == .notSetUp) { page = .lid }
+                        Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    }
                     DiskNavRow(symbol: "battery.50percent", title: "Limits", trailing: limitsStatus) { page = .limits }
                 }
                 .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
@@ -310,13 +314,13 @@ struct AwakeView: View {
     private var actions: some View {
         switch model.hold {
         case .none:
-            DiskPill(title: "Keep awake", filled: true) { model.hold = .timer(until: nil) }
+            DiskPill(title: "Keep awake", filled: true) { model.act(.keepAwake(until: nil)) }
             DiskPill(title: "For a set time") { page = .timer }
         case .quiet:
-            DiskPill(title: "Keep awake", filled: true) { model.hold = .timer(until: nil) }
-            DiskPill(title: "Let it sleep") { model.hold = .none }
+            DiskPill(title: "Keep awake", filled: true) { model.act(.keepAwake(until: nil)) }
+            DiskPill(title: "Let it sleep") { model.act(.letSleep) }
         default:
-            DiskPill(title: "Let it sleep", filled: true) { model.hold = .none }
+            DiskPill(title: "Let it sleep", filled: true) { model.act(.letSleep) }
         }
     }
 
@@ -324,7 +328,7 @@ struct AwakeView: View {
     @ViewBuilder
     private var facts: some View {
         if model.hold.isHolding {
-            if model.survivesLid {
+            if model.lidAvailable, model.survivesLid {
                 DiskChip(text: "You can close the lid", tone: .good, tick: true)
             } else {
                 DiskChip(text: "Sleeps if you close the lid", tone: .plain)

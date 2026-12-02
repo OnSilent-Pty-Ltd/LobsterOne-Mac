@@ -532,7 +532,7 @@ private struct AwakeScreen: View {
                   prop: .symbol("moon"),
                   walking: guide.awakeOn) {
             GuideCard {
-                GuideRow(title: "Stay awake while agents work", detail: "Claude Code, Codex and Mistral Vibe.") {
+                GuideRow(title: "Stay awake while agents work", detail: "Claude Code and Codex.") {
                     GuideSwitch(label: "Stay awake while agents work", isOn: $guide.awakeOn)
                 }
                 GuideDivider()
@@ -562,7 +562,7 @@ private struct AwakeScreen: View {
                 GuideNote("\(names) \(guide.otherAwakeApps.count == 1 ? "is" : "are") running too. Both can stay: your Mac sleeps only once both let it.",
                           color: PopoverPalette.warningText)
             } else {
-                GuideNote("Works with the lid open. To keep going with the lid shut, open the moon in the menu later.")
+                GuideNote("Works with the lid open. A closed MacBook still sleeps.")
             }
         }
     }
