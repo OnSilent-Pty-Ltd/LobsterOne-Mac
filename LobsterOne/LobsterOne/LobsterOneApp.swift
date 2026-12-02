@@ -503,6 +503,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             connectTool: { [weak self] tool in try await self?.addSource(tool.rawValue) },
             disconnectTool: { [weak self] tool in self?.removeSource(tool.rawValue) },
             previewSound: { entry, volume in SoundCueInstaller.preview(entry, volume: volume) },
+            // Off until the app can really hold the Mac awake: the step is left out of the guide.
+            awakeAvailable: { false },
+            awakeEnabled: { UserDefaults.standard.bool(forKey: AwakeSettings.enabledKey) },
+            awakeQuietMinutes: { UserDefaults.standard.object(forKey: AwakeSettings.quietMinutesKey) as? Int ?? AwakeSettings().quietMinutes },
+            setAwake: { on, minutes in
+                UserDefaults.standard.set(on, forKey: AwakeSettings.enabledKey)
+                UserDefaults.standard.set(minutes, forKey: AwakeSettings.quietMinutesKey)
+            },
+            otherAwakeApps: { AwakeOtherApps.running() },
             dictationEnabled: { DictationController.isEnabled },
             setDictationEnabled: { [weak self] on in self?.dictation.setEnabled(on) },
             selectedMicrophone: { DictationMicrophones.selectedUID },

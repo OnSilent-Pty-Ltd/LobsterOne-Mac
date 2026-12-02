@@ -12,7 +12,18 @@ struct DiskArt: View {
     var width: CGFloat = 150
 
     var body: some View {
-        if let ink = Self.image(kind, "ink"), let fill = Self.image(kind, "fill"), ink.size.width > 0 {
+        SpotArt(name: "disk-\(kind.rawValue)", folder: "Disk", width: width)
+    }
+}
+
+/// One drawing from a set under `Resources/<folder>`, stored as `<name>-ink.png` and `<name>-fill.png`.
+struct SpotArt: View {
+    let name: String
+    let folder: String
+    var width: CGFloat = 150
+
+    var body: some View {
+        if let ink = Self.image(name + "-ink", folder), let fill = Self.image(name + "-fill", folder), ink.size.width > 0 {
             ZStack {
                 Image(nsImage: fill).resizable().renderingMode(.template).foregroundStyle(PopoverPalette.brand)
                 Image(nsImage: ink).resizable().renderingMode(.template).foregroundStyle(PopoverPalette.text)
@@ -25,11 +36,10 @@ struct DiskArt: View {
     @MainActor private static var cache: [String: NSImage] = [:]
 
     @MainActor
-    private static func image(_ kind: Kind, _ layer: String) -> NSImage? {
-        let name = "disk-\(kind.rawValue)-\(layer)"
+    private static func image(_ name: String, _ folder: String) -> NSImage? {
         if let known = cache[name] { return known }
         #if SWIFT_PACKAGE
-        let url = Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "Disk")
+        let url = Bundle.module.url(forResource: name, withExtension: "png", subdirectory: folder)
         #else
         // The Xcode project flattens resources into Contents/Resources.
         let url = Bundle.main.url(forResource: name, withExtension: "png")
@@ -41,14 +51,14 @@ struct DiskArt: View {
 }
 
 /// A page's quiet state: a drawing, a line and a sentence, centred in the space the list would take.
-struct DiskEmpty: View {
-    let art: DiskArt.Kind
+struct DiskEmpty<Art: View>: View {
     let title: String
     let text: String
+    @ViewBuilder var art: Art
 
     var body: some View {
         VStack(spacing: 6) {
-            DiskArt(kind: art, width: 170)
+            art
                 .padding(.bottom, 10)
             Text(title).font(DiskFont.sans(16, weight: .semibold))
             Text(text)
@@ -60,5 +70,11 @@ struct DiskEmpty: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, 60)
+    }
+}
+
+extension DiskEmpty where Art == DiskArt {
+    init(art: DiskArt.Kind, title: String, text: String) {
+        self.init(title: title, text: text) { DiskArt(kind: art, width: 170) }
     }
 }

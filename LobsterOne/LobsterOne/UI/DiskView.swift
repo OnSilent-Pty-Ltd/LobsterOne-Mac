@@ -353,7 +353,7 @@ struct DiskView: View {
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(DiskFont.sans(14))
-        .overlay { if let question { dialog(question) } }
+        .overlay { if let question { DiskDialog(question: question) { self.question = nil } } }
         .animation(.easeOut(duration: 0.15), value: question?.id)
     }
 
@@ -428,51 +428,12 @@ struct DiskView: View {
         .background(PopoverPalette.card)
     }
 
-    private func group(_ title: String) -> some View {
-        Text(title)
-            .font(DiskFont.sans(11.5, weight: .semibold))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.horizontal, 10)
-            .padding(.top, 18)
-            .padding(.bottom, 4)
-    }
+    private func group(_ title: String) -> some View { DiskSidebarGroup(title: title) }
 
-    /// `free` is what the page can give back, in the brand colour; `note` is a plain fact about it.
+    /// `free` is what the page can give back; `note` is a plain fact about it.
     private func sidebarRow(_ target: Page, symbol: String, title: String, free: Int? = nil, note: String? = nil, flag: Bool = false) -> some View {
-        let selected = page == target
-        return Button { page = target } label: {
-            HStack(spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(selected ? PopoverPalette.brandText : PopoverPalette.secondary)
-                    .frame(width: 18)
-                Text(title)
-                    .font(DiskFont.sans(13.5, weight: selected ? .semibold : .regular))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if flag {
-                    Circle().fill(PopoverPalette.warningText).frame(width: 6, height: 6)
-                } else if let free, free > 0 {
-                    Text(WorktreeFormat.size(free))
-                        .font(DiskFont.sans(12, weight: .medium))
-                        .foregroundStyle(PopoverPalette.brandText)
-                        .lineLimit(1)
-                        .fixedSize()
-                } else if let note {
-                    Text(note)
-                        .font(DiskFont.sans(12))
-                        .foregroundStyle(PopoverPalette.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 38)
-            .background(selected ? PopoverPalette.background : .clear, in: RoundedRectangle(cornerRadius: 9))
-            .contentShape(RoundedRectangle(cornerRadius: 9))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        DiskSidebarRow(symbol: symbol, title: title, selected: page == target,
+                       value: free.flatMap { $0 > 0 ? WorktreeFormat.size($0) : nil }, note: note, flag: flag) { page = target }
     }
 
     static func symbol(_ kind: DiskItem.Kind) -> String {
@@ -545,52 +506,6 @@ struct DiskView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(PopoverPalette.warningBackground, in: RoundedRectangle(cornerRadius: 12))
         }
-    }
-
-    // MARK: Question
-
-    private func dialog(_ question: DiskQuestion) -> some View {
-        ZStack {
-            Color.black.opacity(0.38)
-                .contentShape(Rectangle())
-                .onTapGesture { self.question = nil }
-            VStack(alignment: .leading, spacing: 0) {
-                Image(systemName: question.symbol)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(PopoverPalette.brandText)
-                    .frame(width: 42, height: 42)
-                    .background(PopoverPalette.blush, in: Circle())
-                Text(question.title)
-                    .font(DiskFont.sans(17, weight: .bold))
-                    .tracking(-0.02 * 17)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 14)
-                Text(question.message)
-                    .font(DiskFont.sans(13.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
-                HStack(spacing: 8) {
-                    Spacer()
-                    DiskPill(title: "Cancel") { self.question = nil }
-                        .keyboardShortcut(.cancelAction)
-                    DiskPill(title: question.confirm, filled: true) {
-                        self.question = nil
-                        Task { await question.run() }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                }
-                .padding(.top, 22)
-            }
-            .padding(22)
-            .frame(width: 460)
-            .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(PopoverPalette.border))
-            .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
-        }
-        .transition(.opacity)
     }
 
     // MARK: Overview
@@ -671,29 +586,8 @@ struct DiskView: View {
         }
     }
 
-    /// `trailing` nil means still being measured.
-    private func row(symbol: String, title: String, trailing: String?, warn: Bool = false, open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            HStack(spacing: 12) {
-                DiskTile(symbol: symbol)
-                Text(title).font(DiskFont.sans(14, weight: .medium))
-                Spacer(minLength: 8)
-                if let trailing {
-                    Text(trailing)
-                        .font(DiskFont.sans(13.5))
-                        .foregroundStyle(warn ? PopoverPalette.warningText : PopoverPalette.secondary)
-                } else {
-                    DiskSpinner()
-                }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(PopoverPalette.secondary)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 62)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    private func row(symbol: String, title: String, trailing: String?, open: @escaping () -> Void) -> some View {
+        DiskNavRow(symbol: symbol, title: title, trailing: trailing, open: open)
     }
 }
 
@@ -813,5 +707,153 @@ struct DiskItemsPane: View {
         .font(DiskFont.sans(13))
         .padding(.horizontal, 14)
         .frame(height: 62)
+    }
+}
+
+// MARK: - Pieces every window with a sidebar shares
+
+/// A small heading over a group of pages in a sidebar.
+struct DiskSidebarGroup: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(DiskFont.sans(11.5, weight: .semibold))
+            .foregroundStyle(PopoverPalette.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 18)
+            .padding(.bottom, 4)
+    }
+}
+
+/// One page in a sidebar. `value` is what the page offers, in the brand colour; `note` is a plain
+/// fact about it; `flag` is a dot that says the page wants a look.
+struct DiskSidebarRow: View {
+    let symbol: String
+    let title: String
+    let selected: Bool
+    var value: String?
+    var note: String?
+    var flag = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(selected ? PopoverPalette.brandText : PopoverPalette.secondary)
+                    .frame(width: 18)
+                Text(title)
+                    .font(DiskFont.sans(13.5, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if flag {
+                    Circle().fill(PopoverPalette.warningText).frame(width: 6, height: 6)
+                } else if let value {
+                    Text(value)
+                        .font(DiskFont.sans(12, weight: .medium))
+                        .foregroundStyle(PopoverPalette.brandText)
+                        .lineLimit(1)
+                        .fixedSize()
+                } else if let note {
+                    Text(note)
+                        .font(DiskFont.sans(12))
+                        .foregroundStyle(PopoverPalette.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 38)
+            .background(selected ? PopoverPalette.background : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A row that opens another page: a symbol, a name, where things stand, and a chevron.
+/// `trailing` nil means still being measured.
+struct DiskNavRow: View {
+    let symbol: String
+    let title: String
+    let trailing: String?
+    var warn = false
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                DiskTile(symbol: symbol)
+                Text(title).font(DiskFont.sans(14, weight: .medium))
+                Spacer(minLength: 8)
+                if let trailing {
+                    Text(trailing)
+                        .font(DiskFont.sans(13.5))
+                        .foregroundStyle(warn ? PopoverPalette.warningText : PopoverPalette.secondary)
+                } else {
+                    DiskSpinner()
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(PopoverPalette.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 62)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A `DiskQuestion`, asked in the middle of a dimmed window.
+struct DiskDialog: View {
+    let question: DiskQuestion
+    let dismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.38)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: dismiss)
+            VStack(alignment: .leading, spacing: 0) {
+                Image(systemName: question.symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(PopoverPalette.brandText)
+                    .frame(width: 42, height: 42)
+                    .background(PopoverPalette.blush, in: Circle())
+                Text(question.title)
+                    .font(DiskFont.sans(17, weight: .bold))
+                    .tracking(-0.02 * 17)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+                Text(question.message)
+                    .font(DiskFont.sans(13.5))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                HStack(spacing: 8) {
+                    Spacer()
+                    DiskPill(title: "Cancel", action: dismiss)
+                        .keyboardShortcut(.cancelAction)
+                    DiskPill(title: question.confirm, filled: true) {
+                        dismiss()
+                        Task { await question.run() }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+                .padding(.top, 22)
+            }
+            .padding(22)
+            .frame(width: 460)
+            .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(PopoverPalette.border))
+            .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+        }
+        .transition(.opacity)
     }
 }
