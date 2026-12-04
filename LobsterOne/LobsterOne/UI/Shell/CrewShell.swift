@@ -37,6 +37,8 @@ struct CrewView: View {
             CrewCalendarView(calendar: calendar, team: team, mode: opening?.mode ?? .week, pick: opening?.pick,
                              close: { page = .overview })
                 .onAppear { opening = nil }
+                // New jobs need the crew; read it here too, in case Calendar is the first Crew page opened.
+                .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         case .digest:
             CrewDigestView(monitor: team, close: { page = .overview })
         case .hire:

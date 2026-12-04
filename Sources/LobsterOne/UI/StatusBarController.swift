@@ -237,9 +237,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
                 UserDefaults.standard.set(PopoverPage.team.rawValue, forKey: "popoverPage")
                 teamMonitor.markNoticed()
             }
-            if UserDefaults.standard.string(forKey: "popoverPage") == PopoverPage.team.rawValue {
-                Task { await teamMonitor.menuOpened() }
-            }
+            // The Code page's Crew tile needs the crew too, so read it whichever tab opens (at most once a minute).
+            Task { await teamMonitor.menuOpened() }
         }
         Task { await diskMonitor.menuOpened() }
         // The Dashboard tile leads with today's best rank; the service reads the boards at most every few minutes.
