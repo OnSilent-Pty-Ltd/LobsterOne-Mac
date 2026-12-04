@@ -23,15 +23,19 @@ struct DashboardView: View {
                 // Three columns; today's numbers span two, so the tiles line up in both rows
                 // whether the sidebar is open or folded.
                 Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                    // Each row keeps at least the height its tiles have with figures in them, so the page
+                    // doesn't jump when the numbers and boards arrive after the loaders.
                     GridRow {
                         numbersTile.gridCellColumns(2)
                         tokensTile
                     }
+                    .frame(minHeight: Self.topRowHeight)
                     GridRow {
                         raceTile
                         ranksTile
                         streakTile
                     }
+                    .frame(minHeight: Self.bottomRowHeight)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -42,6 +46,9 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task { await service.refresh() }
     }
+
+    static let topRowHeight: CGFloat = 162
+    static let bottomRowHeight: CGFloat = 196
 
     private var boards: DashboardBoards? {
         if case .ready(let boards) = service.state { boards } else { nil }
