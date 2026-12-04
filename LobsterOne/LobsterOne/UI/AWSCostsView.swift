@@ -21,10 +21,12 @@ extension HorizonGlyphs {
 }
 
 /// "Code | Agents | Infra", under the popover header once there is more than one page to show.
-/// Shortcuts follow the order shown: ⌘1 for the first page, ⌘2 for the next.
+/// Shortcuts follow the order shown: ⌘1 for the first page, ⌘2 for the next. A page in `alerts`
+/// carries a dot while it is not the one open.
 struct PopoverPageSwitch: View {
     @Binding var page: PopoverPage
     let pages: [PopoverPage]
+    var alerts: Set<PopoverPage> = []
 
     var body: some View {
         HStack(spacing: 2) {
@@ -33,23 +35,27 @@ struct PopoverPageSwitch: View {
             }
         }
         .padding(3)
-        .background(PopoverPalette.card, in: Capsule())
+        .lanternGroup(16)
     }
 
     private func segment(_ title: String, _ value: PopoverPage, shortcut: Int) -> some View {
         let selected = page == value
+        let dot = alerts.contains(value) && !selected
         return Button { page = value } label: {
-            Text(title)
-                .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(selected ? PopoverPalette.onBrand : PopoverPalette.secondary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 26)
-                .background(selected ? PopoverPalette.brand : Color.clear, in: Capsule())
-                .contentShape(Capsule())
+            HStack(spacing: 5) {
+                Text(title)
+                if dot { Circle().fill(PopoverPalette.brand).frame(width: 6, height: 6) }
+            }
+            .font(BrandFonts.sans(13, weight: .semibold))
+            .foregroundStyle(selected ? PopoverPalette.onBrand : PopoverPalette.secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 26)
+            .background(selected ? PopoverPalette.brand : Color.clear, in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .help("\(title) (⌘\(shortcut))")
-        .accessibilityLabel("\(title) page")
+        .accessibilityLabel(dot ? "\(title) page, needs a look" : "\(title) page")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -68,7 +74,7 @@ struct AWSCostsView: View {
     @State private var copiedCommand = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let hPad: CGFloat = 16
+    private let hPad: CGFloat = 14
 
     init(monitor: CostMonitor, now: Date, perform: @escaping (StatusBarController.PopoverAction) -> Void,
          expandedID: String? = nil, note: AWSCostService.PageNote? = nil) {
@@ -208,7 +214,7 @@ struct AWSCostsView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .accessibilityElement(children: .combine)
         .padding(.horizontal, hPad)
     }
@@ -326,8 +332,7 @@ struct AWSCostsView: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: listMaxHeight)
         .fixedSize(horizontal: false, vertical: true)
-        .background(PopoverPalette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .padding(.horizontal, hPad)
     }
 
@@ -346,7 +351,7 @@ struct AWSCostsView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
             .padding(.horizontal, hPad)
     }
 

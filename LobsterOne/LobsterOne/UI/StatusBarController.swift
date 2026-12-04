@@ -21,14 +21,14 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// AWS costs, once connected: the popover gains its AWS page.
     @Published var awsConnected = false
     var costMonitor: CostMonitor?
-    /// Today's figures and the boards, for the app window's Dashboard.
-    let dashboard = DashboardService()
-    /// The crew, for the popover's Team page.
-    let teamMonitor = TeamMonitor()
+    /// Today's figures and the boards, for the app window's Dashboard and the popover's tile.
+    let dashboard: DashboardService
+    /// The crew, for the popover's Agents page and its Crew tile.
+    let teamMonitor: TeamMonitor
     /// The crew's calendar: jobs set for a day and time, and what came of each.
-    let calendarMonitor = CrewCalendarMonitor()
-    /// What coding agents have left on disk, for the popover's card and the Disk window.
-    let diskMonitor = DiskMonitor()
+    let calendarMonitor: CrewCalendarMonitor
+    /// What coding agents have left on disk, for the popover's tile and the Disk window.
+    let diskMonitor: DiskMonitor
     /// What is keeping the Mac awake, for the moon in the popover's footer and the Awake window.
     /// Nil until there is something real behind it, and the moon stays hidden.
     var awakeModel: AwakeModel?
@@ -42,6 +42,16 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     @Published var awsLoginCount = 1
     /// Adds this month's AWS total to the menu bar title (on unless switched off in Settings).
     var costInMenuBar = false
+
+    /// The parts are passed in only by the render test, which draws the popover with sample ones.
+    init(dashboard: DashboardService? = nil, teamMonitor: TeamMonitor? = nil,
+         calendarMonitor: CrewCalendarMonitor? = nil, diskMonitor: DiskMonitor? = nil) {
+        self.dashboard = dashboard ?? DashboardService()
+        self.teamMonitor = teamMonitor ?? TeamMonitor()
+        self.calendarMonitor = calendarMonitor ?? CrewCalendarMonitor()
+        self.diskMonitor = diskMonitor ?? DiskMonitor()
+        super.init()
+    }
 
     func setup() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -229,6 +239,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             }
         }
         Task { await diskMonitor.menuOpened() }
+        // The Dashboard tile leads with today's best rank; the service reads the boards at most every few minutes.
+        Task { await dashboard.refresh() }
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -241,7 +253,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         guard let view = popover?.contentViewController?.view,
               let frameView = view.window?.contentView?.superview else { return }
         frameView.wantsLayer = true
-        frameView.layer?.backgroundColor = Self.resolved(PopoverPalette.backgroundNS, in: view.effectiveAppearance).cgColor
+        frameView.layer?.backgroundColor = Self.resolved(LauncherPalette.groundNS, in: view.effectiveAppearance).cgColor
     }
 
     /// A dynamic colour as it looks in the given appearance (layers and images keep a fixed colour).
@@ -283,6 +295,10 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
 
     enum PopoverAction: Equatable {
         case dashboard, refresh, settings, diagnostics, checkForUpdates, signOut, quit, banner
+        /// Opens the app window where it was left, or at the Dashboard the first time.
+        case openApp
+        /// Opens the app window at a page.
+        case open(ShellPlace)
         case joinTown(inviteId: String)
         /// Refresh on the AWS page. Each request is billed, so a press within five minutes
         /// of the last does nothing.
@@ -323,6 +339,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         if !staysOpen { popover?.performClose(nil) }
         switch action {
         case .dashboard: showAppWindow(.dashboard)
+        case .openApp: showAppWindow(AppShellWindow.shared.place ?? .dashboard)
+        case .open(let place): showAppWindow(place)
         case .refresh: onRefreshNow?()
         case .settings: onSettings?()
         case .diagnostics: onShowDiagnostics?()

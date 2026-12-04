@@ -71,9 +71,10 @@ nonisolated enum DiskFormat {
     }
 }
 
-/// What the Disk window adds up: safe to clear, worth a look, and in use or kept.
+/// What the Disk window adds up: safe to clear, worth a look, and in use or kept. The popover's
+/// Clean up tile reads it too.
 @MainActor
-private struct DiskTotals {
+struct DiskTotals {
     let safe: Int
     let look: Int
     let kept: Int
@@ -88,62 +89,6 @@ private struct DiskTotals {
         kept = WorktreeSnapshot.bytes(snapshot?.inUse ?? []) + DiskMonitor.bytes(items.filter { $0.state != .clearable })
             + (monitor.historyBytes ?? 0)
         measured = monitor.isMeasured
-    }
-}
-
-/// The popover's card: how much disk the agents' leftovers take, and the way into the window.
-/// Hidden until something is found.
-struct DiskCard: View {
-    @ObservedObject var monitor: DiskMonitor
-    let open: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        let totals = DiskTotals(monitor)
-        if let snapshot = monitor.worktrees.snapshot, monitor.items != nil, totals.total > 0 || !totals.measured || !snapshot.unchecked.isEmpty {
-            Button(action: open) { card(totals) }
-                .buttonStyle(.plain)
-                .onHover { hovering = $0 }
-                .help("See what your coding agents have left on this Mac, and clear what is safe")
-        }
-    }
-
-    private func card(_ totals: DiskTotals) -> some View {
-        let unchecked = monitor.worktrees.snapshot?.unchecked ?? []
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Agent leftovers")
-                    .font(BrandFonts.sans(14))
-                    .foregroundStyle(PopoverPalette.secondary)
-                Spacer(minLength: 0)
-                Text(totals.measured ? WorktreeFormat.size(totals.total) : "Measuring\u{2026}")
-                    .font(BrandFonts.sans(totals.measured ? 25 : 14, weight: totals.measured ? .semibold : .regular))
-                    .foregroundStyle(totals.measured ? PopoverPalette.text : PopoverPalette.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            WorktreeBar(merged: totals.safe, other: totals.look, inUse: totals.kept)
-                .padding(.top, 10)
-            HStack(spacing: 8) {
-                Text(unchecked.isEmpty ? "Worktrees, builds, scratch, old tools" : "\(DiskAccess.list(unchecked)) not checked yet")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
-                Text(!unchecked.isEmpty ? "Check" : totals.measured && totals.safe > 0 ? "Free \(WorktreeFormat.size(totals.safe))" : "Review")
-                    .font(BrandFonts.sans(12.5, weight: .semibold))
-                    .foregroundStyle(PopoverPalette.brandText)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.top, 8)
-        }
-        .padding(14)
-        .background(hovering ? PopoverPalette.cardHover : PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
-        .contentShape(RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 }
 

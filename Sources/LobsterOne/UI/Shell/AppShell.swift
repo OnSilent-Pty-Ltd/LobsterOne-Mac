@@ -178,6 +178,9 @@ final class AppShellWindow {
     }
 
     func close() { window?.close() }
+
+    /// Where the window is, or nil before it has first opened. The popover's Open button goes back here.
+    var place: ShellPlace? { window == nil ? nil : router.place }
 }
 
 struct AppShellView: View {

@@ -14,7 +14,7 @@ struct TeamView: View {
     @State private var expandedID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let hPad: CGFloat = 16
+    private let hPad: CGFloat = 14
     private static let aureliaID = CrewDigestWriter.agentName
 
     init(monitor: TeamMonitor, calendar: CrewCalendarMonitor? = nil, weekTokens: Int?, now: Date,
@@ -111,8 +111,7 @@ struct TeamView: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: listMaxHeight)
         .fixedSize(horizontal: false, vertical: true)
-        .background(PopoverPalette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .padding(.horizontal, hPad)
     }
 
@@ -276,7 +275,7 @@ struct TeamView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
+        .lanternGroup(12)
         .padding(.horizontal, hPad)
     }
 }
@@ -312,7 +311,7 @@ struct ComingUpCard: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
@@ -432,7 +431,7 @@ struct TeamLoadingCard: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Reading this week's runs")
         .accessibilityValue(TeamFormat.percent(fraction))
@@ -555,7 +554,7 @@ struct TeamMemberRow: View {
                         Circle()
                             .fill(PopoverPalette.dotActive)
                             .frame(width: 9, height: 9)
-                            .overlay(Circle().stroke(hovering || isExpanded ? PopoverPalette.cardHover : PopoverPalette.card, lineWidth: 2))
+                            .overlay(Circle().stroke(hovering || isExpanded ? PopoverPalette.cardHover : LanternPalette.card, lineWidth: 2))
                             .offset(x: 1, y: 1)
                     }
                 }
@@ -748,7 +747,7 @@ extension TeamMemberRow {
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 12))
+            .background(LanternPalette.ground, in: RoundedRectangle(cornerRadius: 12))
             .id(finding.id)
             .transition(.opacity)
             .accessibilityElement(children: .contain)

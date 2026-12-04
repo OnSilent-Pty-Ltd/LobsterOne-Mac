@@ -72,10 +72,11 @@ extension NSColor {
 }
 
 /// The status item popover. Observes StatusBarController's published state directly, so it
-/// refreshes itself whenever polling updates quota, burn or sources.
+/// refreshes itself whenever polling updates quota, burn or sources. The Code page is a launcher:
+/// the limits and the week in one card, then a tile per feature that opens the app window there.
+/// Agents and Infra are the crew and the AWS bill, once those are on.
 struct MenuPopoverView: View {
     @ObservedObject var controller: StatusBarController
-    @State private var hoveredDay: Int?
     @AppStorage("screensaverInviteDismissed") private var screensaverInviteDismissed = false
     @State private var screensaverJustInstalled = false
     @State private var screensaverInstallError: String?
@@ -83,45 +84,54 @@ struct MenuPopoverView: View {
     @AppStorage(TeamMonitor.enabledKey) private var teamEnabled = true
 
     static let width: CGFloat = 344
-    private let hPad: CGFloat = 16
+    private let hPad: CGFloat = 14
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             content(now: context.date)
         }
         .frame(width: Self.width)
-        .background(PopoverPalette.background)
-        .foregroundStyle(PopoverPalette.text)
+        .background(LauncherPalette.ground)
+        .foregroundStyle(LanternPalette.text)
         .font(BrandFonts.sans(14))
         .background(shortcuts)
     }
 
     @ViewBuilder
     private func content(now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let text = controller.bannerText {
-                noticeBanner(text)
-            }
+        VStack(alignment: .leading, spacing: 0) {
             header(now: now)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
 
-            if pages.count > 1 {
-                PopoverPageSwitch(page: $page, pages: pages)
-                    .padding(.horizontal, hPad)
-            }
+            VStack(alignment: .leading, spacing: 12) {
+                if pages.count > 1 {
+                    PopoverTabs(page: $page, pages: pages, team: controller.teamMonitor,
+                                infraNeedsSignIn: controller.awsNote?.action == .signIn)
+                        .padding(.horizontal, hPad)
+                }
+                if let note = connectionNote {
+                    statusRow(note)
+                }
+                ForEach(controller.townInvites.filter { $0.isLive(at: now) }) { invite in
+                    townInviteRow(invite)
+                }
 
-            if let monitor = awsMonitor, page == .aws {
-                AWSCostsView(monitor: monitor, now: now, perform: controller.perform,
-                             note: controller.awsNote)
-            } else if showsTeam {
-                TeamView(monitor: controller.teamMonitor, calendar: controller.calendarMonitor, weekTokens: controller.sevenDayBurn?.totalTokens,
-                         now: now, perform: controller.perform)
-            } else {
-                claudePage(now: now)
+                if let monitor = awsMonitor, page == .aws {
+                    AWSCostsView(monitor: monitor, now: now, perform: controller.perform,
+                                 note: controller.awsNote)
+                } else if showsTeam {
+                    TeamView(monitor: controller.teamMonitor, calendar: controller.calendarMonitor, weekTokens: controller.sevenDayBurn?.totalTokens,
+                             now: now, perform: controller.perform)
+                } else {
+                    codePage(now: now)
+                }
             }
 
             footer
+                .padding(.top, 14)
         }
-        .padding(.top, 16)
         .onChange(of: page) { _, page in
             if page == .aws, let monitor = awsMonitor {
                 Task { await monitor.menuOpened() }
@@ -131,7 +141,7 @@ struct MenuPopoverView: View {
         }
     }
 
-    /// Code always; Team while its hidden switch is on; Infra once AWS is connected.
+    /// Code always; Agents while its hidden switch is on; Infra once AWS is connected.
     private var pages: [PopoverPage] {
         [.claude] + (teamEnabled ? [.team] : []) + (awsMonitor != nil ? [.aws] : [])
     }
@@ -142,39 +152,73 @@ struct MenuPopoverView: View {
         showsAWS ? .refreshCosts : showsTeam ? .refreshTeam : .refresh
     }
 
-    /// The page is a choice only once AWS is connected; until then the popover is the Claude page.
+    /// The page is a choice only once AWS is connected; until then the popover is the Code page.
     private var awsMonitor: CostMonitor? {
         controller.awsConnected ? controller.costMonitor : nil
     }
 
     private var showsAWS: Bool { awsMonitor != nil && page == .aws }
 
+    // MARK: - Code
+
     @ViewBuilder
-    private func claudePage(now: Date) -> some View {
-        ForEach(controller.townInvites.filter { $0.isLive(at: now) }) { invite in
-            townInviteRow(invite)
+    private func codePage(now: Date) -> some View {
+        let burn = controller.sevenDayBurn.flatMap { $0.totalTokens > 0 ? $0 : nil }
+        if realQuota != nil || burn != nil {
+            LauncherUsageCard(quota: realQuota, burn: burn, now: now) { controller.formatResetTime($0, now: now) }
+                .padding(.horizontal, hPad)
         }
 
-        if let anth = realQuota {
-            quotaRings(anth, now: now)
-            if anth.extraUsageEnabled, let used = anth.usedCredits, let limit = anth.monthlyLimit, limit > 0 {
-                creditsCard(used: used, limit: limit)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Open")
+                    .font(BrandFonts.sans(13.5, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text("Click to jump in")
+                    .font(BrandFonts.sans(11.5))
+                    .foregroundStyle(LanternPalette.secondary)
             }
+            .padding(.horizontal, 16)
+            tiles
+                .padding(.horizontal, hPad)
         }
-
-        if let burn = controller.sevenDayBurn, burn.totalTokens > 0 {
-            spendCard(burn, now: now)
-        }
-
-        DiskCard(monitor: controller.diskMonitor) { controller.perform(.disk) }
-            .padding(.horizontal, hPad)
+        .padding(.top, 4)
 
         if !controller.sourceStatuses.isEmpty {
             toolChips
+                .padding(.top, 2)
         }
 
         if showScreensaverInvite {
             screensaverInvite
+        }
+    }
+
+    /// Two to a row. A feature that is off has no tile.
+    private var tiles: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+            LauncherDashboardTile(service: controller.dashboard, todayTokens: controller.quotaState.usedTokens) {
+                controller.perform(.dashboard)
+            }
+            if teamEnabled {
+                LauncherCrewTile(team: controller.teamMonitor, calendar: controller.calendarMonitor, open: openCrew)
+            }
+            if let awake = controller.awakeModel {
+                LauncherAwakeTile(model: awake) { controller.perform(.awake) }
+            }
+            LauncherCleanUpTile(monitor: controller.diskMonitor) { controller.perform(.disk) }
+        }
+    }
+
+    /// Opens Crew where the first thing waiting is dealt with. Findings and a full notebook are
+    /// ruled on in the Agents tab, so those stay in the popover.
+    private func openCrew(_ attention: CrewAttention?) {
+        switch attention?.kind {
+        case .guardMissing, .charterEdited: controller.perform(.crewChanges(attention!.member))
+        case .decisions: controller.perform(.crewDigest)
+        case .findings, .notebookFull: page = .team
+        case nil: controller.perform(.open(.crew(.overview)))
         }
     }
 
@@ -187,46 +231,99 @@ struct MenuPopoverView: View {
     // MARK: - Header
 
     private func header(now: Date) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            ClawMark(size: 26)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("LobsterOne")
-                    .font(BrandFonts.sans(17, weight: .bold))
-                    .tracking(-0.03 * 17)
-                Text(freshnessText(now: now))
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-            }
-            Spacer()
+        HStack(alignment: .center, spacing: 9) {
+            ClawMark(size: 22)
+            Text("LobsterOne")
+                .font(BrandFonts.sans(15, weight: .heavy))
+                .tracking(-0.01 * 15)
+                .lineLimit(1)
+                .fixedSize()
             if let plan = planText {
                 Text(plan)
-                    .font(BrandFonts.sans(12, weight: .semibold))
-                    .foregroundStyle(PopoverPalette.brandText)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(PopoverPalette.blush, in: Capsule())
+                    .font(BrandFonts.mono(10.5, weight: .semibold))
+                    .foregroundStyle(isOffline ? PopoverPalette.criticalText : PopoverPalette.brandText)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(isOffline ? PopoverPalette.criticalBackground : PopoverPalette.blush, in: Capsule())
+            }
+            Spacer(minLength: 4)
+            if let fresh = freshnessText(now: now) {
+                Text(fresh)
+                    .font(BrandFonts.sans(11.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .lineLimit(1)
+                    .help("When your usage was last read")
             }
         }
-        .padding(.horizontal, hPad)
     }
 
+    private var isOffline: Bool {
+        controller.quotaState.isOffline && !controller.quotaState.offlineReason.isEmpty
+    }
+
+    private var isConnected: Bool {
+        !(controller.quotaState.planTier.isEmpty && controller.sourceStatuses.isEmpty)
+    }
+
+    /// "MAX 5×", in the code face.
     private var planText: String? {
         let q = controller.quotaState
-        if q.isOffline && !q.offlineReason.isEmpty { return "Offline" }
-        if let label = q.anthropicState?.planLabel { return label }
-        if q.planTier.isEmpty { return nil }
-        return q.displayPlanTier
+        if isOffline { return "OFFLINE" }
+        let label = q.anthropicState?.planLabel ?? (q.planTier.isEmpty ? nil : q.displayPlanTier)
+        return label.map {
+            $0.uppercased().replacingOccurrences(of: #"(\d)X\b"#, with: "$1\u{00D7}", options: .regularExpression)
+        }
     }
 
-    private func freshnessText(now: Date) -> String {
-        let q = controller.quotaState
-        if q.isOffline && !q.offlineReason.isEmpty { return q.offlineReason }
-        if q.planTier.isEmpty && controller.sourceStatuses.isEmpty { return "Not connected" }
-        let seconds = Int(now.timeIntervalSince(q.lastUpdated))
-        if seconds < 60 { return "Updated just now" }
+    /// Nil while offline or not connected: the row under the header says why instead.
+    private func freshnessText(now: Date) -> String? {
+        guard !isOffline, isConnected else { return nil }
+        let seconds = Int(now.timeIntervalSince(controller.quotaState.lastUpdated))
+        if seconds < 60 { return "Just now" }
         let minutes = seconds / 60
-        if minutes < 60 { return "Updated \(minutes)m ago" }
-        return "Updated \(minutes / 60)h ago"
+        if minutes < 60 { return "\(minutes) min ago" }
+        return "\(minutes / 60) h ago"
+    }
+
+    // MARK: - Connection
+
+    private struct ConnectionNote {
+        let text: String
+        let action: String
+        let perform: StatusBarController.PopoverAction
+    }
+
+    /// Offline says why and tries again; with nothing connected yet, it leads to the tools.
+    private var connectionNote: ConnectionNote? {
+        if isOffline {
+            return ConnectionNote(text: controller.quotaState.offlineReason, action: "Try again", perform: .refresh)
+        }
+        if !isConnected {
+            return ConnectionNote(text: "Connect Claude Code or Codex to see your usage here.", action: "Set up",
+                                  perform: .open(.settings(.tools)))
+        }
+        return nil
+    }
+
+    private func statusRow(_ note: ConnectionNote) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(note.text)
+                .font(BrandFonts.sans(12.5))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(note.action) { controller.perform(note.perform) }
+                .buttonStyle(.plain)
+                .font(BrandFonts.sans(12.5, weight: .bold))
+                .foregroundStyle(isOffline ? PopoverPalette.criticalText : PopoverPalette.brandText)
+                .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(isOffline ? PopoverPalette.criticalBackground : PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(isOffline ? PopoverPalette.criticalText : LauncherPalette.hotText)
+        .padding(.horizontal, hPad)
     }
 
     // MARK: - Screensaver invite
@@ -242,10 +339,10 @@ struct MenuPopoverView: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Try the screensaver")
-                    .font(BrandFonts.sans(14.5, weight: .semibold))
+                    .font(BrandFonts.sans(14, weight: .bold))
                 Text("Your usage, live on screen while your Mac is idle. Four styles to pick from.")
                     .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
+                    .foregroundStyle(LanternPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
@@ -260,16 +357,16 @@ struct MenuPopoverView: View {
                 } label: {
                     Text("Install")
                         .font(BrandFonts.sans(13, weight: .semibold))
-                        .foregroundStyle(PopoverPalette.onBrand)
+                        .foregroundStyle(LanternPalette.onInk)
                         .padding(.horizontal, 14)
                         .frame(height: 30)
-                        .background(PopoverPalette.brand, in: Capsule())
+                        .background(LanternPalette.ink, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LanternPress())
                 Button { screensaverInviteDismissed = true } label: {
                     Text("Not now")
                         .font(BrandFonts.sans(13, weight: .medium))
-                        .foregroundStyle(PopoverPalette.secondary)
+                        .foregroundStyle(LanternPalette.secondary)
                         .padding(.horizontal, 10)
                         .frame(height: 30)
                         .contentShape(Capsule())
@@ -283,36 +380,15 @@ struct MenuPopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
+        .lanternGroup()
         .padding(.horizontal, hPad)
     }
 
-    // MARK: - Banners
+    // MARK: - Town
 
-    private func noticeBanner(_ text: String) -> some View {
-        Button { controller.perform(.banner) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: controller.clientPolicy.level == .soft ? "arrow.down.circle" : "bell")
-                    .font(.system(size: 14, weight: .medium))
-                Text(text).lineLimit(2).multilineTextAlignment(.leading)
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .font(BrandFonts.sans(13.5, weight: .medium))
-            .foregroundStyle(PopoverPalette.brandText)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, hPad)
-    }
-
-    /// "<Name> wants to chat in town · Join". The whole row joins, like the notice banner.
+    /// "<Name> wants to chat in town · Join". The whole row joins.
     private func townInviteRow(_ invite: TownInvite) -> some View {
         Button { controller.perform(.joinTown(inviteId: invite.inviteId)) } label: {
             HStack(spacing: 10) {
@@ -320,180 +396,49 @@ struct MenuPopoverView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(PopoverPalette.brandText)
                 (Text(invite.rowText)
-                    + Text(" · ").foregroundColor(PopoverPalette.secondary)
-                    + Text("Join").fontWeight(.semibold).foregroundColor(PopoverPalette.brandText))
+                    + Text(" · ").foregroundColor(LanternPalette.secondary)
+                    + Text("Join").fontWeight(.bold).foregroundColor(PopoverPalette.brandText))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
             }
-            .font(BrandFonts.sans(13.5, weight: .medium))
+            .font(BrandFonts.sans(13, weight: .medium))
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
+            .lanternGroup(12)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LanternPress(depth: 0.985))
         .help(invite.notificationBody)
-        .padding(.horizontal, hPad)
-    }
-
-    // MARK: - Quota rings
-
-    /// The two limits side by side. A limit that will run out before it resets says so on its own
-    /// ring, so warnings never stack above the page.
-    private func quotaRings(_ anth: AnthropicQuotaState, now: Date) -> some View {
-        let session = anth.fiveHourPct.flatMap { pct in
-            anth.fiveHourResetsAt.flatMap { SessionPace.warning(percent: pct, resetsAt: $0, now: now) }
-        }
-        let week = anth.sevenDayPct.flatMap { pct in
-            anth.sevenDayResetsAt.flatMap { SessionPace.warning(percent: pct, resetsAt: $0, now: now, limit: .week) }
-        }
-        return HStack(alignment: .top, spacing: 10) {
-            if let pct = anth.fiveHourPct {
-                QuotaRingCard(title: "Session", percent: pct, accent: PopoverPalette.brand, warning: session, limit: .session,
-                         caption: controller.formatResetTime(anth.fiveHourResetsAt, now: now))
-            }
-            if let pct = anth.sevenDayPct {
-                QuotaRingCard(title: "Week", percent: pct, accent: PopoverPalette.seagrass, warning: week, limit: .week,
-                         caption: controller.formatResetTime(anth.sevenDayResetsAt, now: now))
-            }
-        }
-        // Both cards take the height of the taller one, so one warning does not leave them uneven.
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, hPad)
-    }
-
-    /// The whole warning as a sentence, for the tooltip and for VoiceOver.
-    static func paceSentence(_ warning: SessionPace.Warning, limit: SessionPace.Limit) -> String {
-        "At this pace you'll hit the \(limit == .session ? "session" : "weekly") cap in about \(duration(minutes: warning.minutesToCap)), \(duration(minutes: warning.minutesCappedBeforeReset)) before it resets."
-    }
-
-    /// The warning in the two short lines a ring card has room for.
-    static func paceLines(_ warning: SessionPace.Warning) -> (cap: String, gap: String) {
-        ("Cap in \(duration(minutes: warning.minutesToCap))", "\(duration(minutes: warning.minutesCappedBeforeReset)) before reset")
-    }
-
-    private func creditsCard(used: Double, limit: Double) -> some View {
-        let pct = min(max(used / limit, 0), 1)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Extra usage").font(BrandFonts.sans(14, weight: .medium))
-                Spacer()
-                Text("$\(Self.dollars(used)) / $\(Self.dollars(limit))")
-                    .font(BrandFonts.sans(13))
-                    .monospacedDigit()
-                    .foregroundStyle(PopoverPalette.secondary)
-            }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(PopoverPalette.track)
-                    Capsule().fill(pct >= 0.8 ? PopoverPalette.critical : PopoverPalette.brand)
-                        .frame(width: max(geo.size.width * pct, pct > 0 ? 6 : 0))
-                }
-            }
-            .frame(height: 6)
-        }
-        .padding(14)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
-        .padding(.horizontal, hPad)
-    }
-
-    // MARK: - Spend
-
-    private func spendCard(_ burn: SevenDayBurn, now: Date) -> some View {
-        let hovered = hoveredDay.flatMap { burn.days.indices.contains($0) ? burn.days[$0] : nil }
-        let maxBar = max(burn.bars.max() ?? 0, 1)
-        let lastIndex = burn.bars.count - 1
-
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(hovered?.longLabel ?? "Last 7 days")
-                    .font(BrandFonts.sans(14))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-                // The figures keep their full width; the label gives way before they wrap.
-                Text("$\(Self.dollars(hovered?.costUsd ?? burn.costUsd))")
-                    .font(BrandFonts.sans(25, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                Text("\(SevenDayBurn.formatTokens(hovered?.tokens ?? burn.totalTokens)) tok")
-                    .font(BrandFonts.sans(13))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-
-            HStack(alignment: .bottom, spacing: 6) {
-                ForEach(Array(burn.bars.enumerated()), id: \.offset) { i, value in
-                    let emphasised = hoveredDay == i || (hoveredDay == nil && i == lastIndex)
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(value == 0 ? PopoverPalette.track : (emphasised ? PopoverPalette.brand : PopoverPalette.bar))
-                        .frame(height: max(3, 56 * CGFloat(value) / CGFloat(maxBar)))
-                        .frame(maxWidth: .infinity, maxHeight: 56, alignment: .bottom)
-                        .contentShape(Rectangle())
-                        .onHover { inside in
-                            if inside { hoveredDay = i } else if hoveredDay == i { hoveredDay = nil }
-                        }
-                }
-            }
-            .frame(height: 56)
-            .padding(.top, 12)
-
-            if burn.days.count == burn.bars.count {
-                HStack(spacing: 6) {
-                    ForEach(Array(burn.days.enumerated()), id: \.offset) { i, day in
-                        let isToday = i == lastIndex && day.isToday(now: now)
-                        Text(isToday ? "Today" : day.weekdayInitial)
-                            .font(BrandFonts.sans(12, weight: i == lastIndex ? .semibold : .regular))
-                            .foregroundStyle(i == lastIndex ? PopoverPalette.text : PopoverPalette.secondary)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding(.top, 6)
-            }
-
-            Text("Excludes cached input tokens.")
-                .font(BrandFonts.sans(12))
-                .foregroundStyle(PopoverPalette.secondary)
-                .padding(.top, 10)
-        }
-        .padding(14)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
         .padding(.horizontal, hPad)
     }
 
     // MARK: - Tools
 
     private var toolChips: some View {
-        FlowLayout(spacing: 8) {
+        FlowLayout(spacing: 6) {
             ForEach(controller.sourceStatuses) { source in
-                HStack(spacing: 7) {
-                    Circle().fill(dotColor(source.statusLevel)).frame(width: 8, height: 8)
-                    Text(source.displayName).font(BrandFonts.sans(14, weight: .medium))
+                HStack(spacing: 6) {
+                    Circle().fill(dotColor(source.statusLevel)).frame(width: 7, height: 7)
+                    Text(source.displayName).font(BrandFonts.sans(12, weight: .semibold))
                     if let detail = chipDetail(source) {
                         Text(detail)
-                            .font(BrandFonts.sans(12.5))
-                            .monospacedDigit()
-                            .foregroundStyle(PopoverPalette.secondary)
+                            .font(BrandFonts.mono(11))
+                            .foregroundStyle(LanternPalette.secondary)
                     }
                 }
-                .padding(.leading, 10)
-                .padding(.trailing, 12)
-                .padding(.vertical, 7)
-                .background(PopoverPalette.card, in: Capsule())
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(LanternPalette.card, in: Capsule())
+                .overlay(Capsule().strokeBorder(LanternPalette.cardLine))
                 .help(Self.chipHelp(source))
             }
         }
         .padding(.horizontal, hPad)
     }
 
-    /// Claude Code's quota already shows in the rings, so its chip only repeats a percentage
+    /// Claude Code's quota already shows in the meters, so its chip only repeats a percentage
     /// when no real quota is available. Other tools (Codex) show their own rate-limit %.
     /// The status needs no word, the dot says it; hovering the chip spells it out.
     private func chipDetail(_ source: SourceStatus) -> String? {
@@ -514,7 +459,7 @@ struct MenuPopoverView: View {
 
     private func dotColor(_ level: SourceStatus.StatusLevel) -> Color {
         switch level {
-        case .active: PopoverPalette.dotActive
+        case .active: PopoverPalette.seagrass
         case .waiting: PopoverPalette.dotWaiting
         case .disconnected: PopoverPalette.dotOff
         }
@@ -522,58 +467,69 @@ struct MenuPopoverView: View {
 
     // MARK: - Footer
 
-    /// How wide each footer icon is: a touch narrower once the moon joins them, so the row still fits.
-    private var footerIcon: CGFloat { controller.awakeModel == nil ? 44 : 38 }
-
+    /// The update or notifications note, when there is one, then the way into the window.
     private var footer: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-            HStack(spacing: 2) {
-                FooterButton(help: "Open Dashboard (⌘D)") { controller.perform(.dashboard) } label: {
-                    HStack(spacing: 8) {
-                        LineGlyph(data: HorizonGlyphs.openExternal)
-                        Text("Open Dashboard")
-                            .font(BrandFonts.sans(14, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .foregroundStyle(PopoverPalette.text)
-                    .padding(.horizontal, 10)
-                    .frame(height: 44)
-                }
-                Spacer()
-                if let awake = controller.awakeModel {
-                    AwakeFooterButton(model: awake, width: footerIcon) { controller.perform(.awake) }
-                }
-                FooterButton(help: "Refresh (⌘R)") { controller.perform(refreshAction) } label: {
-                    LineGlyph(data: HorizonGlyphs.refresh).frame(width: footerIcon, height: 44)
+        VStack(spacing: 8) {
+            if let text = controller.bannerText {
+                noteRow(text)
+            }
+            HStack(spacing: 6) {
+                LauncherOpenButton { controller.perform(.openApp) }
+                LauncherRoundButton(help: "Refresh (\u{2318}R)") { controller.perform(refreshAction) } label: {
+                    LineGlyph(data: HorizonGlyphs.refresh, size: 16)
                 }
                 .accessibilityLabel("Refresh")
-                FooterButton(help: "Settings (⌘,)") { controller.perform(.settings) } label: {
-                    LineGlyph(data: HorizonGlyphs.sliders).frame(width: footerIcon, height: 44)
-                }
-                .accessibilityLabel("Settings")
-                Menu {
-                    Button("Diagnostics & Logs") { controller.perform(.diagnostics) }
-                    Button("Check for Updates…") { controller.perform(.checkForUpdates) }
-                    Divider()
-                    Button("Sign Out") { controller.perform(.signOut) }
-                    Button("Quit LobsterOne") { controller.perform(.quit) }
-                } label: {
-                    Image(nsImage: Self.moreImage)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .frame(width: footerIcon, height: 44)
-                .contentShape(Rectangle())
-                .help("Diagnostics, updates, sign out, quit")
-                .accessibilityLabel("More")
+                moreMenu
             }
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
         }
+        .padding(.horizontal, hPad)
+        .padding(.bottom, 14)
+    }
+
+    /// The soft update nudge, or new notifications: one slim row, the action at its end.
+    private func noteRow(_ text: String) -> some View {
+        let update = controller.clientPolicy.level == .soft
+        return Button { controller.perform(.banner) } label: {
+            HStack(spacing: 10) {
+                Circle().fill(PopoverPalette.brand).frame(width: 7, height: 7)
+                Text(text)
+                    .font(BrandFonts.sans(12.5))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Text(update ? "Update" : "View")
+                    .font(BrandFonts.sans(12.5, weight: .bold))
+                    .foregroundStyle(PopoverPalette.brandText)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .lanternGroup(10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LanternPress(depth: 0.985))
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button("Settings\u{2026}") { controller.perform(.settings) }
+            Button("Diagnostics & Logs") { controller.perform(.diagnostics) }
+            Button("Check for Updates\u{2026}") { controller.perform(.checkForUpdates) }
+            Divider()
+            Button("Sign Out") { controller.perform(.signOut) }
+            Button("Quit LobsterOne") { controller.perform(.quit) }
+        } label: {
+            Image(nsImage: Self.moreImage)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 36, height: 36)
+        .background(LanternPalette.card, in: Circle())
+        .overlay(Circle().strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
+        .contentShape(Circle())
+        .help("Settings, diagnostics, updates, sign out, quit")
+        .accessibilityLabel("More")
     }
 
     /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
@@ -589,6 +545,7 @@ struct MenuPopoverView: View {
                     Button("") { page = value }.keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
                 }
             }
+            Button("") { controller.perform(.openApp) }.keyboardShortcut("o")
             Button("") { controller.perform(.dashboard) }.keyboardShortcut("d")
             Button("") { controller.perform(.settings) }.keyboardShortcut(",")
             Button("") { controller.perform(.quit) }.keyboardShortcut("q")
@@ -599,6 +556,16 @@ struct MenuPopoverView: View {
     }
 
     // MARK: - Formatting
+
+    /// The whole pace warning as a sentence, for the tooltip and for VoiceOver.
+    static func paceSentence(_ warning: SessionPace.Warning, limit: SessionPace.Limit) -> String {
+        "At this pace you'll hit the \(limit == .session ? "session" : "weekly") cap in about \(duration(minutes: warning.minutesToCap)), \(duration(minutes: warning.minutesCappedBeforeReset)) before it resets."
+    }
+
+    /// The warning in the two short lines a meter has room for.
+    static func paceLines(_ warning: SessionPace.Warning) -> (cap: String, gap: String) {
+        ("Cap in \(duration(minutes: warning.minutesToCap))", "\(duration(minutes: warning.minutesCappedBeforeReset)) before reset")
+    }
 
     static func duration(minutes: Int) -> String {
         if minutes >= 24 * 60 {
@@ -621,47 +588,66 @@ struct MenuPopoverView: View {
     }
 }
 
-/// Plain button with a soft hover fill, used across the footer.
-private struct FooterButton<Content: View>: View {
+/// The tabs, watching the crew so Agents can carry a dot while someone needs a look.
+private struct PopoverTabs: View {
+    @Binding var page: PopoverPage
+    let pages: [PopoverPage]
+    @ObservedObject var team: TeamMonitor
+    let infraNeedsSignIn: Bool
+
+    var body: some View {
+        var alerts: Set<PopoverPage> = []
+        if !team.report.attention.isEmpty { alerts.insert(.team) }
+        if infraNeedsSignIn { alerts.insert(.aws) }
+        return PopoverPageSwitch(page: $page, pages: pages, alerts: alerts)
+    }
+}
+
+/// The one dark button: opens the window where it was left, else at the Dashboard.
+private struct LauncherOpenButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text("Open LobsterOne")
+                    .font(BrandFonts.sans(13.5, weight: .bold))
+                Text("\u{2318}O")
+                    .font(BrandFonts.mono(12))
+                    .opacity(0.6)
+            }
+            .foregroundStyle(LanternPalette.onInk)
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            .background(hovering ? LanternPalette.ink.opacity(0.85) : LanternPalette.ink, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(LanternPress())
+        .onHover { hovering = $0 }
+        .help("Open the LobsterOne window (\u{2318}O)")
+    }
+}
+
+/// A round white button beside the dark one.
+private struct LauncherRoundButton<Label: View>: View {
     let help: String
     let action: () -> Void
-    @ViewBuilder let label: () -> Content
+    @ViewBuilder let label: () -> Label
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             label()
-                .background(hovering ? PopoverPalette.hover : .clear, in: RoundedRectangle(cornerRadius: 10))
-                .contentShape(Rectangle())
+                .foregroundStyle(LanternPalette.text)
+                .frame(width: 36, height: 36)
+                .background(LanternPalette.card, in: Circle())
+                .overlay(Circle().strokeBorder(hovering ? LanternPalette.cardLineHover : LanternPalette.cardLine))
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LanternPress(depth: 0.92))
         .onHover { hovering = $0 }
         .help(help)
-    }
-}
-
-/// The moon in the footer: the way into the Awake window. While the Mac is being kept awake it
-/// takes the brand colour and a dot, and its tooltip says why.
-private struct AwakeFooterButton: View {
-    @ObservedObject var model: AwakeModel
-    let width: CGFloat
-    let open: () -> Void
-
-    var body: some View {
-        let headline = AwakeHeadline(model)
-        FooterButton(help: model.hold.isHolding ? "\(headline.label) \(headline.big). \(headline.short)" : "Awake: your Mac sleeps as usual",
-                     action: open) {
-            LineGlyph(data: HorizonGlyphs.moon)
-                .foregroundStyle(model.hold.isHolding ? PopoverPalette.brandText : PopoverPalette.secondary)
-                .overlay(alignment: .topTrailing) {
-                    if model.hold.isHolding {
-                        Circle().fill(PopoverPalette.brand).frame(width: 6, height: 6).offset(x: 3, y: -2)
-                    }
-                }
-                .frame(width: width, height: 44)
-        }
-        .accessibilityLabel("Awake")
-        .accessibilityValue(model.hold.isHolding ? "Keeping your Mac awake" : "Off")
     }
 }
 
@@ -705,72 +691,5 @@ private struct FlowLayout: Layout {
             rows[rows.count - 1] = row
         }
         return rows
-    }
-}
-
-/// Session takes Lobster, Week takes Seagrass; either turns red from 80%. When it resets
-/// is the card's tooltip, not a line on it. A pace warning sits under the title.
-struct QuotaRingCard: View {
-    let title: String
-    let percent: Double
-    let accent: Color
-    /// Set when the limit will run out before it resets.
-    let warning: SessionPace.Warning?
-    let limit: SessionPace.Limit
-    /// "resets in 3h 12m".
-    let caption: String?
-
-    var body: some View {
-        let critical = percent >= 80
-        let clamped = min(max(percent, 0), 100)
-        let sentence = warning.map { MenuPopoverView.paceSentence($0, limit: limit) }
-        let resets = caption.map { $0.prefix(1).uppercased() + $0.dropFirst() + "." }
-        return VStack(spacing: 0) {
-            ZStack {
-                Circle().stroke(PopoverPalette.track, lineWidth: 7)
-                Circle()
-                    .trim(from: 0, to: clamped / 100)
-                    .stroke(critical ? PopoverPalette.critical : accent,
-                            style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text("\(Int(percent.rounded()))")
-                        .font(BrandFonts.sans(28, weight: .semibold))
-                    Text("%")
-                        .font(BrandFonts.sans(13, weight: .semibold))
-                        .foregroundStyle(PopoverPalette.secondary)
-                }
-            }
-            .padding(4.5)
-            .frame(width: 78, height: 78)
-
-            Text(title)
-                .font(BrandFonts.sans(15, weight: .semibold))
-                .padding(.top, 10)
-            if let warning {
-                let lines = MenuPopoverView.paceLines(warning)
-                HStack(spacing: 4) {
-                    LineGlyph(data: HorizonGlyphs.warning, size: 13, lineWidth: 2)
-                    Text(lines.cap).font(BrandFonts.sans(12.5, weight: .semibold))
-                }
-                .foregroundStyle(PopoverPalette.criticalText)
-                .padding(.top, 5)
-                Text(lines.gap)
-                    .font(BrandFonts.sans(11.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .padding(.top, 1)
-            }
-        }
-        .monospacedDigit()
-        .lineLimit(1)
-        .minimumScaleFactor(0.85)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, 16)
-        .padding(.bottom, 14)
-        .padding(.horizontal, 8)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
-        .help([sentence, resets].compactMap { $0 }.joined(separator: " "))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(["\(title) \(Int(percent.rounded())) percent used.", resets, sentence].compactMap { $0 }.joined(separator: " "))
     }
 }
