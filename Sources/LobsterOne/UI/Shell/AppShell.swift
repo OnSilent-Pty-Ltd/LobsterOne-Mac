@@ -82,6 +82,8 @@ final class AppShellWindow {
         let view = AppShellView(router: router, awake: awake, disk: disk, openSettings: openSettings)
         let host = NSHostingController(rootView: view)
         host.sizingOptions = [.preferredContentSize]
+        // The content runs under the clear title bar, so the window is exactly the content's size.
+        host.safeAreaRegions = []
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
         window.title = "LobsterOne"
@@ -118,7 +120,6 @@ struct AppShellView: View {
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(DiskFont.sans(14))
-        .ignoresSafeArea()
         .overlay { if let question = router.question { DiskDialog(question: question) { router.question = nil } } }
         .animation(.easeOut(duration: 0.15), value: router.question?.id)
         .onChange(of: router.place.feature) { _, feature in
