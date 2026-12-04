@@ -97,7 +97,7 @@ nonisolated enum DiskScanner {
     }
 
     private static func projectName(_ transcript: URL) -> String? {
-        WorktreeScanner.workingFolders(in: transcript, fromEnd: false).first.map(TeamScanner.projectName(cwd:))
+        WorktreeScanner.workingFolders(in: transcript, fromEnd: false).first.map { TeamScanner.projectName(cwd: $0) }
     }
 
     /// When the folder and what is one and two levels inside it were last changed. Deeper files are

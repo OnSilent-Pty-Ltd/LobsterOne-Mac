@@ -13,7 +13,7 @@ nonisolated enum WorktreeRemover {
 
         var errorDescription: String? {
             switch self {
-            case .notAWorktree: "It is not a worktree in this repository's .claude/worktrees."
+            case .notAWorktree: "It is not one of this repository's agent worktrees."
             case .changed: "It changed since it was checked: it is in use or has unsaved work."
             case .shared(let name): "\(name) uses its installed dependencies."
             case .git(let message): message.isEmpty ? "Git could not remove it." : message
@@ -24,9 +24,10 @@ nonisolated enum WorktreeRemover {
     /// Removes one worktree and keeps its branch. `leaving` are the paths going in the same batch:
     /// a sibling outside it that links to this one's dependencies keeps this one here.
     static func remove(_ tree: Worktree, leaving batch: Set<String> = [], claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
-                       now: Date = Date(), git: WorktreeGit, fileManager: FileManager = .default) throws {
+                       now: Date = Date(), git: WorktreeGit, tools: [String: String] = WorktreeScanner.toolFolders(),
+                       fileManager: FileManager = .default) throws {
         let root = tree.repository
-        let folder = try checkedFolder(of: tree)
+        let folder = try checkedFolder(of: tree, tools: tools)
         // Minutes may have passed since the scan the person is looking at.
         let sessions = WorktreeScanner.sessions(projects: claudeDirectory.appendingPathComponent("projects"), now: now)
         let fresh = WorktreeScanner.classify(tree.path, repository: root, sessions: sessions, now: now, git: git)
@@ -59,14 +60,18 @@ nonisolated enum WorktreeRemover {
     }
 
     /// The worktrees folder the path sits in. The path is the scanner's, but it is checked again
-    /// here: a direct child of that folder, and the same place once links are followed.
-    private static func checkedFolder(of tree: Worktree) throws -> String {
+    /// here: a direct child of that folder, and the same place once links are followed. Another
+    /// tool's worktree is instead one git lists for this repository, inside that tool's folder
+    /// once links are followed; the folder is then the one it sits in.
+    private static func checkedFolder(of tree: Worktree, tools: [String: String] = WorktreeScanner.toolFolders()) throws -> String {
+        let parent = URL(fileURLWithPath: tree.path).deletingLastPathComponent().path
         let folder = tree.repository + "/" + WorktreeScanner.folder
-        guard URL(fileURLWithPath: tree.path).deletingLastPathComponent().path == folder,
-              WorktreeScanner.resolved(tree.path) == WorktreeScanner.resolved(folder) + "/" + tree.name else {
+        if parent == folder, WorktreeScanner.resolved(tree.path) == WorktreeScanner.resolved(folder) + "/" + tree.name { return folder }
+        guard parent != folder, WorktreeScanner.tool(for: WorktreeScanner.resolved(tree.path), in: tools) != nil,
+              WorktreeScanner.toolWorktrees(of: tree.repository, tools: tools)[tree.path] != nil else {
             throw Failure.notAWorktree
         }
-        return folder
+        return parent
     }
 
     /// Drops git's records of worktrees whose folders are gone.

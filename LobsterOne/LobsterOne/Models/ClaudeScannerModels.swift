@@ -5,6 +5,9 @@ import Foundation
 struct ClaudeScannerCache: Codable {
     var lastScanUnixMs: Int64 = 0
     var files: [String: ClaudeFileState] = [:]
+    /// Project folders that are another tool's worktrees, to the project name of their repository.
+    /// Kept through a rescan: once the checkout is removed, git can no longer say whose it was.
+    var worktreeProjects: [String: String]?
 }
 
 struct ClaudeFileState: Codable {
