@@ -1,46 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The window that shows what changed in a crew member's charter and notebook since the person last looked.
-@MainActor
-final class CrewChangesWindow {
-    static let shared = CrewChangesWindow()
-    private var window: NSWindow?
-
-    func show(member: String, monitor: TeamMonitor) {
-        window?.close()
-        let note = monitor.report.notes[member]
-        let view = CrewChangesView(
-            name: note?.displayName ?? TeamScanner.title(member), face: note?.face,
-            changes: monitor.changes(for: member),
-            attention: monitor.report.attention.first { $0.member == member && $0.kind != .notebookFull }?.kind,
-            keep: { [weak self] in
-                Task { await monitor.acceptCharter(member); await monitor.markSeen(member) }
-                self?.window?.close()
-            },
-            restore: { [weak self] in
-                Task { await monitor.restoreCharter(member); await monitor.markSeen(member) }
-                self?.window?.close()
-            },
-            done: { [weak self] in
-                Task { await monitor.markSeen(member) }
-                self?.window?.close()
-            })
-        let host = NSHostingController(rootView: view)
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Crew"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-    }
-}
-
+/// What changed in a crew member's charter and notebook since the person last looked.
 struct CrewChangesView: View {
     let name: String
     let face: String?
@@ -50,7 +11,6 @@ struct CrewChangesView: View {
     let keep: () -> Void
     let restore: () -> Void
     let done: () -> Void
-
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -84,16 +44,16 @@ struct CrewChangesView: View {
                     .frame(maxHeight: .infinity)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
+            .padding(.horizontal, 28)
+            .padding(.top, 44)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             footer
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 28)
                 .padding(.vertical, 14)
         }
-        .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))

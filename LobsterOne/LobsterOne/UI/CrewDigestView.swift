@@ -1,34 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The window for Aurelia's digest: the decisions as a checklist, then what she wrote.
-@MainActor
-final class CrewDigestWindow {
-    static let shared = CrewDigestWindow()
-    private var window: NSWindow?
-
-    func show(monitor: TeamMonitor) {
-        window?.close()
-        let view = CrewDigestView(monitor: monitor, close: { [weak self] in self?.window?.close() })
-        let host = NSHostingController(rootView: view)
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Crew"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-    }
-}
-
+/// Aurelia's digest: the decisions as a checklist, then what she wrote.
 struct CrewDigestView: View {
     @ObservedObject var monitor: TeamMonitor
     let close: () -> Void
-
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -55,13 +31,22 @@ struct CrewDigestView: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: .infinity)
                 } else {
-                    Text("There is no digest yet. Ask for one from the Agents page.")
+                    Text(monitor.isPreparingDigest
+                         ? "Aurelia is reading the notebooks\u{2026}"
+                         : "There is no digest yet. Once asked, Aurelia reads every charter, notebook and ledger and tells you what needs your eye.")
                         .font(BrandFonts.sans(13.5))
                         .foregroundStyle(PopoverPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let problem = monitor.digestProblem {
+                    Text(problem)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.criticalText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
+            .padding(.horizontal, 28)
+            .padding(.top, 44)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
@@ -69,13 +54,19 @@ struct CrewDigestView: View {
                 if let digest = monitor.digest {
                     button("Open the file", filled: false) { NSWorkspace.shared.open(digest.url) }
                 }
+                // Runs Claude Code once on the person's plan, so it is only ever started from here or Today.
+                if monitor.keeper != nil {
+                    button(monitor.isPreparingDigest ? "Writing\u{2026}" : monitor.digest == nil ? "Ask for a digest" : "Write a new one",
+                           filled: false) { Task { await monitor.prepareDigest() } }
+                        .disabled(monitor.isPreparingDigest)
+                }
                 Spacer()
                 button("Done", filled: true, action: close)
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 28)
             .padding(.vertical, 14)
         }
-        .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
@@ -152,7 +143,7 @@ struct DigestText: View {
         var result: [Block] = []
         for line in text.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("# ") else { continue } // the window has its own title
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("# ") else { continue } // the page has its own title
             let indent = line.prefix { $0 == " " }.count / 2
             if trimmed.hasPrefix("## ") {
                 result.append(Block(id: result.count, kind: .heading, text: String(trimmed.dropFirst(3))))

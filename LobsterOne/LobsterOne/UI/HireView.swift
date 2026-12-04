@@ -1,34 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The small window for hiring a crew member, opened from the popover's Team page.
-@MainActor
-final class CrewWindow {
-    static let shared = CrewWindow()
-    private var window: NSWindow?
-
-    func show(onChange: @escaping () -> Void) {
-        if let window, window.isVisible {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            return
-        }
-        let view = HireView(onChange: onChange, close: { [weak self] in self?.window?.close() })
-        let host = NSHostingController(rootView: view)
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Crew"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-    }
-}
-
 /// Three steps: pick a person and meet them on one screen, read the charter, then a first job to try.
 struct HireView: View {
     enum Step: Equatable { case pick, charter, done }
@@ -50,9 +22,6 @@ struct HireView: View {
     @State private var failure: String?
     @State private var copied = false
     @State private var showsMore: Bool
-
-    /// The app's one window size, for every step, so the window never jumps as you go through them.
-    static var size: CGSize { AppWindow.fitted }
 
     init(installer: CrewInstaller = CrewInstaller(), step: Step = .pick, choice: Choice? = nil,
          onChange: @escaping () -> Void, close: @escaping () -> Void) {
@@ -89,16 +58,16 @@ struct HireView: View {
                 case .done: done
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
+            .padding(.horizontal, 28)
+            .padding(.top, 44)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             footer
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 28)
                 .padding(.vertical, 14)
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))

@@ -1,37 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The window for the crew's calendar, opened from the Agents page. Same size and look as the
-/// hiring window.
-@MainActor
-final class CrewCalendarWindow {
-    static let shared = CrewCalendarWindow()
-    private var window: NSWindow?
-
-    func show(calendar: CrewCalendarMonitor, team: TeamMonitor) {
-        if let window, window.isVisible {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            return
-        }
-        let view = CrewCalendarView(calendar: calendar, team: team, close: { [weak self] in self?.window?.close() })
-        let host = NSHostingController(rootView: view)
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Crew"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-    }
-}
-
 /// The crew's week, Monday first, with the picked job spelled out underneath; and the form for
-/// adding or changing a job, in the same window at the same size.
+/// adding or changing a job, in the same page.
 struct CrewCalendarView: View {
     enum Mode: Equatable {
         case week
@@ -144,7 +115,7 @@ struct CrewCalendarView: View {
     @State private var baseline: Draft?
     @State private var confirmingDelete = false
 
-    init(calendar: CrewCalendarMonitor, team: TeamMonitor, mode: Mode = .week, close: @escaping () -> Void) {
+    init(calendar: CrewCalendarMonitor, team: TeamMonitor, mode: Mode = .week, pick: Pick? = nil, close: @escaping () -> Void) {
         self.monitor = calendar
         self.team = team
         self.close = close
@@ -153,11 +124,15 @@ struct CrewCalendarView: View {
         _mode = State(initialValue: mode)
         var editing: CrewJob?
         if case .editor(let job) = mode { editing = job }
-        _draft = State(initialValue: Draft(job: editing, agent: nil, now: now, calendar: calendar.calendar))
-        // Open on what is waiting today, else on today's first job.
+        // A new job starts on the first member, as it does from the week's own button.
+        let draft = Draft(job: editing, agent: editing == nil ? team.snapshot?.members.first?.name : nil, now: now, calendar: calendar.calendar)
+        _draft = State(initialValue: draft)
+        _baseline = State(initialValue: editing == nil ? nil : draft)
+        // Open on the job asked for, else what is waiting today, else today's first job.
         let today = calendar.week(containing: now).first { calendar.calendar.isDate($0.date, inSameDayAs: now) }?.entries ?? []
         let start = today.first { $0.status == .due } ?? today.first
-        _pick = State(initialValue: start.map { Pick(job: $0.job.id, due: $0.due) })
+        _pick = State(initialValue: pick ?? start.map { Pick(job: $0.job.id, due: $0.due) })
+        if let pick { _shown = State(initialValue: pick.due) }
     }
 
     private var cal: Calendar { monitor.calendar }
@@ -175,16 +150,16 @@ struct CrewCalendarView: View {
                 case .editor(let editing): editor(editing)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
+            .padding(.horizontal, 28)
+            .padding(.top, 44)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             footer
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 28)
                 .padding(.vertical, 14)
         }
-        .frame(width: HireView.size.width, height: HireView.size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
@@ -217,8 +192,8 @@ struct CrewCalendarView: View {
             .foregroundStyle(PopoverPalette.secondary)
     }
 
-    /// A task on one line, for headlines.
-    private static func oneLine(_ text: String) -> String {
+    /// A task on one line, for headlines and cards.
+    static func oneLine(_ text: String) -> String {
         text.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 
@@ -236,7 +211,8 @@ struct CrewCalendarView: View {
                 Spacer(minLength: 0)
                 weekControls
             }
-            HStack(alignment: .top, spacing: 6) {
+            // Seven columns in the page's width: kept tight so Sunday is not cut off.
+            HStack(alignment: .top, spacing: 4) {
                 ForEach(days) { dayColumn($0) }
             }
             .frame(maxHeight: .infinity)
@@ -340,7 +316,7 @@ struct CrewCalendarView: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 4)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(isToday ? PopoverPalette.blush : PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
@@ -354,12 +330,13 @@ struct CrewCalendarView: View {
             pick = Pick(job: entry.job.id, due: entry.due)
         } label: {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    CrewFace(face: who.face, name: who.name, size: 22)
+                HStack(spacing: 4) {
+                    CrewFace(face: who.face, name: who.name, size: 18)
                         .opacity(missed ? 0.5 : 1)
                     Text(CrewJob.clock(entry.due, calendar: cal))
                         .font(BrandFonts.mono(11))
                         .foregroundStyle(PopoverPalette.secondary)
+                        .fixedSize()
                 }
                 Text(Self.oneLine(entry.job.task))
                     .font(BrandFonts.sans(12, weight: missed ? .medium : .semibold))
@@ -369,9 +346,9 @@ struct CrewCalendarView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 statusLine(entry.status)
             }
-            .padding(.horizontal, 7)
-            .padding(.top, 7)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 5)
+            .padding(.top, 6)
+            .padding(.bottom, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(missed ? Color.clear : PopoverPalette.background, in: RoundedRectangle(cornerRadius: 9))
             .overlay {
@@ -408,6 +385,7 @@ struct CrewCalendarView: View {
                     .foregroundStyle(PopoverPalette.successText)
                 Text(Self.findings(findings))
                     .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .font(BrandFonts.sans(11))
         case .failed:
@@ -569,7 +547,8 @@ struct CrewCalendarView: View {
     private func editor(_ editing: CrewJob?) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             heading(editing == nil ? "New job" : "Edit job", "Something one of your crew does on a set day and time.")
-            HStack(alignment: .top, spacing: 22) {
+            // The read-back is kept narrow so the form's five ways to repeat fit on one line.
+            HStack(alignment: .top, spacing: 18) {
                 ScrollView {
                     form(editing)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -577,7 +556,7 @@ struct CrewCalendarView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: .infinity)
                 plainWords(plannedJob(editing))
-                    .frame(width: 280)
+                    .frame(width: 220)
                     .frame(maxHeight: .infinity)
             }
         }
@@ -733,7 +712,8 @@ struct CrewCalendarView: View {
                     Text(option.label)
                         .font(BrandFonts.sans(12.5, weight: .semibold))
                         .foregroundStyle(on ? PopoverPalette.text : PopoverPalette.secondary)
-                        .padding(.horizontal, 11)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(on ? PopoverPalette.background : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(RoundedRectangle(cornerRadius: 8))
@@ -864,7 +844,7 @@ struct CrewCalendarView: View {
                 }
             }
         }
-        .padding(24)
+        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 20))
         .accessibilityElement(children: .combine)
@@ -935,7 +915,7 @@ struct CrewCalendarView: View {
     }
 }
 
-/// The capsule buttons from the hiring window, with a smaller size for the week's controls and
+/// The capsule buttons from the hiring page, with a smaller size for the week's controls and
 /// a dimmed look when they cannot be used.
 @MainActor
 private enum CalendarButtons {
