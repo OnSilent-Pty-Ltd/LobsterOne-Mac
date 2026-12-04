@@ -132,10 +132,18 @@ final class ClaudeSessionScanner: ObservableObject {
             for jsonlFile in jsonlFiles where jsonlFile.pathExtension == "jsonl" {
                 let key = jsonlFile.path
                 var state = cache.files[key] ?? ClaudeFileState(mtimeUnixMs: 0, size: 0, parsedBytes: 0)
+                // A session's file is named after its id. A forked or resumed session starts as
+                // a copy of the one it came from, lines and id included.
+                let fileID = jsonlFile.deletingPathExtension().lastPathComponent
+                if let known = state.sessionId, known != fileID {
+                    // Read before forks were told apart, under the other session's name and
+                    // with its history counted in. Read it again from the top.
+                    state = ClaudeFileState(mtimeUnixMs: 0, size: 0, parsedBytes: 0)
+                }
 
                 // Parse new bytes if file changed
                 if !Self.shouldSkipFile(url: jsonlFile, state: state) {
-                    Self.parseFile(url: jsonlFile, state: &state)
+                    Self.parseSession(url: jsonlFile, id: fileID, state: &state)
                     cache.files[key] = state
                 }
 
@@ -237,7 +245,23 @@ final class ClaudeSessionScanner: ObservableObject {
 
     // MARK: - Incremental File Parsing
 
-    nonisolated static func parseFile(url: URL, state: inout ClaudeFileState) {
+    /// Reads a session's own file. Lines copied from the session it was forked from carry that
+    /// session's id; they are its work, already counted under its name, and are left out here.
+    nonisolated static func parseSession(url: URL, id: String, state: inout ClaudeFileState) {
+        parseFile(url: url, state: &state, own: state.countsEveryLine == true ? nil : id)
+        if state.sessionId == nil, state.countsEveryLine != true, state.parsedBytes > 0 {
+            // Not one line under the file's own id: a layout this rule does not fit. Count it all
+            // rather than lose it.
+            state = ClaudeFileState(mtimeUnixMs: 0, size: 0, parsedBytes: 0)
+            state.countsEveryLine = true
+            parseFile(url: url, state: &state)
+        }
+        if state.countsEveryLine == true, state.sessionId != nil { state.sessionId = id }
+    }
+
+    /// `own` is the id of the session the file belongs to; lines that name another are skipped.
+    /// Nil counts every line, as for a background agent's file, whose lines name its parent.
+    nonisolated static func parseFile(url: URL, state: inout ClaudeFileState, own: String? = nil) {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return }
         defer { handle.closeFile() }
 
@@ -264,6 +288,10 @@ final class ClaudeSessionScanner: ObservableObject {
 
             guard !lineData.isEmpty else { continue }
             let events = ClaudeJSONLParser.parseLine(Data(lineData))
+            if let own, events.contains(where: { event in
+                if case .metadata(let sessionId?, _, _, _, _) = event.kind { return sessionId != own }
+                return false
+            }) { continue }
 
             for parsed in events {
                 switch parsed.kind {
@@ -419,6 +447,8 @@ final class ClaudeSessionScanner: ObservableObject {
             return false
         }
         var allSucceeded = true
+        // The server takes each session once per request and refuses the whole batch otherwise.
+        let sessions = Self.unique(sessions)
         // Send in batches of 500
         for batchStart in stride(from: 0, to: sessions.count, by: 500) {
             let batchEnd = min(batchStart + 500, sessions.count)
@@ -440,7 +470,12 @@ final class ClaudeSessionScanner: ObservableObject {
             do {
                 let (responseData, response) = try await URLSession.shared.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if let result = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] {
+                if !(200..<300).contains(status) {
+                    // Not taken: the sessions stay marked as changed and go again on the next scan.
+                    let said = String(data: responseData.prefix(200), encoding: .utf8) ?? ""
+                    DebugLog.shared.log("[ClaudeScanner] Upload refused — HTTP \(status) \(said)")
+                    allSucceeded = false
+                } else if let result = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] {
                     let imported = result["imported_sessions"] as? Int ?? 0
                     DebugLog.shared.log("[ClaudeScanner] Uploaded batch — HTTP \(status), imported=\(imported)")
                 } else {
@@ -452,6 +487,17 @@ final class ClaudeSessionScanner: ObservableObject {
             }
         }
         return allSucceeded
+    }
+
+    /// One item per session id, the later one winning, in the order they first appeared.
+    nonisolated static func unique(_ sessions: [SessionImportItem]) -> [SessionImportItem] {
+        var order: [String] = []
+        var latest: [String: SessionImportItem] = [:]
+        for session in sessions {
+            if latest[session.session_id] == nil { order.append(session.session_id) }
+            latest[session.session_id] = session
+        }
+        return order.compactMap { latest[$0] }
     }
 
     // MARK: - Cache Persistence
