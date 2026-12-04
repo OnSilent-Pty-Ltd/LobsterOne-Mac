@@ -1,0 +1,9 @@
+{
+  "id": "lobsterone",
+  "name": "LobsterOne",
+  "description": "Your LobsterOne usage in Paseo: the 5-hour window, today's tokens, pace and the last seven days.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.1"
+  }
+}
