@@ -104,7 +104,7 @@ struct DiskAutomationPane: View {
                         }
                     }
                 }
-                .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
                 Text("Checked when LobsterOne starts and when you open it. Only what a page already marks as safe is ever cleared.")
                     .font(DiskFont.sans(12))
                     .foregroundStyle(PopoverPalette.secondary)
@@ -129,7 +129,7 @@ struct DiskAutomationPane: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 66)
-                .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -159,8 +159,10 @@ struct DiskSharingPane: View {
         let repositories = monitor.snapshot?.repositories.filter { !$0.shareable.isEmpty } ?? []
         return VStack(alignment: .leading, spacing: 22) {
             DiskPaneHeader(title: "Shared dependencies", about: "Stop every new worktree installing its own node_modules.") { EmptyView() }
-            if repositories.isEmpty {
-                DiskEmpty(art: .branches, title: monitor.snapshot == nil ? "Looking" : "Nothing to share",
+            if monitor.snapshot == nil {
+                LanternLoader(label: "Looking for repositories", style: .page)
+            } else if repositories.isEmpty {
+                DiskEmpty(art: .branches, title: "Nothing to share",
                           text: "A repository shows up here once it has worktrees and installed dependencies of its own.")
             } else {
                 HStack(alignment: .top, spacing: 12) {
@@ -176,7 +178,7 @@ struct DiskSharingPane: View {
                             row(repository)
                         }
                     }
-                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                    .lanternGroup()
                     Text("Applies to worktrees made from now on. One on a branch with different dependencies should run its own install.")
                         .font(DiskFont.sans(12))
                         .foregroundStyle(PopoverPalette.secondary)
@@ -205,7 +207,10 @@ struct DiskSharingPane: View {
             }
             Spacer(minLength: 8)
             if monitor.sharing.contains(repository.root) {
-                DiskSpinner()
+                LanternDots(size: 5)
+                    .accessibilityElement()
+                    .accessibilityLabel("Changing")
+                    .accessibilityAddTraits(.updatesFrequently)
             } else {
                 Toggle("Share dependencies in \(repository.name)", isOn: Binding(get: { on }, set: { value in
                     Task { await monitor.setSharing(value, in: repository) }
@@ -237,7 +242,11 @@ struct DiskHistoryPane: View {
                         .font(DiskFont.sans(34, weight: .semibold))
                         .tracking(-0.03 * 34)
                 } else {
-                    DiskSpinner()
+                    // In the figure's own space, so the words under it stay put when it lands.
+                    Text(verbatim: "0 KB")
+                        .font(DiskFont.sans(34, weight: .semibold))
+                        .hidden()
+                        .overlay { LanternLoader(label: "Measuring").fixedSize() }
                 }
                 Text("LobsterOne never clears it. Claude Code removes old sessions itself, and most of the size is screenshots.")
                     .font(DiskFont.sans(13))
@@ -284,7 +293,7 @@ struct SharingPicture: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .accessibilityElement(children: .combine)
     }
 

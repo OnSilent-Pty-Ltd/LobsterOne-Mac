@@ -14,7 +14,7 @@ struct TeamView: View {
     @State private var expandedID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let hPad: CGFloat = 16
+    private let hPad: CGFloat = 14
     private static let aureliaID = CrewDigestWriter.agentName
 
     init(monitor: TeamMonitor, calendar: CrewCalendarMonitor? = nil, weekTokens: Int?, now: Date,
@@ -60,10 +60,8 @@ struct TeamView: View {
                 .font(BrandFonts.sans(14, weight: .semibold))
             Spacer(minLength: 4)
             if monitor.isRefreshing {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.7)
-                    .frame(width: 14, height: 14)
+                LanternDots(size: 4.5)
+                    .accessibilityElement()
                     .accessibilityLabel("Refreshing")
             }
             Text(waiting ?? share.map { "\(tokens) · \(TeamFormat.percent($0))" } ?? tokens)
@@ -111,8 +109,7 @@ struct TeamView: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: listMaxHeight)
         .fixedSize(horizontal: false, vertical: true)
-        .background(PopoverPalette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .padding(.horizontal, hPad)
     }
 
@@ -166,7 +163,10 @@ struct TeamView: View {
                                 .accessibilityLabel(meaning)
                         }
                         if monitor.isPreparingDigest {
-                            ProgressView().controlSize(.small).accessibilityLabel("Preparing the digest")
+                            LanternDots(size: 5)
+                                .frame(height: 15)
+                                .accessibilityElement()
+                                .accessibilityLabel("Preparing the digest")
                         } else {
                             Text(monitor.digest.map { "Digest \(TeamFormat.when($0.date, now: now))" } ?? "No digest yet")
                                 .font(BrandFonts.sans(12))
@@ -276,7 +276,7 @@ struct TeamView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 12))
+        .lanternGroup(12)
         .padding(.horizontal, hPad)
     }
 }
@@ -312,7 +312,7 @@ struct ComingUpCard: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
@@ -336,7 +336,9 @@ struct ComingUpCard: View {
             if entry.status == .due {
                 TeamPill(text: "Due", tone: .brand)
             } else if entry.status == .running {
-                ProgressView().controlSize(.small).accessibilityLabel("Running")
+                LanternDots(size: 5)
+                    .accessibilityElement()
+                    .accessibilityLabel("Running")
             }
         }
         .accessibilityElement(children: .combine)
@@ -402,7 +404,7 @@ struct TriageButton: View {
 }
 
 /// Shown while the first read is under way. It walks a week of transcripts and can take several
-/// seconds, so it says how far it has got; before the first report it shows a spinner.
+/// seconds, so it says how far it has got; before the first report it shows the loading dots.
 struct TeamLoadingCard: View {
     let fraction: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -410,7 +412,7 @@ struct TeamLoadingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("Reading this week's runs\u{2026}")
+                Text("Reading this week\u{2019}s runs")
                     .font(BrandFonts.sans(13.5))
                     .foregroundStyle(PopoverPalette.secondary)
                 Spacer(minLength: 4)
@@ -420,10 +422,7 @@ struct TeamLoadingCard: View {
                         .monospacedDigit()
                         .foregroundStyle(PopoverPalette.secondary)
                 } else {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.8)
-                        .frame(width: 16, height: 16)
+                    LanternDots(size: 5).frame(height: 16)
                 }
             }
             ShareBar(fraction: fraction, height: 6)
@@ -432,10 +431,11 @@ struct TeamLoadingCard: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Reading this week's runs")
         .accessibilityValue(TeamFormat.percent(fraction))
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
@@ -555,7 +555,7 @@ struct TeamMemberRow: View {
                         Circle()
                             .fill(PopoverPalette.dotActive)
                             .frame(width: 9, height: 9)
-                            .overlay(Circle().stroke(hovering || isExpanded ? PopoverPalette.cardHover : PopoverPalette.card, lineWidth: 2))
+                            .overlay(Circle().stroke(hovering || isExpanded ? PopoverPalette.cardHover : LanternPalette.card, lineWidth: 2))
                             .offset(x: 1, y: 1)
                     }
                 }
@@ -748,7 +748,7 @@ extension TeamMemberRow {
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 12))
+            .background(LanternPalette.ground, in: RoundedRectangle(cornerRadius: 12))
             .id(finding.id)
             .transition(.opacity)
             .accessibilityElement(children: .contain)

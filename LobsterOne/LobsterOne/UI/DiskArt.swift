@@ -10,9 +10,10 @@ struct DiskArt: View {
 
     let kind: Kind
     var width: CGFloat = 150
+    var glow = false
 
     var body: some View {
-        SpotArt(name: "disk-\(kind.rawValue)", folder: "Disk", width: width)
+        SpotArt(name: "disk-\(kind.rawValue)", folder: "Disk", width: width, glow: glow)
     }
 }
 
@@ -21,16 +22,31 @@ struct SpotArt: View {
     let name: String
     let folder: String
     var width: CGFloat = 150
+    /// The fill breathes slowly, for a drawing of something at work: a lit lighthouse, a box being emptied.
+    var glow = false
+    @State private var dim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let ink = Self.image(name + "-ink", folder), let fill = Self.image(name + "-fill", folder), ink.size.width > 0 {
             ZStack {
                 Image(nsImage: fill).resizable().renderingMode(.template).foregroundStyle(PopoverPalette.brand)
+                    .opacity(dim ? 0.45 : 1)
                 Image(nsImage: ink).resizable().renderingMode(.template).foregroundStyle(PopoverPalette.text)
             }
             .frame(width: width, height: width * ink.size.height / ink.size.width)
             .accessibilityHidden(true)
+            .onAppear { breathe(glow) }
+            .onChange(of: glow) { _, glow in breathe(glow) }
         }
+    }
+
+    private func breathe(_ on: Bool) {
+        guard on, !reduceMotion else {
+            withAnimation(.easeOut(duration: 0.3)) { dim = false }
+            return
+        }
+        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { dim = true }
     }
 
     @MainActor private static var cache: [String: NSImage] = [:]

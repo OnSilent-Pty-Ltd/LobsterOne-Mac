@@ -1,46 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The window that shows what changed in a crew member's charter and notebook since the person last looked.
-@MainActor
-final class CrewChangesWindow {
-    static let shared = CrewChangesWindow()
-    private var window: NSWindow?
-
-    func show(member: String, monitor: TeamMonitor) {
-        window?.close()
-        let note = monitor.report.notes[member]
-        let view = CrewChangesView(
-            name: note?.displayName ?? TeamScanner.title(member), face: note?.face,
-            changes: monitor.changes(for: member),
-            attention: monitor.report.attention.first { $0.member == member && $0.kind != .notebookFull }?.kind,
-            keep: { [weak self] in
-                Task { await monitor.acceptCharter(member); await monitor.markSeen(member) }
-                self?.window?.close()
-            },
-            restore: { [weak self] in
-                Task { await monitor.restoreCharter(member); await monitor.markSeen(member) }
-                self?.window?.close()
-            },
-            done: { [weak self] in
-                Task { await monitor.markSeen(member) }
-                self?.window?.close()
-            })
-        let host = NSHostingController(rootView: view)
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Crew"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-    }
-}
-
+/// What changed in a crew member's charter and notebook since the person last looked.
 struct CrewChangesView: View {
     let name: String
     let face: String?
@@ -51,7 +12,6 @@ struct CrewChangesView: View {
     let restore: () -> Void
     let done: () -> Void
 
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
@@ -59,8 +19,10 @@ struct CrewChangesView: View {
                     CrewFace(face: face, name: name, size: 44)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("What changed for \(name)")
-                            .font(BrandFonts.sans(20, weight: .bold))
-                            .tracking(-0.03 * 20)
+                            .font(BrandFonts.sans(34, weight: .heavy))
+                            .tracking(-0.03 * 34)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                         Text(subtitle)
                             .font(BrandFonts.sans(13))
                             .foregroundStyle(PopoverPalette.secondary)
@@ -84,16 +46,16 @@ struct CrewChangesView: View {
                     .frame(maxHeight: .infinity)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, LanternPage.top)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             footer
-                .padding(.horizontal, 22)
+                .padding(.horizontal, LanternPage.side)
                 .padding(.vertical, 14)
         }
-        .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
@@ -193,10 +155,10 @@ struct CrewChangesView: View {
         Button(action: action) {
             Text(title)
                 .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(filled ? PopoverPalette.onBrand : PopoverPalette.text)
+                .foregroundStyle(filled ? LanternPalette.onInk : PopoverPalette.text)
                 .padding(.horizontal, 16)
                 .frame(height: 32)
-                .background(filled ? PopoverPalette.brand : PopoverPalette.card, in: Capsule())
+                .background(filled ? LanternPalette.ink : LanternPalette.ground, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -68,7 +68,7 @@ struct DiagnosticsView: View {
                 Task { await runDiagnostics() }
             } label: {
                 if isRunning {
-                    ProgressView().controlSize(.small)
+                    LanternDots(size: 5, tint: PopoverPalette.text)
                 } else {
                     LineGlyph(data: HorizonGlyphs.refresh, size: 15)
                 }
@@ -105,7 +105,9 @@ struct DiagnosticsView: View {
             Group {
                 switch check.status {
                 case .running, .fixing:
-                    ProgressView().controlSize(.mini)
+                    LanternDots(size: 4)
+                        .accessibilityElement()
+                        .accessibilityLabel(check.status == .fixing ? "Fixing" : "Checking")
                 default:
                     Image(systemName: check.sfSymbol)
                         .font(.system(size: 14, weight: .semibold))
@@ -163,7 +165,7 @@ struct DiagnosticsView: View {
                     isRescanning = false
                 }
             } label: {
-                if isRescanning { ProgressView().controlSize(.small) }
+                if isRescanning { LanternDots(size: 5, tint: PopoverPalette.text) }
                 Text(isRescanning ? "Rescanning" : "Rescan")
             }
         }
@@ -281,8 +283,7 @@ struct DebugLogView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                 }
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
                 .onAppear { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: log.entries.last?.id) { _, _ in
                     if atBottom { proxy.scrollTo("end", anchor: .bottom) }
@@ -313,16 +314,12 @@ struct DebugLogView: View {
 
 // MARK: - Shared pieces
 
-/// A sentence-case label over a Sand card, as in Settings.
+/// A heading over a card of rows, as in Settings.
 @MainActor private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-        Text(title)
-            .font(BrandFonts.sans(13, weight: .medium))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.leading, 2)
+        LanternGroupTitle(text: title)
         content()
-            .background(PopoverPalette.card)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
     }
 }
 

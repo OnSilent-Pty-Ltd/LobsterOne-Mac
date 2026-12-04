@@ -144,9 +144,7 @@ struct WorktreesPane: View {
                     .scrollBounceBehavior(.basedOnSize)
                 }
             } else {
-                HStack(spacing: 8) { DiskSpinner(); Text("Looking for worktrees\u{2026}") }
-                    .font(DiskFont.sans(13.5))
-                    .foregroundStyle(PopoverPalette.secondary)
+                LanternLoader(label: "Looking for worktrees", style: .page)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -273,7 +271,7 @@ struct WorktreesPane: View {
                 }
             }
         }
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
     }
 
     private func summary(_ repository: WorktreeSnapshot.Repository) -> String {
@@ -301,7 +299,7 @@ struct WorktreesPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             chip(tree.state)
             Group {
-                if let bytes = tree.bytes { Text(WorktreeFormat.size(bytes)) } else { DiskSpinner() }
+                if let bytes = tree.bytes { Text(WorktreeFormat.size(bytes)) } else { LanternLoader(dots: 5) }
             }
             .frame(width: 86, alignment: .trailing)
             // In a stack of its own: a row with no action must keep the column.
@@ -329,7 +327,10 @@ struct WorktreesPane: View {
     @ViewBuilder
     private func action(_ tree: Worktree, going: Bool) -> some View {
         if going {
-            DiskSpinner()
+            LanternDots(size: 5)
+                .accessibilityElement()
+                .accessibilityLabel("Removing")
+                .accessibilityAddTraits(.updatesFrequently)
         } else if tree.canRemove {
             DiskLink(title: "Remove") {
                 let frees = tree.bytes.map { "Frees \(WorktreeFormat.size($0)). " } ?? ""

@@ -57,6 +57,15 @@ final class DiskMonitor: ObservableObject {
         forwarding = worktrees.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
+    #if DEBUG
+    /// For the render test: the window as it stands before the first look has come back. A look
+    /// asked for meanwhile is skipped, as it would be while a real one runs.
+    func showAsLooking() {
+        isRefreshing = true
+        worktrees.showAsLooking()
+    }
+    #endif
+
     func items(_ kind: DiskItem.Kind) -> [DiskItem] { (items ?? []).filter { $0.kind == kind } }
     var clearable: [DiskItem] { (items ?? []).filter { $0.state == .clearable } }
     /// True once the worktrees, every item and the history have a size.

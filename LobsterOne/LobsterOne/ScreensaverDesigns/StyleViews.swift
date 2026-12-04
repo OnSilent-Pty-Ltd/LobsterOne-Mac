@@ -1,8 +1,8 @@
 import AppKit
 import QuartzCore
 
-/// A full-screen design other than the den. The saver view owns the data and timing and
-/// forwards it here; each design only draws.
+/// A full-screen design other than the den. Its host owns the data and timing and `SaverStage`
+/// passes them on; each design only draws.
 protocol SaverStyleView: NSView {
     /// New figures, or the live rate moving. Cheap to call every second.
     func update(snapshot: ScreensaverSnapshot?, rate: Double, live: Bool)
@@ -213,7 +213,7 @@ final class LeaderboardStyleView: NSView, SaverStyleView {
     private var snapshot: ScreensaverSnapshot?
     private var rate = 0.0
     private var live = false
-    private let garry: NSImage? = Bundle(for: LeaderboardStyleView.self).image(forResource: "garry-cheer")
+    private let garry: NSImage? = SaverAssets.sprite("garry-cheer").flatMap(NSImage.init(contentsOf:))
 
     override var isOpaque: Bool { true }
 
