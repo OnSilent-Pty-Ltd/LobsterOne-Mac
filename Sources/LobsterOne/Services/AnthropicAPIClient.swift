@@ -2,6 +2,8 @@ import Foundation
 
 enum AnthropicAPIError: Error {
     case httpError(statusCode: Int)
+    /// HTTP 429. `retryAfter` is the server's Retry-After in seconds, when it sent one.
+    case rateLimited(retryAfter: TimeInterval?)
     case noCredentials
     case credentialsExpired
 
@@ -13,6 +15,7 @@ enum AnthropicAPIError: Error {
             case 429: return "Rate limited by Anthropic API"
             default: return "Anthropic API error (HTTP \(code))"
             }
+        case .rateLimited: return "Rate limited by Anthropic API"
         case .noCredentials: return "No Claude credentials found"
         case .credentialsExpired: return "Claude token expired"
         }
@@ -48,6 +51,11 @@ final class AnthropicAPIClient {
             let body = String(data: data.prefix(300), encoding: .utf8) ?? "(empty)"
             let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").map { ", retry-after=\($0)s" } ?? ""
             DebugLog.shared.log("Anthropic API HTTP \(statusCode)\(retryAfter) — body: \(body)")
+            if statusCode == 429 {
+                let seconds = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
+                    .flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
+                throw AnthropicAPIError.rateLimited(retryAfter: seconds)
+            }
             throw AnthropicAPIError.httpError(statusCode: statusCode)
         }
 

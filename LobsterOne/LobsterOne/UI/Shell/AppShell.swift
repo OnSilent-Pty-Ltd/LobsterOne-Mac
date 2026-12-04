@@ -200,7 +200,8 @@ struct AppShellView: View {
 
     static let sidebarWidth: CGFloat = 188
     /// Collapsed, the sidebar is a rail of feature icons: one click still reaches any feature.
-    static let railWidth: CGFloat = 60
+    /// Wide enough that the window's three buttons (about 74 points from the edge) stay on it.
+    static let railWidth: CGFloat = 78
     @AppStorage("shellSidebarCollapsed") private var collapsed = false
 
     /// The features in the sidebar, top to bottom; Settings sits apart at the bottom.
