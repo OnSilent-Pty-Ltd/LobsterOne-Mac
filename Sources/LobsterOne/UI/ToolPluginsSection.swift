@@ -19,10 +19,19 @@ struct ToolPluginsSection: View {
         var id: String { tool.id }
     }
 
-    @State private var rows: [Row] = []
+    @State private var rows: [Row]
     @State private var busy: ToolPlugin.Tool?
     @State private var question: Question?
     @State private var error: String?
+    /// Rows given from outside are shown as they are and never read from the tools.
+    private let fixed: Bool
+
+    /// `showing` is for pictures of the section: sample rows, and the line an error would add.
+    init(showing rows: [Row]? = nil, error: String? = nil) {
+        _rows = State(initialValue: rows ?? [])
+        _error = State(initialValue: error)
+        fixed = rows != nil
+    }
 
     var body: some View {
         Group {
@@ -114,7 +123,9 @@ struct ToolPluginsSection: View {
                     .accessibilityLabel("Remove the LobsterOne plugin from \(row.tool.title)")
             }
         case .notRunning:
-            LanternButton(title: "Open \(row.tool.title)") { open(row.tool) }
+            LanternActions {
+                LanternButton(title: "Open \(row.tool.title)") { open(row.tool) }
+            }
         }
     }
 
@@ -122,6 +133,7 @@ struct ToolPluginsSection: View {
 
     /// Every tool on this Mac that has a plugin to offer or one already in place.
     private func refresh() async {
+        guard !fixed else { return }
         let found = await Task.detached { () -> [Row] in
             ToolPlugin.Tool.allCases.compactMap { tool in
                 guard let plugin = ToolPlugin(tool) else { return nil }
