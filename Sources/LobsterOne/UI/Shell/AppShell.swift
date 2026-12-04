@@ -188,7 +188,10 @@ struct AppShellView: View {
         self.disk = parts.disk
     }
 
-    static let sidebarWidth: CGFloat = 232
+    static let sidebarWidth: CGFloat = 188
+    /// Collapsed, the sidebar is a rail of feature icons: one click still reaches any feature.
+    static let railWidth: CGFloat = 60
+    @AppStorage("shellSidebarCollapsed") private var collapsed = false
 
     /// The features in the sidebar, top to bottom; Settings sits apart at the bottom.
     private var features: [ShellFeature] {
@@ -203,7 +206,8 @@ struct AppShellView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-                .frame(width: Self.sidebarWidth)
+                .frame(width: collapsed ? Self.railWidth : Self.sidebarWidth)
+                .clipped()
                 .frame(maxHeight: .infinity, alignment: .top)
                 .background(LanternPalette.ground)
             Rectangle().fill(LanternPalette.groundLine).frame(width: 1)
@@ -244,8 +248,21 @@ struct AppShellView: View {
 
     // MARK: Sidebar
 
+    @ViewBuilder
     private var sidebar: some View {
+        if collapsed { rail } else { list }
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer(minLength: 0)
+                collapseButton
+            }
+            .frame(height: 24)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+
             ForEach(features, id: \.self) { feature in
                 featureRow(feature)
                 if router.place.feature == feature { pages(feature) }
@@ -257,8 +274,41 @@ struct AppShellView: View {
             footer.padding(.top, 10)
         }
         .padding(.horizontal, 10)
-        .padding(.top, 52)
         .padding(.bottom, 14)
+    }
+
+    /// The collapsed sidebar: the toggle under the window's buttons, then one icon per feature.
+    private var rail: some View {
+        VStack(spacing: 4) {
+            collapseButton.padding(.bottom, 10)
+            ForEach(features, id: \.self) { railButton($0) }
+            Spacer(minLength: 12)
+            railButton(.settings)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 50)
+        .padding(.bottom, 14)
+    }
+
+    private var collapseButton: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.9)) { collapsed.toggle() }
+        } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(PopoverPalette.secondary)
+                .frame(width: 28, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(LanternPress(depth: 0.9))
+        .help(collapsed ? "Show the sidebar" : "Hide the sidebar")
+        .accessibilityLabel(collapsed ? "Show the sidebar" : "Hide the sidebar")
+    }
+
+    private func railButton(_ feature: ShellFeature) -> some View {
+        ShellRailButton(title: feature.title, symbol: feature.symbol, open: router.place.feature == feature) {
+            router.place = .overview(feature)
+        }
     }
 
     private func featureRow(_ feature: ShellFeature) -> some View {
@@ -319,6 +369,32 @@ struct ShellFeatureRow: View {
         .buttonStyle(.plain)
         .foregroundStyle(LanternPalette.text)
         .onHover { hovering = $0 }
+        .accessibilityAddTraits(open ? .isSelected : [])
+    }
+}
+
+/// A feature in the collapsed sidebar: its icon, its name as a tooltip.
+struct ShellRailButton: View {
+    let title: String
+    let symbol: String
+    let open: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(open ? PopoverPalette.brand : PopoverPalette.secondary)
+                .frame(width: 40, height: 36)
+                .background(open ? LanternPalette.selected : hovering ? LanternPalette.rowHover : .clear,
+                            in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(LanternPress(depth: 0.94))
+        .onHover { hovering = $0 }
+        .help(title)
+        .accessibilityLabel(title)
         .accessibilityAddTraits(open ? .isSelected : [])
     }
 }

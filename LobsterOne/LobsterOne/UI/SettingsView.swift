@@ -147,6 +147,7 @@ struct SettingsView: View {
     var onRunSetupGuide: (() -> Void)?
     /// Shown inside the app window, whose sidebar picks the tab: no tab bar of its own.
     var embedded = false
+    @State private var showCredits = false
     @State private var isSendingTest = false
     @State private var testResult: String?
 
@@ -963,64 +964,121 @@ struct SettingsView: View {
     // MARK: About
 
     private var aboutTab: some View {
-        VStack(spacing: 20) {
+        VStack(alignment: .leading, spacing: 22) {
+            // The app's own icon stands in for the page title, with the build beside it.
+            HStack(alignment: .center, spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 88, height: 88)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("LobsterOne")
+                        .font(BrandFonts.sans(34, weight: .heavy))
+                        .tracking(-0.03 * 34)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(versionText)
+                        .font(BrandFonts.mono(12.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+
             VStack(spacing: 0) {
-                GarrySprite(walking: router.tab == .about, scale: 1.6) // only while this tab shows
-                    .padding(.top, 6)
-                Rectangle().fill(PopoverPalette.lineStrong).frame(height: 1)
-                    .frame(maxWidth: 240)
+                aboutRow("Updates", "They download and install on their own while you're away from the keyboard.") {
+                    PillButton(title: "Check now", prominent: true) { onCheckForUpdates() }
+                }
+                rowDivider
+                aboutRow("Website", "lobsterone.ai") {
+                    PillButton(title: "Open", prominent: false) {
+                        NSWorkspace.shared.open(URL(string: "https://lobsterone.ai")!)
+                    }
+                }
             }
-            VStack(spacing: 6) {
-                Text("LobsterOne")
-                    .font(BrandFonts.sans(24, weight: .semibold))
-                Text(versionText)
-                    .font(BrandFonts.mono(12))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .textSelection(.enabled)
-                Text("Updates download and install on their own while you're away from the keyboard.")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-            }
+            .lanternGroup()
 
-            HStack(spacing: 8) {
-                PillButton(title: "Check for Updates", prominent: true) { onCheckForUpdates() }
-                PillButton(title: "lobsterone.ai", prominent: false) {
-                    NSWorkspace.shared.open(URL(string: "https://lobsterone.ai")!)
+            section("Something not working?") {
+                VStack(spacing: 0) {
+                    aboutLink("Diagnostics", "Run the checks, and fix what they find.") { router.tab = .diagnostics }
+                    rowDivider
+                    aboutLink("Logs", "What the app has been doing, newest last.") { router.tab = .logs }
                 }
             }
 
-            VStack(spacing: 8) {
-                Text("Something not working?")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                HStack(spacing: 8) {
-                    PillButton(title: "Diagnostics", prominent: false) { router.tab = .diagnostics }
-                    PillButton(title: "Logs", prominent: false) { router.tab = .logs }
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { showCredits.toggle() }
+                } label: {
+                    HStack {
+                        Text("Sound credits").font(BrandFonts.sans(14, weight: .semibold))
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .rotationEffect(.degrees(showCredits ? 90 : 0))
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(showCredits ? "Shown" : "Hidden")
+                if showCredits {
+                    Text("Mission and Mars audio courtesy NASA and NASA/JPL-Caltech; Saturn and Jupiter recordings courtesy NASA and The University of Iowa; the Bloop courtesy NOAA PMEL. Gravitational-wave chirp from LIGO via gwosc.org (CC BY 4.0). Modem handshake by ~peron, Internet Archive (CC BY 4.0). Numbers station and teletype recorded by Oona R\u{E4}is\u{E4}nen (public domain). Freesound CC0 recordings by eZZin, Squidems and SpliceSound; dial tones and boxing bell from Wikimedia Commons (CC0). LobsterOne isn't affiliated with or endorsed by NASA, NOAA or LIGO.")
+                        .font(BrandFonts.sans(12))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
+                        .transition(.opacity)
                 }
             }
-
-            Text("Sounds: mission and Mars audio courtesy NASA and NASA/JPL-Caltech; Saturn and Jupiter recordings courtesy NASA and The University of Iowa; the Bloop courtesy NOAA PMEL. Gravitational-wave chirp from LIGO via gwosc.org (CC BY 4.0). Modem handshake by ~peron, Internet Archive (CC BY 4.0). Numbers station and teletype recorded by Oona R\u{E4}is\u{E4}nen (public domain). Freesound CC0 recordings by eZZin, Squidems and SpliceSound; dial tones and boxing bell from Wikimedia Commons (CC0). LobsterOne isn't affiliated with or endorsed by NASA, NOAA or LIGO.")
-                .font(BrandFonts.sans(11.5))
-                .foregroundStyle(PopoverPalette.tertiary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            .background(LanternPalette.cardQuiet, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
 
             HStack {
                 Text("Garry says thanks for keeping him busy.")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.tertiary)
+                    .font(BrandFonts.sans(13))
+                    .foregroundStyle(LanternPalette.secondary)
                 Spacer(minLength: 8)
                 DisconnectButton(title: "Quit LobsterOne") { NSApp.terminate(nil) }
             }
-            .padding(.top, 14)
-            .overlay(alignment: .top) {
-                Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-            }
+            .padding(.top, 2)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, embedded ? 22 : 0)
+    }
+
+    /// A row on About: a name, a line under it, and its control.
+    private func aboutRow<Control: View>(_ title: String, _ caption: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(BrandFonts.sans(14, weight: .semibold))
+                Text(caption)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            control()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(minHeight: 62)
+    }
+
+    /// A row on About that opens another page.
+    private func aboutLink(_ title: String, _ caption: String, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            aboutRow(title, caption) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(LanternPalette.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var versionText: String {
