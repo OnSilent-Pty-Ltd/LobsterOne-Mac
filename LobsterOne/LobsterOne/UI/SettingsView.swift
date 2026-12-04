@@ -591,6 +591,8 @@ struct SettingsView: View {
                     }
             }
 
+            ToolPluginsSection()
+
             section("What Claude Code sends") {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {

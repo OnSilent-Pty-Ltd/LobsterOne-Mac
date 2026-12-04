@@ -158,6 +158,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ScreensaverInstaller.updateIfOutdated()
         screensaverSnapshot.style = ScreensaverInstaller.chosenStyle
 
+        // So is a Paseo plugin this app installed. It asks Paseo, which takes a moment: off the main thread.
+        Task.detached { ToolPlugin(.paseo)?.updateIfOutdated() }
+
         // Migrate credentials and config from old Robocog locations
         migrateFromRobocog()
 
