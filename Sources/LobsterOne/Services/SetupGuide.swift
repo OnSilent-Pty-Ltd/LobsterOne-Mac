@@ -7,13 +7,9 @@ import Foundation
 @MainActor
 final class SetupGuide: ObservableObject {
     enum Step: Int, CaseIterable, Comparable {
-        case signIn, tools, sounds, dictation, alerts, screensaver, aws, done
+        case signIn, tools, sounds, awake, dictation, alerts, screensaver, aws, done
 
         static func < (lhs: Step, rhs: Step) -> Bool { lhs.rawValue < rhs.rawValue }
-
-        /// "3 of 8", counting sign-in as the first.
-        var number: Int { rawValue + 1 }
-        static var count: Int { allCases.count }
 
         /// The line on the summary.
         var summaryTitle: String {
@@ -21,6 +17,7 @@ final class SetupGuide: ObservableObject {
             case .signIn: "Account"
             case .tools: "Tools"
             case .sounds: "Sounds"
+            case .awake: "Stay awake"
             case .dictation: "Dictation"
             case .alerts: "Usage cap alerts"
             case .screensaver: "Screensaver"
@@ -82,6 +79,14 @@ final class SetupGuide: ObservableObject {
         /// Settings' "Disconnect", without its confirmation: the guide's button is the confirmation.
         var disconnectTool: (Tool) -> Void
         var previewSound: (SoundCueSettings.Entry, Double) -> Void
+        /// False until the app can really hold the Mac awake; the step is left out then.
+        var awakeAvailable: () -> Bool = { false }
+        var awakeEnabled: () -> Bool = { false }
+        var awakeQuietMinutes: () -> Int = { AwakeSettings().quietMinutes }
+        /// Whether to stay awake while agents work, and the quiet minutes before sleep.
+        var setAwake: (Bool, Int) -> Void = { _, _ in }
+        /// Other keep-awake apps running now, by name.
+        var otherAwakeApps: () -> [String] = { [] }
         var dictationEnabled: () -> Bool
         var setDictationEnabled: (Bool) -> Void
         var microphones: () -> [DictationMicrophones.Microphone] = { DictationMicrophones.available() }
@@ -121,6 +126,14 @@ final class SetupGuide: ObservableObject {
     /// The chosen pack's id; nil plays no sounds.
     @Published var packID: String?
 
+    // Stay awake
+    /// On unless the person switches it off: the point of the step is that new Macs start with it.
+    @Published var awakeOn = true
+    @Published var awakeQuietMinutes: Int
+    let awakeAvailable: Bool
+    /// Other keep-awake apps found running when the guide opened.
+    let otherAwakeApps: [String]
+
     // Dictation
     @Published var dictationOn: Bool
     /// The chosen microphone's UID; empty follows the system default.
@@ -146,6 +159,9 @@ final class SetupGuide: ObservableObject {
         let sounds = SoundCueSettings.load(env.defaults)
         // Sounds already on keep their pack; a new Mac starts on Garry's, which is the app's own.
         self.packID = sounds.enabled ? sounds.pack?.id ?? Self.customPackID : SoundPack.all.first?.id
+        self.awakeQuietMinutes = env.awakeQuietMinutes()
+        self.awakeAvailable = env.awakeAvailable()
+        self.otherAwakeApps = env.otherAwakeApps()
         self.dictationOn = env.dictationEnabled()
         self.microphoneUID = env.selectedMicrophone() ?? ""
         self.paceAlertsOn = env.paceAlertsEnabled()
@@ -203,12 +219,19 @@ final class SetupGuide: ObservableObject {
 
     // MARK: Moving
 
+    /// The steps this run walks through: every one, less any this Mac can't offer.
+    var steps: [Step] { Step.allCases.filter { $0 != .awake || awakeAvailable } }
+
+    /// "3 of 9", counting sign-in as the first.
+    var stepNumber: Int { (steps.firstIndex(of: step) ?? 0) + 1 }
+    var stepCount: Int { steps.count }
+
     var canGoBack: Bool { step > firstStep && step > .tools && !isApplying }
 
     func back() {
-        guard canGoBack, let previous = Step(rawValue: step.rawValue - 1) else { return }
+        guard canGoBack, let index = steps.firstIndex(of: step), index > 0 else { return }
         problem = nil
-        step = previous
+        step = steps[index - 1]
     }
 
     /// "Not now": leaves this one as it is. A screen that can't apply here passes its reason.
@@ -229,6 +252,7 @@ final class SetupGuide: ObservableObject {
         switch step {
         case .tools: await applyTools()
         case .sounds: applySounds()
+        case .awake: applyAwake()
         case .dictation: applyDictation()
         case .alerts: await applyAlerts()
         case .screensaver: applyScreensaver()
@@ -240,7 +264,7 @@ final class SetupGuide: ObservableObject {
 
     private func advance() {
         problem = nil
-        if let next = Step(rawValue: step.rawValue + 1) { step = next }
+        if let next = steps.first(where: { $0 > step }) { step = next }
         if step == .alerts, notificationPermission == nil {
             Task { notificationPermission = await env.notificationPermission() }
         }
@@ -325,6 +349,15 @@ final class SetupGuide: ObservableObject {
         } else {
             outcomes[.sounds] = .off("No sounds")
         }
+    }
+
+    // MARK: Stay awake
+
+    private func applyAwake() {
+        if awakeOn != env.awakeEnabled() || awakeQuietMinutes != env.awakeQuietMinutes() {
+            env.setAwake(awakeOn, awakeQuietMinutes)
+        }
+        outcomes[.awake] = awakeOn ? .on("While agents work, then \(awakeQuietMinutes) minutes") : .off("Off")
     }
 
     // MARK: Dictation

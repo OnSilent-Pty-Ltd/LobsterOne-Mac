@@ -27,6 +27,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     let calendarMonitor = CrewCalendarMonitor()
     /// What coding agents have left on disk, for the popover's card and the Disk window.
     let diskMonitor = DiskMonitor()
+    /// What is keeping the Mac awake, for the moon in the popover's footer and the Awake window.
+    /// Nil until there is something real behind it, and the moon stays hidden.
+    var awakeModel: AwakeModel?
     private var crewWatcher: CrewWatcher?
     private var crewSubscriptions: Set<AnyCancellable> = []
     /// Shows a dot in the menu bar while a crew member needs attention.
@@ -291,6 +294,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case crewCalendar
         /// Opens the Disk window.
         case disk
+        /// Opens the Awake window.
+        case awake
         case awsSettings
         /// Starts `aws sso login` for the logins whose sign-in expired. Only a click sends this.
         case awsSignIn
@@ -335,6 +340,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             CrewCalendarWindow.shared.show(calendar: calendarMonitor, team: teamMonitor)
         case .disk:
             DiskWindow.shared.show(monitor: diskMonitor)
+        case .awake:
+            if let awakeModel { AwakeWindow.shared.show(model: awakeModel) }
         case .removeCrew(let name):
             do {
                 try CrewInstaller().remove(agentNamed: name)

@@ -75,8 +75,8 @@ struct SetupWizard: View {
             }
             Spacer(minLength: 12)
             if showsProgress {
-                StepDots(current: guide.step.number, count: SetupGuide.Step.count)
-                Text("\(guide.step.number) of \(SetupGuide.Step.count)")
+                StepDots(current: guide.stepNumber, count: guide.stepCount)
+                Text("\(guide.stepNumber) of \(guide.stepCount)")
                     .font(BrandFonts.sans(12.5, weight: .medium))
                     .foregroundStyle(PopoverPalette.tertiary)
                     .monospacedDigit()
@@ -87,7 +87,7 @@ struct SetupWizard: View {
         .padding(.top, 16)
         .padding(.bottom, 12)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(showsProgress ? "Step \(guide.step.number) of \(SetupGuide.Step.count)" : "LobsterOne setup")
+        .accessibilityLabel(showsProgress ? "Step \(guide.stepNumber) of \(guide.stepCount)" : "LobsterOne setup")
     }
 
     private struct Action {
@@ -172,6 +172,8 @@ struct SetupWizard: View {
                            enabled: guide.tools != nil && !guide.isApplying, run: confirm), notNow)
         case .sounds:
             return (Action(title: guide.chosenPack == nil ? "Continue" : "Use these sounds", run: confirm), notNow)
+        case .awake:
+            return (Action(title: guide.awakeOn && !guide.env.awakeEnabled() ? "Turn on" : "Continue", run: confirm), notNow)
         case .dictation:
             let available = dictation?.availability == .available
             let turnsOn = available && guide.dictationOn && !guide.env.dictationEnabled()

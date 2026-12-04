@@ -522,6 +522,9 @@ struct MenuPopoverView: View {
 
     // MARK: - Footer
 
+    /// How wide each footer icon is: a touch narrower once the moon joins them, so the row still fits.
+    private var footerIcon: CGFloat { controller.awakeModel == nil ? 44 : 38 }
+
     private var footer: some View {
         VStack(spacing: 0) {
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
@@ -531,18 +534,23 @@ struct MenuPopoverView: View {
                         LineGlyph(data: HorizonGlyphs.openExternal)
                         Text("Open Dashboard")
                             .font(BrandFonts.sans(14, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                     .foregroundStyle(PopoverPalette.text)
                     .padding(.horizontal, 10)
                     .frame(height: 44)
                 }
                 Spacer()
+                if let awake = controller.awakeModel {
+                    AwakeFooterButton(model: awake, width: footerIcon) { controller.perform(.awake) }
+                }
                 FooterButton(help: "Refresh (⌘R)") { controller.perform(refreshAction) } label: {
-                    LineGlyph(data: HorizonGlyphs.refresh).frame(width: 44, height: 44)
+                    LineGlyph(data: HorizonGlyphs.refresh).frame(width: footerIcon, height: 44)
                 }
                 .accessibilityLabel("Refresh")
                 FooterButton(help: "Settings (⌘,)") { controller.perform(.settings) } label: {
-                    LineGlyph(data: HorizonGlyphs.sliders).frame(width: 44, height: 44)
+                    LineGlyph(data: HorizonGlyphs.sliders).frame(width: footerIcon, height: 44)
                 }
                 .accessibilityLabel("Settings")
                 Menu {
@@ -557,7 +565,7 @@ struct MenuPopoverView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .frame(width: 44, height: 44)
+                .frame(width: footerIcon, height: 44)
                 .contentShape(Rectangle())
                 .help("Diagnostics, updates, sign out, quit")
                 .accessibilityLabel("More")
@@ -629,6 +637,31 @@ private struct FooterButton<Content: View>: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(help)
+    }
+}
+
+/// The moon in the footer: the way into the Awake window. While the Mac is being kept awake it
+/// takes the brand colour and a dot, and its tooltip says why.
+private struct AwakeFooterButton: View {
+    @ObservedObject var model: AwakeModel
+    let width: CGFloat
+    let open: () -> Void
+
+    var body: some View {
+        let headline = AwakeHeadline(model)
+        FooterButton(help: model.hold.isHolding ? "\(headline.label) \(headline.big). \(headline.short)" : "Awake: your Mac sleeps as usual",
+                     action: open) {
+            LineGlyph(data: HorizonGlyphs.moon)
+                .foregroundStyle(model.hold.isHolding ? PopoverPalette.brandText : PopoverPalette.secondary)
+                .overlay(alignment: .topTrailing) {
+                    if model.hold.isHolding {
+                        Circle().fill(PopoverPalette.brand).frame(width: 6, height: 6).offset(x: 3, y: -2)
+                    }
+                }
+                .frame(width: width, height: 44)
+        }
+        .accessibilityLabel("Awake")
+        .accessibilityValue(model.hold.isHolding ? "Keeping your Mac awake" : "Off")
     }
 }
 

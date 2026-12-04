@@ -13,6 +13,7 @@ struct SetupGuideScreen: View {
         case .signIn: EmptyView()
         case .tools: ToolsScreen(guide: guide)
         case .sounds: SoundsScreen(guide: guide)
+        case .awake: AwakeScreen(guide: guide)
         case .dictation:
             if let dictation {
                 DictationScreen(guide: guide, controller: dictation)
@@ -520,6 +521,53 @@ private struct DictationScreen: View {
     }
 }
 
+// MARK: - Stay awake
+
+private struct AwakeScreen: View {
+    @ObservedObject var guide: SetupGuide
+
+    var body: some View {
+        GuidePage(title: "Stay awake",
+                  detail: "Your Mac stays up while an agent is working, then sleeps once they are all done.",
+                  prop: .symbol("moon"),
+                  walking: guide.awakeOn) {
+            GuideCard {
+                GuideRow(title: "Stay awake while agents work", detail: "Claude Code and Codex.") {
+                    GuideSwitch(label: "Stay awake while agents work", isOn: $guide.awakeOn)
+                }
+                GuideDivider()
+                GuideRow(title: "Sleep after", detail: "Counted from the last token or turn end.") {
+                    Picker("Quiet time before sleep", selection: $guide.awakeQuietMinutes) {
+                        ForEach(AwakeSettings.quietChoices, id: \.self) { Text("\($0) minutes").tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(!guide.awakeOn)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("What counts as done")
+                    .font(BrandFonts.sans(13, weight: .medium))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .padding(.leading, 2)
+                AwakeDonePicture(quietMinutes: guide.awakeQuietMinutes)
+            }
+            .opacity(guide.awakeOn ? 1 : 0.5)
+
+            if !guide.otherAwakeApps.isEmpty {
+                let names = AwakeFormat.names(guide.otherAwakeApps)
+                GuideNote("\(names) \(guide.otherAwakeApps.count == 1 ? "is" : "are") running too. Both can stay: your Mac sleeps only once both let it.",
+                          color: PopoverPalette.warningText)
+            } else {
+                GuideNote("Works with the lid open. A closed MacBook still sleeps.")
+            }
+        }
+    }
+}
+
 // MARK: - Alerts
 
 private struct AlertsScreen: View {
@@ -756,7 +804,7 @@ private struct AWSExample: View {
 private struct DoneScreen: View {
     @ObservedObject var guide: SetupGuide
 
-    private let steps: [SetupGuide.Step] = [.tools, .sounds, .dictation, .alerts, .screensaver, .aws]
+    private var steps: [SetupGuide.Step] { guide.steps.filter { $0 != .signIn && $0 != .done } }
 
     var body: some View {
         GuidePage(title: "All set",

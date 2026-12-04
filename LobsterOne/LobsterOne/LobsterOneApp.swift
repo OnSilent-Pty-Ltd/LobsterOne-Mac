@@ -55,6 +55,8 @@ struct ClosureAuthRecoveryEnvironment: AuthRecoveryEnvironment, @unchecked Senda
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusBar = StatusBarController()
+    /// Holds the Mac awake while agents work, and lets it go when they are done.
+    private lazy var awake = AwakeEngine()
     private let activityMonitor = ActivityMonitor()
     private let clientPolicyService = ClientPolicyService()
     private let codexScanner: CodexSessionScanner
@@ -117,6 +119,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Keeps the app from being napped, and nothing more. Plain `.userInitiated` also stops the
+    /// Mac from sleeping when idle, which this app did for as long as it ran; whether the Mac
+    /// stays awake is the Awake engine's call alone.
+    static let appNapOptions: ProcessInfo.ActivityOptions = .userInitiatedAllowingIdleSystemSleep
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         paceNotifier.onOpen = { [weak self] in self?.statusBar.showPopover() }
@@ -124,11 +131,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         _ = dictationHUD
         dictation.start()
 
-        // Prevent App Nap so polling timers keep firing when the app is in the background
-        appNapActivity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .idleSystemSleepDisabled],
-            reason: "Monitoring AI coding tool usage"
-        )
+        // Prevent App Nap so polling timers keep firing when the app is in the background.
+        appNapActivity = ProcessInfo.processInfo.beginActivity(options: Self.appNapOptions, reason: "Monitoring AI coding tool usage")
+
+        awake.start()
+        statusBar.awakeModel = awake.model
 
         try? SMAppService.mainApp.register()
 
@@ -503,6 +510,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             connectTool: { [weak self] tool in try await self?.addSource(tool.rawValue) },
             disconnectTool: { [weak self] tool in self?.removeSource(tool.rawValue) },
             previewSound: { entry, volume in SoundCueInstaller.preview(entry, volume: volume) },
+            awakeAvailable: { true },
+            awakeEnabled: { [weak self] in self?.awake.model.settings.agents ?? false },
+            awakeQuietMinutes: { [weak self] in self?.awake.model.settings.quietMinutes ?? AwakeSettings().quietMinutes },
+            setAwake: { [weak self] on, minutes in
+                self?.awake.model.settings.agents = on
+                self?.awake.model.settings.quietMinutes = minutes
+            },
+            otherAwakeApps: { AwakeOtherApps.running() },
             dictationEnabled: { DictationController.isEnabled },
             setDictationEnabled: { [weak self] on in self?.dictation.setEnabled(on) },
             selectedMicrophone: { DictationMicrophones.selectedUID },

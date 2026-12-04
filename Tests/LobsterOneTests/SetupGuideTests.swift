@@ -16,6 +16,9 @@ private final class FakeMac {
     var dictation = false
     var microphone: String?
     var paceAlerts = true
+    var awakeAvailable = false
+    var awake = false
+    var awakeMinutes = 10
     var permission: PaceNotifier.Permission = .notAsked
     var screensaverInstalled = false
     var style = ScreensaverStyle.standard
@@ -36,6 +39,14 @@ private final class FakeMac {
             },
             disconnectTool: { self.calls.append("disconnect \($0.rawValue)") },
             previewSound: { _, _ in self.calls.append("preview") },
+            awakeAvailable: { self.awakeAvailable },
+            awakeEnabled: { self.awake },
+            awakeQuietMinutes: { self.awakeMinutes },
+            setAwake: { on, minutes in
+                self.awake = on
+                self.awakeMinutes = minutes
+                self.calls.append("awake \(on) \(minutes)")
+            },
             dictationEnabled: { self.dictation },
             setDictationEnabled: { self.dictation = $0; self.calls.append("dictation \($0)") },
             microphones: { [] },
@@ -220,4 +231,59 @@ private final class FakeMac {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("SetupGuideTests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
     #expect(ConfigService(homeDirectory: home).isClaudeCodeInstalled())
+}
+
+@MainActor @Test func setupGuideLeavesStayAwakeOutWhereItCannotWork() async {
+    let mac = FakeMac()
+    let guide = await mac.guide(at: .sounds)
+    #expect(!guide.steps.contains(.awake))
+    guide.skip()
+    #expect(guide.step == .dictation)
+    guide.back()
+    #expect(guide.step == .sounds)
+    #expect(guide.stepCount == SetupGuide.Step.allCases.count - 1)
+}
+
+@MainActor @Test func setupGuideTurnsStayAwakeOnOnceWithTheChosenWait() async {
+    let mac = FakeMac()
+    mac.awakeAvailable = true
+    let guide = await mac.guide(at: .awake)
+    #expect(guide.step == .awake)
+    #expect(guide.awakeOn)
+    #expect(mac.calls.isEmpty)
+
+    guide.awakeQuietMinutes = 30
+    await guide.confirm()
+    #expect(mac.calls == ["awake true 30"])
+    #expect(guide.outcomes[.awake] == .on("While agents work, then 30 minutes"))
+    #expect(guide.step == .dictation)
+
+    // Confirming the same choice again changes nothing.
+    guide.back()
+    await guide.confirm()
+    #expect(mac.calls == ["awake true 30"])
+
+    // Not now leaves it as it was.
+    guide.back()
+    guide.awakeOn = false
+    guide.skip()
+    #expect(mac.awake)
+    #expect(guide.outcomes[.awake] == .skipped)
+}
+
+@Test func otherKeepAwakeAppsAreFoundByTheirIdentifiersOnly() {
+    let found = AwakeOtherApps.named([
+        (bundleID: "info.marcel-dierkes.KeepingYouAwake", name: "KeepingYouAwake"),
+        (bundleID: "com.apple.Safari", name: "Amphetamine"),
+        (bundleID: "com.if.Amphetamine", name: "Amphetamine"),
+        (bundleID: nil, name: "Lungo"),
+    ])
+    #expect(found == ["Amphetamine", "KeepingYouAwake"])
+}
+
+@Test func namesOfOtherAppsAreShortenedPastTwo() {
+    #expect(AwakeFormat.names([]) == "")
+    #expect(AwakeFormat.names(["Amphetamine"]) == "Amphetamine")
+    #expect(AwakeFormat.names(["Amphetamine", "Claude"]) == "Amphetamine and Claude")
+    #expect(AwakeFormat.names(["Amphetamine", "Claude", "Zoom"]) == "Amphetamine and 2 others")
 }
