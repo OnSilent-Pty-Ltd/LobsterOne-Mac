@@ -3,8 +3,8 @@ import SwiftUI
 
 /// A picture of each screensaver design, large enough to judge it by. Drawn by the screensaver's
 /// own code at 1440 x 900 with sample figures, then scaled to 1200 x 750 (16:10, a MacBook
-/// screen). The saver's views run inside Apple's host with its own lifecycle, so the app shows
-/// these stills rather than the designs themselves.
+/// screen). The slideshow shows the designs moving (`LiveScreensaver`); these fill the film
+/// strip, and stand in for the live one under Reduce Motion or if its art fails to load.
 enum ScreensaverStill {
     @MainActor private static var cache: [ScreensaverStyle: NSImage] = [:]
 
@@ -57,7 +57,7 @@ struct ScreensaverGallery: View {
     private var hero: some View {
         ZStack {
             Color(nsColor: SaverBackdrop.color)
-            still(browsing)
+            heroDesign(browsing)
                 .id(browsing)
                 .transition(slide)
         }
@@ -65,7 +65,7 @@ struct ScreensaverGallery: View {
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(alignment: .bottomTrailing) {
-            // The figures in the picture are made up; the real one shows yours.
+            // The figures in the preview are made up; the real one shows yours.
             Text("SAMPLE FIGURES")
                 .font(BrandFonts.mono(10, weight: .medium))
                 .tracking(0.8)
@@ -95,6 +95,18 @@ struct ScreensaverGallery: View {
             case .decrement: step(-1)
             @unknown default: break
             }
+        }
+    }
+
+    /// The design itself, moving. Under Reduce Motion it holds still, so the still stands in.
+    @ViewBuilder
+    private func heroDesign(_ style: ScreensaverStyle) -> some View {
+        if reduceMotion || !SaverPreviewView.available {
+            still(style)
+        } else {
+            LiveScreensaver(style: style, cornerRadius: 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityHidden(true)
         }
     }
 

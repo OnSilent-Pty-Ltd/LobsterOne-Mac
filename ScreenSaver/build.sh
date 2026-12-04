@@ -18,11 +18,14 @@ BUNDLE="build/$NAME.saver"
 APP_SOURCES="../Sources/LobsterOne"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 
-# Shared with the app so both sides agree on the snapshot format. Foundation-only files.
+# The designs live with the app, which shows them moving on its Screensaver page; the
+# snapshot files are shared so both sides agree on the format. This folder keeps only the
+# host view, which follows Apple's screensaver lifecycle.
 SOURCES=(
     LobsterOneSaverView.swift
-    DenView.swift
-    StyleViews.swift
+    "$APP_SOURCES/ScreensaverDesigns/SaverStage.swift"
+    "$APP_SOURCES/ScreensaverDesigns/DenView.swift"
+    "$APP_SOURCES/ScreensaverDesigns/StyleViews.swift"
     "$APP_SOURCES/Models/ScreensaverSnapshot.swift"
     "$APP_SOURCES/Models/SevenDayBurn.swift"
 )
@@ -34,8 +37,8 @@ PLIST="$BUNDLE/Contents/Info.plist"
 [[ -n "${SAVER_VERSION:-}" ]] && /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SAVER_VERSION" "$PLIST"
 [[ -n "${SAVER_BUILD:-}" ]] && /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SAVER_BUILD" "$PLIST"
 cp "$APP_SOURCES"/Resources/Fonts/*.ttf "$APP_SOURCES"/Resources/Fonts/*-OFL.txt "$BUNDLE/Contents/Resources/"
-# Sprites: see Sprites/README.md.
-cp Sprites/*.png "$BUNDLE/Contents/Resources/"
+# Sprites: see Sprites/README.md. Kept with the app's resources, which the app also draws from.
+cp "$APP_SOURCES"/Resources/SaverSprites/saver-*.png "$BUNDLE/Contents/Resources/"
 # The tile System Settings shows in its screensaver picker, by its conventional names.
 cp thumbnail.png thumbnail@2x.png "$BUNDLE/Contents/Resources/"
 

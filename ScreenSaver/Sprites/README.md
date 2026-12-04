@@ -1,5 +1,11 @@
 # Sprites
 
+The finished PNGs live with the app, in `Sources/LobsterOne/Resources/SaverSprites/` and its
+copy `LobsterOne/LobsterOne/Resources/SaverSprites/`, each named with a `saver-` prefix
+(`saver-garry-idle.png`): the app draws the designs on its Screensaver page, and the Xcode
+project puts all resources in one folder, where the app's own Garry frames already use the
+plain names. `../build.sh` copies them into the screensaver. This folder keeps the sources.
+
 - `den.png`, `den_off.png`: copied unchanged from the web game
   (`Robocog---Frontend/web/public/game`).
 - `kelp.png`, `sea-fan.png`: the web game's plants, converted to true pixel art on Garry's grid.
@@ -23,8 +29,8 @@ Scale2x and stamps a clean numeral on the cap. Output is deterministic.
     xcrun swiftc -O pix.swift main.swift -o /tmp/convert
     /tmp/convert /tmp/garry-src /tmp/garry-out
 
-Then copy `garry-*.png`, `shell-*.png`, `kelp.png` and `sea-fan.png` from the output into this
-folder. `check.png` in the output shows every frame at a glance.
+Then copy `garry-*.png`, `shell-*.png`, `kelp.png` and `sea-fan.png` from the output into both
+`SaverSprites` folders, adding the `saver-` prefix. `check.png` in the output shows every frame at a glance.
 
 Frames with a shell painted in (carry, grip, push) have it removed so `DenView` can draw
 whichever shell he picked up. The hold positions the tool prints are the constants in
