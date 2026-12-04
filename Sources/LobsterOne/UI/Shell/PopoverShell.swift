@@ -131,50 +131,88 @@ struct LauncherUsageCard: View {
 
     // MARK: Spend
 
-    /// Hovering a bar shows that day in place of the week.
+    /// Hovering a bar shows that day in place of the week. The figures sit in a column as wide as
+    /// the widest of them, so the bars never shift while the cursor moves, and one hover area spans
+    /// all the bars, so the gaps between them don't flick back to the week.
     private func spend(_ burn: SevenDayBurn) -> some View {
         let hovered = hoveredDay.flatMap { burn.days.indices.contains($0) ? burn.days[$0] : nil }
         let maxBar = max(burn.bars.max() ?? 0, 1)
         let lastIndex = burn.bars.count - 1
         let todayLabel = burn.days.last.map { $0.isToday(now: now) ? "Today" : $0.longLabel }
+        let costs = [burn.costUsd] + burn.days.map(\.costUsd)
+        let tokens = [burn.totalTokens] + burn.days.map(\.tokens)
+        let barSpacing: CGFloat = 4
         return HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(hovered.map { burn.days.last == $0 ? (todayLabel ?? $0.longLabel) : $0.longLabel } ?? "Last 7 days")
                     .font(BrandFonts.sans(12.5))
                     .foregroundStyle(LanternPalette.secondary)
-                Text("$\(MenuPopoverView.dollars(hovered?.costUsd ?? burn.costUsd))")
-                    .font(BrandFonts.sans(24, weight: .heavy))
-                    .tracking(-0.02 * 24)
                     .lineLimit(1)
                     .fixedSize()
-                Text("\(SevenDayBurn.formatTokens(hovered?.tokens ?? burn.totalTokens)) tokens")
-                    .font(BrandFonts.mono(11))
-                    .foregroundStyle(LanternPalette.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
+                widest(costs.map { "$\(MenuPopoverView.dollars($0))" },
+                       showing: "$\(MenuPopoverView.dollars(hovered?.costUsd ?? burn.costUsd))") {
+                    $0.font(BrandFonts.sans(24, weight: .heavy))
+                        .tracking(-0.02 * 24)
+                        .monospacedDigit()
+                }
+                widest(tokens.map { "\(SevenDayBurn.formatTokens($0)) tokens" },
+                       showing: "\(SevenDayBurn.formatTokens(hovered?.tokens ?? burn.totalTokens)) tokens") {
+                    $0.font(BrandFonts.mono(11))
+                        .foregroundStyle(LanternPalette.secondary)
+                }
             }
-            .animation(nil, value: hoveredDay)
+            .animation(.snappy(duration: 0.22), value: hoveredDay)
 
-            HStack(alignment: .bottom, spacing: 4) {
+            HStack(alignment: .bottom, spacing: barSpacing) {
                 ForEach(Array(burn.bars.enumerated()), id: \.offset) { i, value in
                     let lit = hoveredDay == i || (hoveredDay == nil && i == lastIndex)
                     RoundedRectangle(cornerRadius: 3)
                         .fill(value == 0 ? LauncherPalette.meterTrack : lit ? PopoverPalette.brand : LauncherPalette.pastBar)
                         .frame(height: max(3, 52 * CGFloat(value) / CGFloat(maxBar)))
                         .frame(maxWidth: .infinity, maxHeight: 52, alignment: .bottom)
-                        .contentShape(Rectangle())
-                        .onHover { inside in
-                            if inside { hoveredDay = i } else if hoveredDay == i { hoveredDay = nil }
-                        }
                         .accessibilityLabel(burn.days.indices.contains(i)
                             ? "\(burn.days[i].longLabel): $\(MenuPopoverView.dollars(burn.days[i].costUsd)), \(SevenDayBurn.formatTokens(burn.days[i].tokens)) tokens"
                             : "\(SevenDayBurn.formatTokens(value)) tokens")
                 }
             }
             .frame(height: 52)
+            .animation(.easeOut(duration: 0.12), value: hoveredDay)
+            .overlay {
+                GeometryReader { geo in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let point):
+                                let count = burn.bars.count
+                                guard count > 0 else { return }
+                                let slot = (geo.size.width + barSpacing) / CGFloat(count)
+                                let index = min(max(Int(point.x / slot), 0), count - 1)
+                                if hoveredDay != index { hoveredDay = index }
+                            case .ended:
+                                hoveredDay = nil
+                            }
+                        }
+                }
+            }
         }
         .help("Input and output tokens. Cached input is not counted.")
     }
+}
+
+/// Shows `text` in a frame as wide as the widest of `all`, so a changing figure never moves what
+/// sits beside it. The number rolls between values rather than snapping.
+@ViewBuilder
+private func widest(_ all: [String], showing text: String, style: @escaping (Text) -> some View) -> some View {
+    ZStack(alignment: .leading) {
+        ForEach(Array(Set(all)).sorted(), id: \.self) { candidate in
+            style(Text(candidate)).hidden()
+        }
+        style(Text(text))
+            .contentTransition(.numericText())
+    }
+    .lineLimit(1)
+    .fixedSize()
 }
 
 /// The usage card's place while the first poll is on its way: the same card, the loading dots

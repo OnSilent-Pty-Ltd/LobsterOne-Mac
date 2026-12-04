@@ -40,3 +40,24 @@ import Foundation
     #expect(decoded.fiveHour?.utilization == 1.5)
     #expect(decoded.extraUsage == nil)
 }
+
+// MARK: - Keeping a real reading through a failed call
+
+@Test @MainActor func recentRealReadingSurvivesAFailedCall() {
+    var state = AnthropicQuotaState()
+    state.source = .oauthAPI
+    state.lastUpdated = Date(timeIntervalSince1970: 1_000_000)
+    let soon = state.lastUpdated.addingTimeInterval(5 * 60)
+    #expect(AnthropicQuotaService.keepsReading(state, now: soon))
+}
+
+@Test @MainActor func staleOrEstimatedReadingFallsBack() {
+    var state = AnthropicQuotaState()
+    state.source = .oauthAPI
+    state.lastUpdated = Date(timeIntervalSince1970: 1_000_000)
+    let late = state.lastUpdated.addingTimeInterval(AnthropicQuotaService.keepRealReadingFor + 1)
+    #expect(!AnthropicQuotaService.keepsReading(state, now: late))
+
+    state.source = .robocogP90
+    #expect(!AnthropicQuotaService.keepsReading(state, now: state.lastUpdated))
+}

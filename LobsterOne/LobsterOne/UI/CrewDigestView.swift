@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Aurelia's digest: the decisions as a checklist, then what she wrote.
+/// The crew digest, written by Aurelia from every member's files: the decisions as a checklist,
+/// then what she wrote. The header says whom it covers and when a newer one would cover more.
 struct CrewDigestView: View {
     @ObservedObject var monitor: TeamMonitor
     let close: () -> Void
@@ -12,15 +13,26 @@ struct CrewDigestView: View {
                 HStack(spacing: 12) {
                     CrewFace(face: CrewDigestWriter.face, name: CrewDigestWriter.displayName, size: 44)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Aurelia's digest")
+                        Text("Crew digest")
                             .font(BrandFonts.sans(34, weight: .heavy))
                             .tracking(-0.03 * 34)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
-                        Text(monitor.digest.map { "Written \(TeamFormat.when($0.date, now: Date()))" } ?? "Not written yet")
+                        Text(byline)
                             .font(BrandFonts.sans(13))
                             .foregroundStyle(PopoverPalette.secondary)
+                            .lineLimit(2)
                     }
+                }
+                if let staleNote, !monitor.isPreparingDigest {
+                    Text(staleNote)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.brandText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 12))
                 }
                 if let digest = monitor.digest {
                     ScrollView {
@@ -72,6 +84,33 @@ struct CrewDigestView: View {
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
+    }
+
+    /// The crew by name, as the digest's sections are headed.
+    private var crewNames: [String] { monitor.snapshot?.members.map(\.displayName) ?? [] }
+
+    /// Who wrote it, when, and whom it covers.
+    private var byline: String {
+        guard let digest = monitor.digest else { return "Written by Aurelia, chief of staff, when you ask" }
+        var parts = ["By Aurelia", "written \(TeamFormat.when(digest.date, now: Date()))"]
+        let covered = digest.covers(crewNames)
+        if !covered.isEmpty { parts.append("covers \(ListFormatter.localizedString(byJoining: covered))") }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    /// Said when a new digest would tell more: someone is missing from it, or it is over a week old.
+    private var staleNote: String? {
+        guard let digest = monitor.digest else { return nil }
+        let names = crewNames
+        let missing = names.filter { !digest.covers(names).contains($0) }
+        if !missing.isEmpty, monitor.snapshot != nil {
+            let who = ListFormatter.localizedString(byJoining: missing)
+            return "It doesn\u{2019}t cover \(who) yet. Write a new one to include \(missing.count == 1 ? "them" : "everyone")."
+        }
+        if Date().timeIntervalSince(digest.date) > 7 * 24 * 3600 {
+            return "It\u{2019}s over a week old. Write a new one for this week."
+        }
+        return nil
     }
 
     private func decisions(_ decisions: [CrewDigest.Decision]) -> some View {

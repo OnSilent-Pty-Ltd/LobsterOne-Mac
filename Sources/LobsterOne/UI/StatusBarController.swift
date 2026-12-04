@@ -291,7 +291,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     var onNotificationsViewed: (() -> Void)?
     /// Join from a town invite row: AppDelegate opens the town in the browser.
     var onJoinTown: ((String) -> Void)?
-    /// Invoked when the user clicks "Download Now" from soft-nudge banner or block popover.
+    /// Invoked when the user clicks "Download Now" in the block popover.
     /// AppDelegate opens the URL in the default browser.
     var onPolicyDownload: ((String) -> Void)?
 
@@ -387,8 +387,10 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         case .banner:
-            if clientPolicy.level == .soft, let url = clientPolicy.downloadUrl {
-                onPolicyDownload?(url)
+            // The update nudge runs the same Sparkle flow as Check for Updates, so the
+            // update installs in place instead of sending the person to a download page.
+            if clientPolicy.level == .soft {
+                onCheckForUpdates?()
             } else {
                 NSWorkspace.shared.open(URL(string: "\(Constants.appURL)/notifications")!)
                 onNotificationsViewed?()

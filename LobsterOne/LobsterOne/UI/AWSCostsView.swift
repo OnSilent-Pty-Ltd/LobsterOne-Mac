@@ -35,7 +35,7 @@ struct PopoverPageSwitch: View {
             }
         }
         .padding(3)
-        .lanternGroup(16)
+        .lanternGroup(14)
     }
 
     private func segment(_ title: String, _ value: PopoverPage, shortcut: Int) -> some View {
@@ -50,8 +50,8 @@ struct PopoverPageSwitch: View {
             .foregroundStyle(selected ? PopoverPalette.onBrand : PopoverPalette.secondary)
             .frame(maxWidth: .infinity)
             .frame(height: 26)
-            .background(selected ? PopoverPalette.brand : Color.clear, in: Capsule())
-            .contentShape(Capsule())
+            .background(selected ? PopoverPalette.brand : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+            .contentShape(RoundedRectangle(cornerRadius: 11))
         }
         .buttonStyle(.plain)
         .help("\(title) (⌘\(shortcut))")
