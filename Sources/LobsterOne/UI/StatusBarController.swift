@@ -91,7 +91,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
                 if note.userInfo?["run"] as? Bool == true {
                     Task { await self.calendarMonitor.run(key: key) }
                 } else {
-                    CrewCalendarWindow.shared.show(calendar: self.calendarMonitor, team: self.teamMonitor)
+                    self.showAppWindow(.crew(.calendar))
                 }
             }
             .store(in: &crewSubscriptions)
@@ -255,9 +255,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         Task { @MainActor in self.bannerUnreadCount = 0 }
     }
 
-    /// Opens the app window at a page, with Settings one click away in its sidebar.
+    /// Opens the app window at a page.
     func showAppWindow(_ place: ShellPlace) {
-        AppShellWindow.shared.show(place, awake: awakeModel, disk: diskMonitor) { [weak self] in self?.onSettings?() }
+        AppShellWindow.shared.show(place)
     }
 
     var onSignOut: (() -> Void)?
@@ -334,15 +334,13 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             }
         case .refreshTeam: Task { await teamMonitor.refresh() }
         case .hireCrew:
-            CrewWindow.shared.show { [weak self] in
-                Task { await self?.teamMonitor.refresh() }
-            }
+            showAppWindow(.crew(.hire))
         case .crewChanges(let name):
-            CrewChangesWindow.shared.show(member: name, monitor: teamMonitor)
+            showAppWindow(.crew(.changes(name)))
         case .crewDigest:
-            CrewDigestWindow.shared.show(monitor: teamMonitor)
+            showAppWindow(.crew(.digest))
         case .crewCalendar:
-            CrewCalendarWindow.shared.show(calendar: calendarMonitor, team: teamMonitor)
+            showAppWindow(.crew(.calendar))
         case .disk:
             showAppWindow(.cleanUp(.overview))
         case .awake:

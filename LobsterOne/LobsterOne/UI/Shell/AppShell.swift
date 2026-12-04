@@ -3,15 +3,19 @@ import Combine
 import SwiftUI
 
 /// The app's one window: a sidebar of features, each opening to its pages, and the page on the
-/// right. The menu bar's cards open it at the right page. Features move in one at a time; Settings
-/// still has its own window and the sidebar's Settings row opens it.
+/// right; Settings sits at the bottom of the sidebar. The menu bar opens it at the right page.
 enum ShellFeature: Hashable, CaseIterable {
-    case awake, cleanUp
+    case awake, cleanUp, crew, aws, screensaver, sounds, settings
 
     var title: String {
         switch self {
         case .awake: "Awake"
         case .cleanUp: "Clean up"
+        case .crew: "Crew"
+        case .aws: "AWS costs"
+        case .screensaver: "Screensaver"
+        case .sounds: "Sounds"
+        case .settings: "Settings"
         }
     }
 
@@ -19,19 +23,32 @@ enum ShellFeature: Hashable, CaseIterable {
         switch self {
         case .awake: "moon"
         case .cleanUp: "internaldrive"
+        case .crew: "person.2"
+        case .aws: "dollarsign.circle"
+        case .screensaver: "display"
+        case .sounds: "speaker.wave.2"
+        case .settings: "gearshape"
         }
     }
 }
 
-/// A page of the window: a feature and one of its pages.
+/// A page of the window: a feature and one of its pages. Screensaver, Sounds and AWS costs are
+/// Settings tabs of their own, shown as features.
 enum ShellPlace: Hashable {
     case awake(AwakeView.Page)
     case cleanUp(DiskView.Page)
+    case crew(CrewPage)
+    case settings(SettingsTab)
 
     var feature: ShellFeature {
         switch self {
         case .awake: .awake
         case .cleanUp: .cleanUp
+        case .crew: .crew
+        case .settings(.aws): .aws
+        case .settings(.screensaver): .screensaver
+        case .settings(.sounds): .sounds
+        case .settings: .settings
         }
     }
 
@@ -39,15 +56,51 @@ enum ShellPlace: Hashable {
         switch feature {
         case .awake: .awake(.overview)
         case .cleanUp: .cleanUp(.overview)
+        case .crew: .crew(.overview)
+        case .aws: .settings(.aws)
+        case .screensaver: .settings(.screensaver)
+        case .sounds: .settings(.sounds)
+        case .settings: .settings(.preferences)
         }
     }
 }
 
-/// Where the window is, and the question it is asking, if any.
+/// What the window shows, handed over by the app when the window opens.
+@MainActor
+struct ShellParts {
+    var awake: AwakeModel?
+    var disk: DiskMonitor
+    var team: TeamMonitor
+    var calendar: CrewCalendarMonitor
+    /// False while the crew is switched off; the sidebar leaves Crew out.
+    var crewEnabled: Bool
+    var settingsRouter: SettingsRouter
+    /// Builds Settings with the app's hooks. Called each time the window opens, so the pages read
+    /// fresh account and tool state.
+    var makeSettings: () -> SettingsView
+}
+
+/// Where the window is, and the question it is asking, if any. Keeps Settings' own tab in step,
+/// both ways, so its in-page links (About to Diagnostics, AWS to Notifications) move the sidebar.
 @MainActor
 final class ShellRouter: ObservableObject {
-    @Published var place: ShellPlace = .awake(.overview)
+    @Published var place: ShellPlace = .awake(.overview) {
+        didSet {
+            if case .settings(let tab) = place, settings?.tab != tab { settings?.tab = tab }
+        }
+    }
     @Published var question: DiskQuestion?
+    private weak var settings: SettingsRouter?
+    private var follow: AnyCancellable?
+
+    func attach(_ settings: SettingsRouter) {
+        guard self.settings !== settings else { return }
+        self.settings = settings
+        follow = settings.$tab.sink { [weak self] tab in
+            guard let self, case .settings(let shown) = self.place, shown != tab else { return }
+            self.place = .settings(tab)
+        }
+    }
 
     var awakePage: Binding<AwakeView.Page> {
         Binding(
@@ -61,25 +114,45 @@ final class ShellRouter: ObservableObject {
             set: { self.place = .cleanUp($0) })
     }
 
+    var crewPage: Binding<CrewPage> {
+        Binding(
+            get: { if case .crew(let page) = self.place { page } else { .overview } },
+            set: { self.place = .crew($0) })
+    }
+
+    var settingsTab: Binding<SettingsTab> {
+        Binding(
+            get: { if case .settings(let tab) = self.place { tab } else { .preferences } },
+            set: { self.place = .settings($0) })
+    }
+
     func ask(_ question: DiskQuestion) { self.question = question }
 }
 
 @MainActor
 final class AppShellWindow {
     static let shared = AppShellWindow()
+    /// Set by the app at launch.
+    var parts: (() -> ShellParts?)?
     private var window: NSWindow?
     private let router = ShellRouter()
 
     /// Opens the window at `place`, or brings it forward and moves it there.
-    func show(_ place: ShellPlace, awake: AwakeModel?, disk: DiskMonitor, openSettings: @escaping () -> Void) {
+    func show(_ place: ShellPlace) {
+        guard let parts = parts?() else { return }
+        router.attach(parts.settingsRouter)
         router.question = nil
-        router.place = place.feature == .awake && awake == nil ? .cleanUp(.overview) : place
+        router.place = switch place.feature {
+        case .awake where parts.awake == nil: .cleanUp(.overview)
+        case .crew where !parts.crewEnabled: .cleanUp(.overview)
+        default: place
+        }
         if let window, window.isVisible {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
         }
-        let view = AppShellView(router: router, awake: awake, disk: disk, openSettings: openSettings)
+        let view = AppShellView(router: router, parts: parts, settings: parts.makeSettings())
         let host = NSHostingController(rootView: view)
         host.sizingOptions = [.preferredContentSize]
         // The content runs under the clear title bar, so the window is exactly the content's size.
@@ -96,15 +169,34 @@ final class AppShellWindow {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
+
+    func close() { window?.close() }
 }
 
 struct AppShellView: View {
     @ObservedObject var router: ShellRouter
-    let awake: AwakeModel?
-    @ObservedObject var disk: DiskMonitor
-    let openSettings: () -> Void
+    let parts: ShellParts
+    let settings: SettingsView
+    @ObservedObject private var disk: DiskMonitor
+
+    init(router: ShellRouter, parts: ShellParts, settings: SettingsView) {
+        self.router = router
+        self.parts = parts
+        self.settings = settings
+        self.disk = parts.disk
+    }
 
     static let sidebarWidth: CGFloat = 232
+
+    /// The features in the sidebar, top to bottom; Settings sits apart at the bottom.
+    private var features: [ShellFeature] {
+        var features: [ShellFeature] = []
+        if parts.awake != nil { features.append(.awake) }
+        features.append(.cleanUp)
+        if parts.crewEnabled { features.append(.crew) }
+        features += [.aws, .screensaver, .sounds]
+        return features
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -132,9 +224,13 @@ struct AppShellView: View {
     private var content: some View {
         switch router.place {
         case .awake:
-            if let awake { AwakeView(model: awake, page: router.awakePage, ask: router.ask) }
+            if let awake = parts.awake { AwakeView(model: awake, page: router.awakePage, ask: router.ask) }
         case .cleanUp:
             DiskView(monitor: disk, page: router.cleanUpPage, ask: router.ask)
+        case .crew:
+            CrewView(team: parts.team, calendar: parts.calendar, page: router.crewPage, ask: router.ask)
+        case .settings:
+            settings
         }
     }
 
@@ -142,15 +238,14 @@ struct AppShellView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let awake {
-                feature(.awake)
-                if router.place.feature == .awake { AwakeSidebarPages(model: awake, page: router.awakePage) }
+            ForEach(features, id: \.self) { feature in
+                featureRow(feature)
+                if router.place.feature == feature { pages(feature) }
             }
-            feature(.cleanUp)
-            if router.place.feature == .cleanUp { DiskSidebarPages(page: router.cleanUpPage) }
 
             Spacer(minLength: 12)
-            ShellFeatureRow(title: "Settings", symbol: "gearshape", open: false, action: openSettings)
+            featureRow(.settings)
+            if router.place.feature == .settings { pages(.settings) }
             footer.padding(.top, 10)
         }
         .padding(.horizontal, 10)
@@ -158,17 +253,30 @@ struct AppShellView: View {
         .padding(.bottom, 14)
     }
 
-    private func feature(_ feature: ShellFeature) -> some View {
+    private func featureRow(_ feature: ShellFeature) -> some View {
         ShellFeatureRow(title: feature.title, symbol: feature.symbol, open: router.place.feature == feature) {
             router.place = .overview(feature)
+        }
+    }
+
+    /// The open feature's pages. A feature that is one page shows none.
+    @ViewBuilder
+    private func pages(_ feature: ShellFeature) -> some View {
+        switch feature {
+        case .awake: if let awake = parts.awake { AwakeSidebarPages(model: awake, page: router.awakePage) }
+        case .cleanUp: DiskSidebarPages(page: router.cleanUpPage)
+        case .crew: CrewSidebarPages(page: router.crewPage)
+        case .settings: SettingsSidebarPages(tab: router.settingsTab)
+        case .aws, .screensaver, .sounds: EmptyView()
         }
     }
 
     @ViewBuilder
     private var footer: some View {
         switch router.place.feature {
-        case .awake: if let awake { AwakeSidebarFooter(model: awake) }
+        case .awake: if let awake = parts.awake { AwakeSidebarFooter(model: awake) }
         case .cleanUp: DiskSidebarFooter(monitor: disk)
+        default: EmptyView()
         }
     }
 }

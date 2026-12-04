@@ -145,6 +145,8 @@ struct SettingsView: View {
     var dictation: DictationController?
     /// Reopens the setup guide at its first choice. Nil leaves the row out.
     var onRunSetupGuide: (() -> Void)?
+    /// Shown inside the app window, whose sidebar picks the tab: no tab bar of its own.
+    var embedded = false
     @State private var isSendingTest = false
     @State private var testResult: String?
 
@@ -164,12 +166,14 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                SettingsTabBar(selection: $router.tab)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 10)
-                Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+            if !embedded {
+                VStack(spacing: 0) {
+                    SettingsTabBar(selection: $router.tab)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 2)
+                        .padding(.bottom, 10)
+                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                }
             }
 
             // A tab is built the first time it's opened and then kept, so Diagnostics doesn't
@@ -184,8 +188,10 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // In the app window the pages start below the clear title bar.
+            .padding(.top, embedded ? 30 : 0)
         }
-        .frame(width: SettingsTab.windowWidth)
+        .frame(width: embedded ? nil : SettingsTab.windowWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)

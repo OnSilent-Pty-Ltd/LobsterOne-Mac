@@ -78,9 +78,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let awsCosts = AWSCostService()
     private lazy var screensaverLeaderboard = ScreensaverLeaderboard(keychain: keychainService, auth: authService)
     private var setupWindow: NSWindow?
-    private var settingsWindow: NSWindow?
     private let settingsRouter = SettingsRouter()
-    private var settingsTitleCancellable: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
     private var statusFetchTask: Task<Void, Never>?
     private var configWatcher: ConfigWatcher?
@@ -167,6 +165,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusBar.onQuit = { NSApp.terminate(nil) }
         statusBar.onCheckForUpdates = { [weak self] in
             self?.checkForUpdatesOnRequest()
+        }
+        AppShellWindow.shared.parts = { [weak self] in
+            guard let self else { return nil }
+            return ShellParts(
+                awake: statusBar.awakeModel, disk: statusBar.diskMonitor,
+                team: statusBar.teamMonitor, calendar: statusBar.calendarMonitor,
+                crewEnabled: UserDefaults.standard.object(forKey: TeamMonitor.enabledKey) as? Bool ?? true,
+                // The app delegate lives as long as the app, so holding it here is safe.
+                settingsRouter: settingsRouter, makeSettings: { self.makeSettingsView() })
         }
         statusBar.onSettings = { [weak self] in self?.showSettings() }
         statusBar.onRefreshNow = { [weak self] in self?.pollingService.refreshNow() }
@@ -546,15 +553,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await refreshScreensaverLeaderboard(force: true) }
     }
 
-    /// Opens Settings, or brings it forward, on the given tab (or the last one shown).
+    /// Opens the app window on Settings, at the given tab (or the last one shown).
     private func showSettings(tab: SettingsTab? = nil) {
-        if let tab { settingsRouter.tab = tab }
-        if let existing = settingsWindow, existing.isVisible {
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            return
-        }
+        AppShellWindow.shared.show(.settings(tab ?? settingsRouter.tab))
+    }
 
+    /// Settings with the app's hooks, for the app window.
+    private func makeSettingsView() -> SettingsView {
         let diagnosticsView = DiagnosticsView(
             runChecks: { [weak self] in
                 await self?.runDiagnosticChecks() ?? DiagnosticCheck.initial()
@@ -592,8 +597,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsView.dictation = dictation
         settingsView.account = settingsAccount()
         settingsView.awsCosts = awsCosts
+        settingsView.embedded = true
         settingsView.onSignOut = { [weak self] in
-            self?.settingsWindow?.close()
+            AppShellWindow.shared.close()
             self?.signOut()
         }
         settingsView.onCheckForUpdates = { [weak self] in
@@ -604,7 +610,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsView.onRunSetupGuide = { [weak self] in
             // Closed first: its pages hold what they read when they opened, and the guide changes it.
-            self?.settingsWindow?.close()
+            AppShellWindow.shared.close()
             self?.showSetupWizard(startAt: .tools)
         }
         settingsView.onTownInvitesChanged = { [weak self] enabled in
@@ -622,25 +628,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if installed { self.liveActivity.start() } else { self.liveActivity.stop() }
         }
 
-        // Same warm look as the popover, title bar included. One size for every tab, so the
-        // window stays put when you switch; SwiftUI doesn't size the window itself.
-        let host = NSHostingController(rootView: settingsView)
-        host.sizingOptions = []
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        // The app's one window size; shorter only when the screen is, and the pages scroll then.
-        window.setContentSize(AppWindow.fitted)
-        // The title follows the tab, as in System Settings.
-        settingsTitleCancellable = settingsRouter.$tab
-            .receive(on: RunLoop.main)
-            .sink { [weak window] tab in window?.title = tab.title }
-        settingsWindow = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        return settingsView
     }
 
     /// Only while the leaderboard design is chosen and the screensaver is installed.
