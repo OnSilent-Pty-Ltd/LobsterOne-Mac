@@ -13,6 +13,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     @Published var unreadNotificationCount: Int = 0
     @Published var clientPolicy: ClientPolicy = .okDefault
     @Published var sevenDayBurn: SevenDayBurn?
+    /// Signed in, and the first status poll has not answered yet: the Code page waits for it
+    /// instead of asking the person to connect a tool.
+    @Published var awaitingFirstPoll = false
     /// Open invites into the harbour town, one popover row each.
     @Published var townInvites: [TownInvite] = []
     /// Unread count captured when the popover opened. The live count is cleared on open (the

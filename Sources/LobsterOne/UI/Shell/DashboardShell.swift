@@ -47,6 +47,11 @@ struct DashboardView: View {
         if case .ready(let boards) = service.state { boards } else { nil }
     }
 
+    /// What VoiceOver hears for a board tile while the boards are being read.
+    private var boardsLoading: String? {
+        if case .loading = service.state { "loading" } else { nil }
+    }
+
     /// The person's place on the podium: their best rank today, if they have one.
     private var rank: Int? { boards?.best?.rank }
 
@@ -59,7 +64,7 @@ struct DashboardView: View {
 
     private var numbersTile: some View {
         let today = service.today
-        return DashboardTile(title: "Today\u{2019}s numbers", path: "/dashboard", summary: today.map { Self.numbersSummary($0) }) {
+        return DashboardTile(title: "Today\u{2019}s numbers", path: "/dashboard", summary: today.map { Self.numbersSummary($0) } ?? (service.awaitingFirstPoll ? "loading" : nil)) {
             if let today {
                 VStack(alignment: .leading, spacing: 12) {
                     // Four equal columns with hairlines between; a figure too wide for its column
@@ -82,9 +87,35 @@ struct DashboardView: View {
                     }
                     .lineLimit(1)
                 }
+            } else if service.awaitingFirstPoll {
+                numbersWaiting
             } else {
                 quiet("Your figures show after the next check-in with LobsterOne.")
             }
+        }
+    }
+
+    /// Today's numbers in outline while the first check-in is on its way: the same columns and
+    /// labels, a soft bar where each figure will stand, so the tile does not change shape.
+    private var numbersWaiting: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Array(["tokens", "cost", "active", "lines"].enumerated()), id: \.offset) { index, label in
+                    if index > 0 { divider }
+                    VStack(alignment: .leading, spacing: 3) {
+                        LanternSkeleton(width: 58, height: 22)
+                            .padding(.vertical, 4)
+                        Text(label)
+                            .font(BrandFonts.sans(12.5))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: 0, idealWidth: 40, maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            Rectangle().fill(LanternPalette.cardLine).frame(height: 1)
+            LanternLoader(label: "Waiting for today\u{2019}s check-in")
+                .frame(height: 17, alignment: .leading)
         }
     }
 
@@ -110,7 +141,7 @@ struct DashboardView: View {
     private var tokensTile: some View {
         let burn = service.burn.flatMap { $0.days.isEmpty ? nil : $0 }
         return DashboardTile(title: "Tokens this week", path: "/tokens",
-                             summary: burn.map { "\($0.formattedTotalTokens) tokens in seven days" }) {
+                             summary: burn.map { "\($0.formattedTotalTokens) tokens in seven days" } ?? (service.awaitingFirstPoll ? "loading" : nil)) {
             if let burn {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("\(burn.formattedTotalTokens) in seven days")
@@ -119,6 +150,8 @@ struct DashboardView: View {
                         .padding(.top, -6)
                     DashboardWeekChart(burn: burn)
                 }
+            } else if service.awaitingFirstPoll {
+                LanternLoader(label: "Reading your week")
             } else {
                 quiet("The week fills in as you work.")
             }
@@ -128,7 +161,7 @@ struct DashboardView: View {
     // MARK: The race
 
     private var raceTile: some View {
-        DashboardTile(title: "The race", tag: "LINES", path: "/leaderboard/geographic", summary: raceSummary) {
+        DashboardTile(title: "The race", tag: "LINES", path: "/leaderboard/geographic", summary: raceSummary ?? boardsLoading) {
             switch service.state {
             case .ready(let boards):
                 if let race = boards.race, !race.rows.isEmpty {
@@ -164,7 +197,7 @@ struct DashboardView: View {
     // MARK: Your ranks
 
     private var ranksTile: some View {
-        DashboardTile(title: "Your ranks", tag: "7 DAYS", path: "/leaderboard", summary: ranksSummary) {
+        DashboardTile(title: "Your ranks", tag: "7 DAYS", path: "/leaderboard", summary: ranksSummary ?? boardsLoading) {
             switch service.state {
             case .ready(let boards):
                 if boards.weekRanks.isEmpty {
@@ -188,7 +221,7 @@ struct DashboardView: View {
     // MARK: Streak and bests
 
     private var streakTile: some View {
-        DashboardTile(title: "Streak & bests", path: "/achievements", summary: streakSummary) {
+        DashboardTile(title: "Streak & bests", path: "/achievements", summary: streakSummary ?? boardsLoading) {
             switch service.state {
             case .ready(let boards):
                 if let personal = boards.personal, personal.longestStreak > 0 || personal.bestLines > 0 {
@@ -257,7 +290,7 @@ struct DashboardView: View {
     @ViewBuilder
     private func boardsQuiet(_ signedOut: String) -> some View {
         switch service.state {
-        case .loading: quiet("Reading the board\u{2026}")
+        case .loading: LanternLoader(label: "Reading the board")
         case .unavailable: quiet("The board is out of reach just now. Open it on the web.")
         default: quiet(signedOut)
         }

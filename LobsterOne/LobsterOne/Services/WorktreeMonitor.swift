@@ -54,6 +54,11 @@ final class WorktreeMonitor: ObservableObject {
         DiskAutoClean.migrate(defaults: defaults)
     }
 
+    #if DEBUG
+    /// For the render test: a look under way that has not come back yet.
+    func showAsLooking() { isRefreshing = true }
+    #endif
+
     /// The popover came into view.
     func menuOpened() async {
         await refresh(ifOlderThan: Self.minimumInterval)

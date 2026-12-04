@@ -108,7 +108,7 @@ struct LanternButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                if busy { DiskSpinner() }
+                if busy { LanternDots(size: 5, tint: primary ? LanternPalette.onInk : LanternPalette.text) }
                 Text(title)
             }
             .font(BrandFonts.sans(13.5, weight: primary ? .bold : .semibold))
@@ -276,4 +276,129 @@ enum LanternPage {
     static let side: CGFloat = 32
     static let top: CGFloat = 52
     static let bottom: CGFloat = 24
+}
+
+// MARK: - Waiting for data
+
+/// Three dots that brighten in turn: the one sign, in the window and the popover, that something
+/// is on its way. With Reduce Motion they hold still, stepped from strong to faint, which still
+/// reads as "under way" without moving. Says nothing to VoiceOver on its own: whatever holds it
+/// says what is under way (see `LanternLoader`).
+struct LanternDots: View {
+    var size: CGFloat = 6
+    /// Nil is the brand colour; a button passes its own text colour so the dots sit in its label.
+    var tint: Color?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// One breath of the row, in seconds, and how far each dot trails the one before.
+    private static let cycle = 1.2
+    private static let lag = 0.18
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                row { [1, 0.55, 0.2][$0] }
+            } else {
+                TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    row { Self.level(t, dot: $0) }
+                }
+            }
+        }
+        .frame(height: size)
+    }
+
+    private func row(_ level: @escaping (Int) -> Double) -> some View {
+        HStack(spacing: size * 0.8) {
+            ForEach(0..<3, id: \.self) { dot in
+                Circle()
+                    .fill(tint ?? PopoverPalette.brand)
+                    .frame(width: size, height: size)
+                    .opacity(0.22 + 0.78 * level(dot))
+                    .scaleEffect(0.78 + 0.22 * level(dot))
+            }
+        }
+    }
+
+    /// 0 to 1 and back once a cycle, smoothly; each dot a little behind the last.
+    static func level(_ time: TimeInterval, dot: Int) -> Double {
+        var phase = (time / cycle - Double(dot) * lag).truncatingRemainder(dividingBy: 1)
+        if phase < 0 { phase += 1 }
+        let wave = sin(.pi * phase)
+        return wave * wave
+    }
+}
+
+/// The dots with a few words saying what is being waited for. `inline` sits in a card or a row
+/// where the figures will be; `page` stands in the middle of an empty page. VoiceOver hears
+/// "Loading" and the words.
+struct LanternLoader: View {
+    enum Style { case inline, page }
+    var label: String?
+    var style: Style = .inline
+    /// Smaller in a table row, where the dots stand in for one figure.
+    var dots: CGFloat = 6
+
+    var body: some View {
+        Group {
+            switch style {
+            case .inline:
+                HStack(spacing: 10) {
+                    LanternDots(size: dots)
+                    if let label {
+                        Text(label)
+                            .font(BrandFonts.sans(13))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            case .page:
+                VStack(spacing: 16) {
+                    LanternDots(size: dots + 3)
+                    if let label {
+                        Text(label)
+                            .font(BrandFonts.sans(14.5))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 400)
+                    }
+                }
+                // Where an empty page's own message sits, so the page does not move when it lands.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, 60)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label.map { "Loading. \($0)" } ?? "Loading")
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// A soft bar standing where a figure will be, so a tile keeps its shape before its numbers
+/// arrive. It breathes with the dots' rhythm, or holds still under Reduce Motion.
+struct LanternSkeleton: View {
+    var width: CGFloat?
+    var height: CGFloat = 12
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                bar(0.5)
+            } else {
+                TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                    bar(LanternDots.level(context.date.timeIntervalSinceReferenceDate * 0.6, dot: 0))
+                }
+            }
+        }
+        .frame(width: width, height: height)
+        .accessibilityHidden(true)
+    }
+
+    private func bar(_ level: Double) -> some View {
+        RoundedRectangle(cornerRadius: min(height / 2, 5))
+            .fill(LanternPalette.cardLine)
+            .opacity(0.65 + 0.35 * level)
+    }
 }

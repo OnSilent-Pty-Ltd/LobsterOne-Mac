@@ -32,10 +32,10 @@ struct CrewDigestView: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: .infinity)
+                } else if monitor.isPreparingDigest {
+                    LanternLoader(label: "Aurelia is reading the notebooks")
                 } else {
-                    Text(monitor.isPreparingDigest
-                         ? "Aurelia is reading the notebooks\u{2026}"
-                         : "There is no digest yet. Once asked, Aurelia reads every charter, notebook and ledger and tells you what needs your eye.")
+                    Text("There is no digest yet. Once asked, Aurelia reads every charter, notebook and ledger and tells you what needs your eye.")
                         .font(BrandFonts.sans(13.5))
                         .foregroundStyle(PopoverPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)

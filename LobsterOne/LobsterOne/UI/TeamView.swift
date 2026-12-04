@@ -60,10 +60,8 @@ struct TeamView: View {
                 .font(BrandFonts.sans(14, weight: .semibold))
             Spacer(minLength: 4)
             if monitor.isRefreshing {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.7)
-                    .frame(width: 14, height: 14)
+                LanternDots(size: 4.5)
+                    .accessibilityElement()
                     .accessibilityLabel("Refreshing")
             }
             Text(waiting ?? share.map { "\(tokens) · \(TeamFormat.percent($0))" } ?? tokens)
@@ -165,7 +163,10 @@ struct TeamView: View {
                                 .accessibilityLabel(meaning)
                         }
                         if monitor.isPreparingDigest {
-                            ProgressView().controlSize(.small).accessibilityLabel("Preparing the digest")
+                            LanternDots(size: 5)
+                                .frame(height: 15)
+                                .accessibilityElement()
+                                .accessibilityLabel("Preparing the digest")
                         } else {
                             Text(monitor.digest.map { "Digest \(TeamFormat.when($0.date, now: now))" } ?? "No digest yet")
                                 .font(BrandFonts.sans(12))
@@ -335,7 +336,9 @@ struct ComingUpCard: View {
             if entry.status == .due {
                 TeamPill(text: "Due", tone: .brand)
             } else if entry.status == .running {
-                ProgressView().controlSize(.small).accessibilityLabel("Running")
+                LanternDots(size: 5)
+                    .accessibilityElement()
+                    .accessibilityLabel("Running")
             }
         }
         .accessibilityElement(children: .combine)
@@ -401,7 +404,7 @@ struct TriageButton: View {
 }
 
 /// Shown while the first read is under way. It walks a week of transcripts and can take several
-/// seconds, so it says how far it has got; before the first report it shows a spinner.
+/// seconds, so it says how far it has got; before the first report it shows the loading dots.
 struct TeamLoadingCard: View {
     let fraction: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -409,7 +412,7 @@ struct TeamLoadingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("Reading this week's runs\u{2026}")
+                Text("Reading this week\u{2019}s runs")
                     .font(BrandFonts.sans(13.5))
                     .foregroundStyle(PopoverPalette.secondary)
                 Spacer(minLength: 4)
@@ -419,10 +422,7 @@ struct TeamLoadingCard: View {
                         .monospacedDigit()
                         .foregroundStyle(PopoverPalette.secondary)
                 } else {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.8)
-                        .frame(width: 16, height: 16)
+                    LanternDots(size: 5).frame(height: 16)
                 }
             }
             ShareBar(fraction: fraction, height: 6)
@@ -435,6 +435,7 @@ struct TeamLoadingCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Reading this week's runs")
         .accessibilityValue(TeamFormat.percent(fraction))
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 

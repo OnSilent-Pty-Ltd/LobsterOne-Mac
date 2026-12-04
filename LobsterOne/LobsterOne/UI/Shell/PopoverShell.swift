@@ -177,6 +177,17 @@ struct LauncherUsageCard: View {
     }
 }
 
+/// The usage card's place while the first poll is on its way: the same card, the loading dots
+/// where the limits will be.
+struct LauncherUsageWaiting: View {
+    var body: some View {
+        LanternLoader(label: "Reading your usage")
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+            .lanternGroup()
+    }
+}
+
 /// A 6-point meter: the track, and the share used in the given colour.
 struct LauncherBar: View {
     let fraction: Double
@@ -198,12 +209,14 @@ struct LauncherBar: View {
 
 // MARK: - Tiles
 
-/// One feature: its icon, its name, one fact. `hot` tints it Blush when there is something to do.
+/// One feature: its icon, its name, one fact. `hot` tints it Blush when there is something to do;
+/// `loading` says the fact is still being found, quietly, with the loading dots after it.
 struct LauncherTile: View {
     let glyph: String
     let title: String
     let fact: String
     var hot = false
+    var loading = false
     var help: String?
     let open: () -> Void
     @State private var hovering = false
@@ -217,12 +230,15 @@ struct LauncherTile: View {
                     .font(BrandFonts.sans(13))
                     .foregroundStyle(hot ? LauncherPalette.hotText : LanternPalette.secondary)
                     .lineLimit(1)
-                Text(fact)
-                    .font(BrandFonts.sans(19, weight: .heavy))
-                    .tracking(-0.02 * 19)
-                    .foregroundStyle(hot ? LauncherPalette.hotText : LanternPalette.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                HStack(alignment: .lastTextBaseline, spacing: 7) {
+                    Text(fact)
+                        .font(BrandFonts.sans(19, weight: .heavy))
+                        .tracking(-0.02 * 19)
+                        .foregroundStyle(hot ? LauncherPalette.hotText : loading ? LanternPalette.secondary : LanternPalette.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    if loading { LanternDots(size: 4.5).padding(.bottom, 4) }
+                }
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
@@ -234,7 +250,7 @@ struct LauncherTile: View {
         .buttonStyle(LanternPress(depth: 0.97))
         .onHover { hovering = $0 }
         .help(help ?? "Open \(title)")
-        .accessibilityLabel("\(title): \(fact)")
+        .accessibilityLabel(loading ? "\(title): \(fact), loading" : "\(title): \(fact)")
         .accessibilityHint("Opens \(title) in the LobsterOne window")
     }
 }
@@ -244,10 +260,22 @@ struct LauncherDashboardTile: View {
     @ObservedObject var service: DashboardService
     /// Tokens so far today from the status poll, for when the boards have not been read.
     let todayTokens: Int
+    /// The status poll has not answered yet, so no tokens may only mean none known so far.
+    var awaitingFirstPoll = false
     let open: () -> Void
 
     var body: some View {
-        LauncherTile(glyph: LauncherGlyphs.dashboard, title: "Dashboard", fact: fact, help: "Open the Dashboard", open: open)
+        LauncherTile(glyph: LauncherGlyphs.dashboard, title: "Dashboard", fact: reading ? "Reading" : fact, loading: reading,
+                     help: "Open the Dashboard", open: open)
+    }
+
+    /// Nothing to say yet: the boards are being read, or the poll has not answered, and there is no figure in hand.
+    private var reading: Bool {
+        if case .ready = service.state { return false }
+        if let today = service.today, today.linesNet > 0 || today.tokens > 0 { return false }
+        if todayTokens > 0 { return false }
+        if case .loading = service.state { return true }
+        return awaitingFirstPoll
     }
 
     private var fact: String {
@@ -275,7 +303,11 @@ struct LauncherCrewTile: View {
         let attention = team.report.attention
         let jobs = todaysJobs
         let members = team.snapshot?.members.count ?? 0
-        let fact: String = if !attention.isEmpty {
+        // The first read of the crew is under way: "Hire your first" would be a guess.
+        let reading = team.snapshot == nil && team.isRefreshing && attention.isEmpty && jobs == 0
+        let fact: String = if reading {
+            "Looking"
+        } else if !attention.isEmpty {
             attention.count == 1 ? "1 needs a look" : "\(attention.count) need a look"
         } else if jobs > 0 {
             jobs == 1 ? "1 job today" : "\(jobs) jobs today"
@@ -284,7 +316,7 @@ struct LauncherCrewTile: View {
         } else {
             "Hire your first"
         }
-        LauncherTile(glyph: LauncherGlyphs.crew, title: "Crew", fact: fact, hot: !attention.isEmpty,
+        LauncherTile(glyph: LauncherGlyphs.crew, title: "Crew", fact: fact, hot: !attention.isEmpty, loading: reading,
                      help: attention.first.map { "\($0.displayName): \(Self.what($0.kind))" } ?? "Open Crew") {
             open(attention.first)
         }
@@ -330,9 +362,9 @@ struct LauncherCleanUpTile: View {
         let looked = monitor.items != nil && monitor.worktrees.snapshot != nil
         let safe = monitor.safeBytes
         let fact: String = if !looked {
-            "Looking\u{2026}"
+            "Looking"
         } else if !totals.measured {
-            "Measuring\u{2026}"
+            "Measuring"
         } else if safe > 0 {
             "\(WorktreeFormat.size(safe)) free"
         } else if !unchecked.isEmpty {
@@ -347,6 +379,6 @@ struct LauncherCleanUpTile: View {
             "See what your coding agents have left on this Mac, and clear what is safe"
         }
         LauncherTile(glyph: LauncherGlyphs.cleanUp, title: "Clean up", fact: fact, hot: looked && totals.measured && safe > 0,
-                     help: help, open: open)
+                     loading: !looked || !totals.measured, help: help, open: open)
     }
 }

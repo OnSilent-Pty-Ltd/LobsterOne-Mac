@@ -11,6 +11,9 @@ import Foundation
 final class DashboardService: ObservableObject {
     @Published var today: DashboardToday?
     @Published var burn: SevenDayBurn?
+    /// True from sign-in until the status poll first answers: today's figures are on their way,
+    /// not missing. Set from outside, with the figures.
+    @Published var awaitingFirstPoll = false
     @Published private(set) var state: DashboardState = .loading
 
     private let keychain: KeychainService
@@ -28,13 +31,14 @@ final class DashboardService: ObservableObject {
     }
 
     /// For previews and the render test: a page with figures already in place.
-    init(today: DashboardToday?, burn: SevenDayBurn?, state: DashboardState) {
+    init(today: DashboardToday?, burn: SevenDayBurn?, state: DashboardState, awaitingFirstPoll: Bool = false) {
         self.keychain = KeychainService()
         self.auth = AuthService()
         self.session = .shared
         self.today = today
         self.burn = burn
         self.state = state
+        self.awaitingFirstPoll = awaitingFirstPoll
         self.lastFetch = .distantFuture
     }
 

@@ -1183,13 +1183,8 @@ struct SettingsView: View {
                 .font(BrandFonts.sans(17, weight: .semibold))
 
             if isDetectingTools {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("Looking for installed tools\u{2026}")
-                        .font(BrandFonts.sans(13.5))
-                        .foregroundStyle(PopoverPalette.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 60)
+                LanternLoader(label: "Looking for installed tools")
+                    .frame(maxWidth: .infinity, minHeight: 60)
             } else {
                 Text("Pick an installed tool to connect.")
                     .font(BrandFonts.sans(13.5))

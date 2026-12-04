@@ -116,14 +116,8 @@ struct DiskQuestion: Identifiable {
     let run: () async -> Void
 }
 
-struct DiskSpinner: View {
-    var body: some View {
-        ProgressView().controlSize(.small).scaleEffect(0.8).frame(width: 16, height: 16)
-    }
-}
-
 /// The window's button: filled for the one thing a page is for, plain otherwise. While `busy` it
-/// gains a spinner and cannot be pressed twice.
+/// gains the loading dots and cannot be pressed twice.
 struct DiskPill: View {
     let title: String
     var filled = false
@@ -135,7 +129,7 @@ struct DiskPill: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                if busy { DiskSpinner().colorScheme(filled ? .dark : .light) }
+                if busy { LanternDots(size: 5, tint: filled ? LanternPalette.onInk : LanternPalette.text) }
                 Text(title).font(DiskFont.sans(13, weight: .semibold))
             }
             .foregroundStyle(filled ? LanternPalette.onInk : LanternPalette.text)
@@ -152,7 +146,7 @@ struct DiskPill: View {
     }
 }
 
-/// A row's own action: a word in the brand colour, or a spinner while it is being done.
+/// A row's own action: a word in the brand colour, or the loading dots while it is being done.
 struct DiskLink: View {
     let title: String
     var busy = false
@@ -160,7 +154,10 @@ struct DiskLink: View {
 
     var body: some View {
         if busy {
-            DiskSpinner()
+            LanternDots(size: 5)
+                .accessibilityElement()
+                .accessibilityLabel("Working")
+                .accessibilityAddTraits(.updatesFrequently)
         } else {
             Button(action: action) {
                 Text(title)
@@ -490,9 +487,7 @@ struct DiskItemsPane: View {
                 }
             }
             if monitor.items == nil {
-                HStack(spacing: 8) { DiskSpinner(); Text("Looking\u{2026}") }
-                    .font(DiskFont.sans(13.5))
-                    .foregroundStyle(PopoverPalette.secondary)
+                LanternLoader(label: "Looking on this Mac", style: .page)
             } else if items.isEmpty {
                 DiskEmpty(art: DiskFormat.art(kind), title: "Nothing here", text: "When there is something to clear, it is listed on this page.")
             } else {
@@ -535,7 +530,7 @@ struct DiskItemsPane: View {
                 DiskChip(text: DiskFormat.label(item), tone: item.state == .kept("Unknown") ? .plain : .busy)
             }
             Group {
-                if let bytes = item.bytes { Text(WorktreeFormat.size(bytes)) } else { DiskSpinner() }
+                if let bytes = item.bytes { Text(WorktreeFormat.size(bytes)) } else { LanternLoader(dots: 5) }
             }
             .frame(width: 86, alignment: .trailing)
             // In a stack of its own: a row with no action must keep the column.

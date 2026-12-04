@@ -15,6 +15,10 @@ final class PollingService: ObservableObject {
     @Published var sevenDayBurn: SevenDayBurn?
     /// Today's figures from the same poll, for the app window's Dashboard.
     @Published var today: DashboardToday?
+    /// True from `start` until the first poll has answered, either way, so the popover and the
+    /// Dashboard can say they are waiting instead of showing no figures as if there were none.
+    @Published private(set) var awaitingFirstAnswer = false
+    private var hasAnswered = false
 
     /// Called at the start of each poll cycle so other services can piggyback.
     var onPollCycleStarted: (() -> Void)?
@@ -53,6 +57,7 @@ final class PollingService: ObservableObject {
 
     func start(apiKey: String) {
         apiClient.setAPIKey(apiKey)
+        if !hasAnswered { awaitingFirstAnswer = true }
         sleepCancellable = activityMonitor.$isSleeping
             .dropFirst()
             .sink { [weak self] sleeping in
@@ -71,6 +76,7 @@ final class PollingService: ObservableObject {
     }
 
     func stop() {
+        awaitingFirstAnswer = false
         screensaver.stop()
         timer?.invalidate()
         timer = nil
@@ -88,6 +94,8 @@ final class PollingService: ObservableObject {
     private func fetchAndScheduleNext() async {
         onPollCycleStarted?()
         await fetchQuota()
+        hasAnswered = true
+        if awaitingFirstAnswer { awaitingFirstAnswer = false }
         await fetchNotificationCount()
         scheduleNext()
     }

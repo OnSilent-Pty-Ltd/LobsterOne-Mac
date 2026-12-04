@@ -123,12 +123,8 @@ struct AWSCostsView: View {
     private func scopeNote(_ note: AWSCostService.PageNote) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if note.action == .waiting {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.8)
-                    .frame(width: 14, height: 14)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
-                    .accessibilityHidden(true)
+                LanternDots(size: 5)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
             }
             Text(note.text)
                 .font(BrandFonts.sans(12.5))
@@ -168,15 +164,14 @@ struct AWSCostsView: View {
         let trend = totalTrend
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
-                Text("\(accounts.count == 1 ? "AWS" : "\(accounts.count) accounts") · \(monthName)")
+                Text("\(accounts.count > 1 ? "\(accounts.count) accounts" : "AWS") · \(monthName)")
                     .font(BrandFonts.sans(14))
                     .foregroundStyle(PopoverPalette.secondary)
                 Spacer(minLength: 4)
-                if monitor.isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.8)
-                        .frame(width: 16, height: 16)
+                // While the total is still to come its own placeholder says so; one sign is enough.
+                if monitor.isRefreshing, !totalPending {
+                    LanternDots(size: 5)
+                        .accessibilityElement()
                         .accessibilityLabel("Refreshing")
                 }
             }
@@ -187,6 +182,9 @@ struct AWSCostsView: View {
                     .font(BrandFonts.sans(25, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    // Before the first figures, a soft bar where the total will stand, not a dash.
+                    .opacity(totalPending ? 0 : 1)
+                    .overlay(alignment: .leading) { if totalPending { LanternSkeleton(width: 96, height: 20) } }
                 if let trend, let change = trend.change {
                     CostTrendPill(change: change, rising: trend.isRising, suffix: " vs \(lastMonthShortName)")
                 }
@@ -268,7 +266,7 @@ struct AWSCostsView: View {
                 // Every login failed on an expired sign-in: the same one click renews them.
                 HStack(spacing: 8) {
                     if note.action == .waiting {
-                        ProgressView().controlSize(.small).scaleEffect(0.8).frame(width: 14, height: 14)
+                        LanternDots(size: 5)
                         Text(note.text).font(BrandFonts.sans(12.5))
                     }
                     Button { perform(Self.linkAction(note.action)) } label: {
@@ -342,17 +340,26 @@ struct AWSCostsView: View {
         }
     }
 
+    /// No figures yet and no error: they are on their way.
+    private var totalPending: Bool {
+        monitor.monthToDateTotal == nil && monitor.error == nil && (monitor.isRefreshing || monitor.snapshot == nil)
+    }
+
     private var emptyLine: some View {
-        Text(monitor.isRefreshing || monitor.snapshot == nil
-             ? "Fetching this month's costs\u{2026}"
-             : "No AWS spend recorded this month yet.")
-            .font(BrandFonts.sans(13.5))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .lanternGroup()
-            .padding(.horizontal, hPad)
+        Group {
+            if monitor.isRefreshing || monitor.snapshot == nil {
+                LanternLoader(label: "Fetching this month\u{2019}s costs")
+            } else {
+                Text("No AWS spend recorded this month yet.")
+                    .font(BrandFonts.sans(13.5))
+                    .foregroundStyle(PopoverPalette.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .lanternGroup()
+        .padding(.horizontal, hPad)
     }
 
     // MARK: - Caption

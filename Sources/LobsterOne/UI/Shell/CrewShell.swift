@@ -67,22 +67,13 @@ struct CrewView: View {
         let today = today
         let words = headline(today)
         let nobody = members.isEmpty
+        let reading = isReading
         return VStack(alignment: .leading, spacing: 0) {
             LanternScene(top: words.top, accent: words.accent) {
-                portraits(today)
+                if !reading { portraits(today) }
             } actions: {
-                LanternActions {
-                    if nobody {
-                        LanternButton(title: "Hire someone", primary: true) { page = .hire }
-                    } else {
-                        LanternButton(title: "New job", primary: true) { openCalendar(.editor(editing: nil)) }
-                        if team.keeper != nil {
-                            LanternButton(title: team.isPreparingDigest ? "Writing digest" : "Ask for a digest",
-                                          busy: team.isPreparingDigest) { askForDigest() }
-                                .disabled(team.isPreparingDigest)
-                        }
-                    }
-                }
+                // Nothing to offer until it is known whether there is a crew to give a job to.
+                if !reading { actions(nobody: nobody) }
             } extra: {
                 if let problem = team.digestProblem {
                     Text(problem)
@@ -97,7 +88,9 @@ struct CrewView: View {
                 LanternSectionHeader(title: "Today", link: "Whole week") { page = .calendar }
                 HStack(alignment: .top, spacing: 12) {
                     let shown = Self.shown(today)
-                    if shown.isEmpty {
+                    if reading {
+                        readingCard
+                    } else if shown.isEmpty {
                         emptyCard(nobody: nobody)
                     } else {
                         ForEach(shown) { card($0, next: shown.first { $0.status == .upcoming }?.id) }
@@ -113,8 +106,28 @@ struct CrewView: View {
         }
     }
 
+    /// The crew has not been read yet: the page opens a read of it, and until that lands "no crew"
+    /// would be a guess.
+    private var isReading: Bool { team.snapshot == nil }
+
+    private func actions(nobody: Bool) -> some View {
+        LanternActions {
+            if nobody {
+                LanternButton(title: "Hire someone", primary: true) { page = .hire }
+            } else {
+                LanternButton(title: "New job", primary: true) { openCalendar(.editor(editing: nil)) }
+                if team.keeper != nil {
+                    LanternButton(title: team.isPreparingDigest ? "Writing digest" : "Ask for a digest",
+                                  busy: team.isPreparingDigest) { askForDigest() }
+                        .disabled(team.isPreparingDigest)
+                }
+            }
+        }
+    }
+
     /// The scene's two lines: how many jobs today, then what is happening with them now.
     private func headline(_ today: [CrewCalendar.Entry]) -> (top: String, accent: String) {
+        if isReading { return ("Checking on the crew.", "One moment.") }
         if today.isEmpty {
             if members.isEmpty, calendar.file.jobs.isEmpty { return ("No crew yet.", "Hire your first.") }
             guard let next = calendar.comingUp.first(where: { $0.status == .upcoming }) else { return ("No jobs yet.", "Plan the first one.") }
@@ -190,6 +203,16 @@ struct CrewView: View {
         case .failed: ("DID NOT FINISH", false)
         case .missed: ("NOT RUN", false)
         }
+    }
+
+    /// Where today's cards will be, while the crew is read: a card's height, so they drop in
+    /// without moving the page.
+    private var readingCard: some View {
+        LanternLoader(label: "Reading this week\u{2019}s runs")
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 148, alignment: .leading)
+            .background(LanternPalette.cardQuiet, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(LanternPalette.cardLine))
     }
 
     /// Nothing on today: say what is next, and offer the editor; or hiring, before there is a crew.

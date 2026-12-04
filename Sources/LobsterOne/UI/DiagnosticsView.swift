@@ -68,7 +68,7 @@ struct DiagnosticsView: View {
                 Task { await runDiagnostics() }
             } label: {
                 if isRunning {
-                    ProgressView().controlSize(.small)
+                    LanternDots(size: 5, tint: PopoverPalette.text)
                 } else {
                     LineGlyph(data: HorizonGlyphs.refresh, size: 15)
                 }
@@ -105,7 +105,9 @@ struct DiagnosticsView: View {
             Group {
                 switch check.status {
                 case .running, .fixing:
-                    ProgressView().controlSize(.mini)
+                    LanternDots(size: 4)
+                        .accessibilityElement()
+                        .accessibilityLabel(check.status == .fixing ? "Fixing" : "Checking")
                 default:
                     Image(systemName: check.sfSymbol)
                         .font(.system(size: 14, weight: .semibold))
@@ -163,7 +165,7 @@ struct DiagnosticsView: View {
                     isRescanning = false
                 }
             } label: {
-                if isRescanning { ProgressView().controlSize(.small) }
+                if isRescanning { LanternDots(size: 5, tint: PopoverPalette.text) }
                 Text(isRescanning ? "Rescanning" : "Rescan")
             }
         }

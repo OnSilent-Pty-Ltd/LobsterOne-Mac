@@ -275,6 +275,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] today in self?.statusBar.dashboard.today = today }
             .store(in: &cancellables)
 
+        pollingService.$awaitingFirstAnswer
+            .receive(on: RunLoop.main)
+            .sink { [weak self] waiting in
+                self?.statusBar.awaitingFirstPoll = waiting
+                self?.statusBar.dashboard.awaitingFirstPoll = waiting
+            }
+            .store(in: &cancellables)
+
         pollingService.$unreadNotificationCount
             .receive(on: RunLoop.main)
             .sink { [weak self] count in

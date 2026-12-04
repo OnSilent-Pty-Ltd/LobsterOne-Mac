@@ -613,8 +613,8 @@ struct DiskSidebarFooter: View {
     var body: some View {
         HStack(spacing: 8) {
             if let activity = monitor.activity {
-                DiskSpinner()
-                Text(activity + "\u{2026}").lineLimit(1)
+                LanternDots(size: 5)
+                Text(activity).lineLimit(1)
             } else {
                 Text(monitor.scannedAt.map { "Checked \(TeamFormat.when($0, now: Date()))" } ?? "").lineLimit(1)
             }

@@ -176,10 +176,7 @@ struct AWSSettingsPane: View {
             case nil:
                 EmptyView()
             case .checking:
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Checking\u{2026}").foregroundStyle(PopoverPalette.secondary)
-                }
+                LanternLoader(label: "Checking", dots: 5)
             case .ready(let who):
                 Text(Self.scopeText(who))
                     .foregroundStyle(who.scope == .oneAccount ? PopoverPalette.tertiary : PopoverPalette.secondary)
@@ -338,10 +335,7 @@ struct AWSSettingsPane: View {
             HStack(spacing: 10) {
                 Group {
                     if checkingKeys {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Checking\u{2026}").foregroundStyle(PopoverPalette.secondary)
-                        }
+                        LanternLoader(label: "Checking", dots: 5)
                     } else if let keysError {
                         Text(keysError).foregroundStyle(PopoverPalette.criticalText)
                     }
@@ -403,7 +397,11 @@ struct AWSSettingsPane: View {
                     .font(BrandFonts.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
                 Spacer(minLength: 8)
-                if monitor.isRefreshing { ProgressView().controlSize(.small) }
+                if monitor.isRefreshing {
+                    LanternDots(size: 5)
+                        .accessibilityElement()
+                        .accessibilityLabel("Refreshing")
+                }
                 RowButton(title: "Refresh now") {
                     Task { await monitor.refresh(ifOlderThan: AWSCostService.manualRefreshInterval) }
                 }

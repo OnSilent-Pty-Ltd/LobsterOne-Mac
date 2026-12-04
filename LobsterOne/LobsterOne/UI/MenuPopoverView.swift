@@ -167,6 +167,9 @@ struct MenuPopoverView: View {
         if realQuota != nil || burn != nil {
             LauncherUsageCard(quota: realQuota, burn: burn, now: now) { controller.formatResetTime($0, now: now) }
                 .padding(.horizontal, hPad)
+        } else if controller.awaitingFirstPoll {
+            LauncherUsageWaiting()
+                .padding(.horizontal, hPad)
         }
 
         VStack(alignment: .leading, spacing: 8) {
@@ -198,7 +201,8 @@ struct MenuPopoverView: View {
     /// Two to a row. A feature that is off has no tile.
     private var tiles: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-            LauncherDashboardTile(service: controller.dashboard, todayTokens: controller.quotaState.usedTokens) {
+            LauncherDashboardTile(service: controller.dashboard, todayTokens: controller.quotaState.usedTokens,
+                                  awaitingFirstPoll: controller.awaitingFirstPoll) {
                 controller.perform(.dashboard)
             }
             if teamEnabled {
@@ -295,12 +299,13 @@ struct MenuPopoverView: View {
         let perform: StatusBarController.PopoverAction
     }
 
-    /// Offline says why and tries again; with nothing connected yet, it leads to the tools.
+    /// Offline says why and tries again; with nothing connected yet, it leads to the tools. While
+    /// the first poll is on its way nothing is known to be wrong, so it says nothing.
     private var connectionNote: ConnectionNote? {
         if isOffline {
             return ConnectionNote(text: controller.quotaState.offlineReason, action: "Try again", perform: .refresh)
         }
-        if !isConnected {
+        if !isConnected, !controller.awaitingFirstPoll {
             return ConnectionNote(text: "Connect Claude Code or Codex to see your usage here.", action: "Set up",
                                   perform: .open(.settings(.tools)))
         }
