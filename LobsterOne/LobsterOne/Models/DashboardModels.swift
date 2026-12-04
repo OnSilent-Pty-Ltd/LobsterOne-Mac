@@ -32,6 +32,19 @@ struct DashboardRank: Equatable {
 
     var title: String { Self.title(metric) }
 
+    /// The board's name for the scene's headline, short enough to keep it to two lines.
+    var shortTitle: String {
+        switch metric {
+        case "lines_net": "lines"
+        case "prs": "PRs"
+        case "commits": "commits"
+        case "cost_efficiency": "cost efficiency"
+        case "active_seconds": "active time"
+        case "streak": "streak"
+        default: title.lowercased()
+        }
+    }
+
     /// The boards' names as the web shows them.
     static func title(_ metric: String) -> String {
         switch metric {
@@ -220,7 +233,7 @@ enum DashboardWords {
             return ("The boards are out of reach.", "Try again soon.")
         case .ready(let boards):
             guard let best = boards.best else { return ("No rank yet today.", "Ship something to get on the board.") }
-            return ("#\(best.rank) in \(best.title).", standing(best))
+            return ("#\(best.rank) in \(best.shortTitle).", standing(best))
         }
     }
 

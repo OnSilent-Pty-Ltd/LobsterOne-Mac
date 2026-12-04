@@ -452,9 +452,11 @@ struct SettingsView: View {
             }
 
             section("What an alert looks like") {
-                VStack(alignment: .leading, spacing: 12) {
+                // The preview on the left, the way to try it on the right.
+                HStack(alignment: .center, spacing: 16) {
                     AlertPreview()
-                    HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 8) {
                         PillButton(title: isSendingTest ? "Sending\u{2026}" : "Send a test alert", prominent: false) {
                             Task {
                                 isSendingTest = true
@@ -468,7 +470,9 @@ struct SettingsView: View {
                             Text(testResult)
                                 .font(BrandFonts.sans(12.5))
                                 .foregroundStyle(notificationPermission == .allowed ? PopoverPalette.secondary : PopoverPalette.criticalText)
+                                .multilineTextAlignment(.trailing)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: 170, alignment: .trailing)
                         }
                     }
                 }

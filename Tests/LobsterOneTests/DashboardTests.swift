@@ -105,7 +105,7 @@ private func daily(entries: Int, you: Int?) -> Data {
     var boards = DashboardBoards()
     boards.todayRanks = [rank("prs", 9, of: 40, percentile: 0.775), rank("lines_net", 3, of: 75, percentile: 0.96)]
     let words = DashboardWords.headline(.ready(boards))
-    #expect(words.top == "#3 in Lines Shipped.")
+    #expect(words.top == "#3 in lines.")
     #expect(words.accent == "Top 4% today.")
 }
 
@@ -114,7 +114,7 @@ private func daily(entries: Int, you: Int?) -> Data {
     boards.race = DashboardRace(yourRank: 4, rows: [
         .init(rank: 1, name: "a", value: 900, isYou: false), .init(rank: 4, name: "me", value: 300, isYou: true),
     ])
-    #expect(DashboardWords.headline(.ready(boards)).top == "#4 in Lines Shipped.")
+    #expect(DashboardWords.headline(.ready(boards)).top == "#4 in lines.")
 }
 
 @Test func headlineForFirstPlaceAndFarDown() {
