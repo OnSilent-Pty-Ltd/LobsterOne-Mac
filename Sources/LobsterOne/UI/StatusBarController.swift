@@ -21,6 +21,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// AWS costs, once connected: the popover gains its AWS page.
     @Published var awsConnected = false
     var costMonitor: CostMonitor?
+    /// Today's figures and the boards, for the app window's Dashboard.
+    let dashboard = DashboardService()
     /// The crew, for the popover's Team page.
     let teamMonitor = TeamMonitor()
     /// The crew's calendar: jobs set for a day and time, and what came of each.
@@ -320,7 +322,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         }
         if !staysOpen { popover?.performClose(nil) }
         switch action {
-        case .dashboard: NSWorkspace.shared.open(URL(string: "\(Constants.appURL)/dashboard")!)
+        case .dashboard: showAppWindow(.dashboard)
         case .refresh: onRefreshNow?()
         case .settings: onSettings?()
         case .diagnostics: onShowDiagnostics?()

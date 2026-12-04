@@ -169,6 +169,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AppShellWindow.shared.parts = { [weak self] in
             guard let self else { return nil }
             return ShellParts(
+                dashboard: statusBar.dashboard,
                 awake: statusBar.awakeModel, disk: statusBar.diskMonitor,
                 team: statusBar.teamMonitor, calendar: statusBar.calendarMonitor,
                 crewEnabled: UserDefaults.standard.object(forKey: TeamMonitor.enabledKey) as? Bool ?? true,
@@ -262,9 +263,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] burn in
                 guard let self else { return }
                 self.statusBar.sevenDayBurn = burn
+                self.statusBar.dashboard.burn = burn
                 self.statusBar.buildMenu()
                 self.screensaverSnapshot.update(quota: self.statusBar.quotaState, burn: burn)
             }
+            .store(in: &cancellables)
+
+        // The window's Dashboard shows the same poll's figures; it makes no calls of its own for them.
+        pollingService.$today
+            .receive(on: RunLoop.main)
+            .sink { [weak self] today in self?.statusBar.dashboard.today = today }
             .store(in: &cancellables)
 
         pollingService.$unreadNotificationCount

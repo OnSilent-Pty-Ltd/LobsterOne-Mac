@@ -5,10 +5,11 @@ import SwiftUI
 /// The app's one window: a sidebar of features, each opening to its pages, and the page on the
 /// right; Settings sits at the bottom of the sidebar. The menu bar opens it at the right page.
 enum ShellFeature: Hashable, CaseIterable {
-    case awake, cleanUp, crew, aws, screensaver, sounds, settings
+    case dashboard, awake, cleanUp, crew, aws, screensaver, sounds, settings
 
     var title: String {
         switch self {
+        case .dashboard: "Dashboard"
         case .awake: "Awake"
         case .cleanUp: "Clean up"
         case .crew: "Crew"
@@ -21,6 +22,7 @@ enum ShellFeature: Hashable, CaseIterable {
 
     var symbol: String {
         switch self {
+        case .dashboard: "chart.bar"
         case .awake: "moon"
         case .cleanUp: "internaldrive"
         case .crew: "person.2"
@@ -35,6 +37,8 @@ enum ShellFeature: Hashable, CaseIterable {
 /// A page of the window: a feature and one of its pages. Screensaver, Sounds and AWS costs are
 /// Settings tabs of their own, shown as features.
 enum ShellPlace: Hashable {
+    /// One page: today's figures and the boards, each tile opening its page on the web.
+    case dashboard
     case awake(AwakeView.Page)
     case cleanUp(DiskView.Page)
     case crew(CrewPage)
@@ -42,6 +46,7 @@ enum ShellPlace: Hashable {
 
     var feature: ShellFeature {
         switch self {
+        case .dashboard: .dashboard
         case .awake: .awake
         case .cleanUp: .cleanUp
         case .crew: .crew
@@ -54,6 +59,7 @@ enum ShellPlace: Hashable {
 
     static func overview(_ feature: ShellFeature) -> ShellPlace {
         switch feature {
+        case .dashboard: .dashboard
         case .awake: .awake(.overview)
         case .cleanUp: .cleanUp(.overview)
         case .crew: .crew(.overview)
@@ -68,6 +74,7 @@ enum ShellPlace: Hashable {
 /// What the window shows, handed over by the app when the window opens.
 @MainActor
 struct ShellParts {
+    var dashboard: DashboardService
     var awake: AwakeModel?
     var disk: DiskMonitor
     var team: TeamMonitor
@@ -195,11 +202,10 @@ struct AppShellView: View {
 
     /// The features in the sidebar, top to bottom; Settings sits apart at the bottom.
     private var features: [ShellFeature] {
-        var features: [ShellFeature] = []
-        if parts.awake != nil { features.append(.awake) }
-        features.append(.cleanUp)
+        var features: [ShellFeature] = [.dashboard]
         if parts.crewEnabled { features.append(.crew) }
-        features += [.aws, .screensaver, .sounds]
+        if parts.awake != nil { features.append(.awake) }
+        features += [.cleanUp, .aws, .screensaver, .sounds]
         return features
     }
 
@@ -236,6 +242,8 @@ struct AppShellView: View {
     @ViewBuilder
     private var content: some View {
         switch router.place {
+        case .dashboard:
+            DashboardView(service: parts.dashboard)
         case .awake:
             if let awake = parts.awake { AwakeView(model: awake, page: router.awakePage, ask: router.ask) }
         case .cleanUp:
@@ -256,7 +264,7 @@ struct AppShellView: View {
         case .cleanUp: DiskSidebarPages.pages.map { (.cleanUp($0.0), $0.1) }
         case .crew: CrewSidebarPages.pages.map { (.crew($0.0), $0.1) }
         case .settings: SettingsSidebarPages.pages.map { (.settings($0.0), $0.1) }
-        case .aws, .screensaver, .sounds: []
+        case .dashboard, .aws, .screensaver, .sounds: []
         }
     }
 
@@ -358,7 +366,7 @@ struct AppShellView: View {
         case .cleanUp: DiskSidebarPages(page: router.cleanUpPage)
         case .crew: CrewSidebarPages(page: router.crewPage)
         case .settings: SettingsSidebarPages(tab: router.settingsTab)
-        case .aws, .screensaver, .sounds: EmptyView()
+        case .dashboard, .aws, .screensaver, .sounds: EmptyView()
         }
     }
 

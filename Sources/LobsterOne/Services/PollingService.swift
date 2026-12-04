@@ -13,6 +13,8 @@ final class PollingService: ObservableObject {
     /// Open town invites from the last count call; nil until a backend that sends them answers.
     @Published var townInvites: [TownInvite]?
     @Published var sevenDayBurn: SevenDayBurn?
+    /// Today's figures from the same poll, for the app window's Dashboard.
+    @Published var today: DashboardToday?
 
     /// Called at the start of each poll cycle so other services can piggyback.
     var onPollCycleStarted: (() -> Void)?
@@ -131,6 +133,7 @@ final class PollingService: ObservableObject {
                 let quota = status.quota
                 DebugLog.shared.log("Poll OK (status): \(realtime.tokens.total) tokens, \(quota.percentUsed)%")
                 sevenDayBurn = realtime.seven_day.map { SevenDayBurn.from($0) }
+                today = DashboardToday.from(realtime)
                 quotaState = QuotaState(
                     usedTokens: realtime.tokens.total,
                     usedRequests: quota.usedRequests,
@@ -192,6 +195,7 @@ final class PollingService: ObservableObject {
             // Both succeeded — full display
             DebugLog.shared.log("Poll OK: \(realtime.tokens.total) tokens, \(quota.percentUsed)%")
             sevenDayBurn = realtime.seven_day.map { SevenDayBurn.from($0) }
+            today = DashboardToday.from(realtime)
             quotaState = QuotaState(
                 usedTokens: realtime.tokens.total,
                 usedRequests: quota.usedRequests,
@@ -211,6 +215,7 @@ final class PollingService: ObservableObject {
             let reason = (quotaError as? APIError)?.displayMessage ?? quotaError?.localizedDescription ?? "Unknown"
             DebugLog.shared.log("Poll partial: realtime OK, quota failed (\(reason))")
             sevenDayBurn = realtime.seven_day.map { SevenDayBurn.from($0) }
+            today = DashboardToday.from(realtime)
             quotaState = QuotaState(
                 usedTokens: realtime.tokens.total,
                 usedRequests: quotaState.usedRequests,
