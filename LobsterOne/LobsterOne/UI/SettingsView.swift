@@ -1037,14 +1037,8 @@ struct SettingsView: View {
             .background(LanternPalette.cardQuiet, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
 
-            HStack {
-                Text("Garry says thanks for keeping him busy.")
-                    .font(BrandFonts.sans(13))
-                    .foregroundStyle(LanternPalette.secondary)
-                Spacer(minLength: 8)
-                DisconnectButton(title: "Quit LobsterOne") { NSApp.terminate(nil) }
-            }
-            .padding(.top, 2)
+            DisconnectButton(title: "Quit LobsterOne") { NSApp.terminate(nil) }
+                .padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, embedded ? 22 : 0)

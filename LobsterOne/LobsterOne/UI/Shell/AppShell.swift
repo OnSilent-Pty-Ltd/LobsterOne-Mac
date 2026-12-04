@@ -216,6 +216,7 @@ struct AppShellView: View {
                 // Each page fades in over the last, so moving around reads as one place changing.
                 .id(router.place)
                 .transition(.opacity)
+                .overlay(alignment: .bottomTrailing) { if collapsed { pager.padding(18) } }
         }
         .environment(\.shellPill, pill)
         // The sidebar's pill glides to the new page and the open feature unfolds, together.
@@ -243,6 +244,38 @@ struct AppShellView: View {
             CrewView(team: parts.team, calendar: parts.calendar, page: router.crewPage, ask: router.ask)
         case .settings:
             settings
+        }
+    }
+
+    // MARK: Paging, while the sidebar is folded
+
+    /// The open feature's pages, in sidebar order.
+    private var siblings: [(place: ShellPlace, title: String)] {
+        switch router.place.feature {
+        case .awake: AwakeSidebarPages.pages(lid: parts.awake?.lidAvailable ?? false).map { (.awake($0.0), $0.1) }
+        case .cleanUp: DiskSidebarPages.pages.map { (.cleanUp($0.0), $0.1) }
+        case .crew: CrewSidebarPages.pages.map { (.crew($0.0), $0.1) }
+        case .settings: SettingsSidebarPages.pages.map { (.settings($0.0), $0.1) }
+        case .aws, .screensaver, .sounds: []
+        }
+    }
+
+    /// Where the open page sits among them. Diagnostics and Logs count as About; a page with no
+    /// row of its own (a crew member's changes) has no place, and the pager hides.
+    private var position: Int? {
+        if case .settings(let tab) = router.place, tab.isUnderAbout {
+            return siblings.firstIndex { $0.place == .settings(.about) }
+        }
+        return siblings.firstIndex { $0.place == router.place }
+    }
+
+    @ViewBuilder
+    private var pager: some View {
+        let pages = siblings
+        if pages.count > 1, let index = position {
+            ShellPager(title: pages[index].title,
+                       previous: index > 0 ? { router.place = pages[index - 1].place } : nil,
+                       next: index < pages.count - 1 ? { router.place = pages[index + 1].place } : nil)
         }
     }
 
@@ -373,6 +406,59 @@ struct ShellFeatureRow: View {
     }
 }
 
+/// The page before and after, with the open page's name between, for when the sidebar is folded.
+/// ⌘[ and ⌘] do the same.
+struct ShellPager: View {
+    let title: String
+    let previous: (() -> Void)?
+    let next: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            arrow("chevron.left", "Previous page", previous).keyboardShortcut("[", modifiers: .command)
+            Text(title)
+                .font(BrandFonts.sans(12.5, weight: .semibold))
+                .foregroundStyle(LanternPalette.text)
+                .lineLimit(1)
+                .padding(.horizontal, 6)
+                .contentTransition(.opacity)
+            arrow("chevron.right", "Next page", next).keyboardShortcut("]", modifiers: .command)
+        }
+        .padding(4)
+        .background(LanternPalette.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
+    }
+
+    private func arrow(_ symbol: String, _ label: String, _ action: (() -> Void)?) -> some View {
+        ShellPagerArrow(symbol: symbol, action: action ?? {})
+            .disabled(action == nil)
+            .help(label)
+            .accessibilityLabel(label)
+    }
+}
+
+private struct ShellPagerArrow: View {
+    let symbol: String
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(LanternPalette.text)
+                .frame(width: 28, height: 28)
+                .background(hovering && enabled ? LanternPalette.rowHover : .clear, in: Circle())
+                .opacity(enabled ? 1 : 0.3)
+                .contentShape(Circle())
+        }
+        .buttonStyle(LanternPress(depth: 0.9))
+        .onHover { hovering = $0 }
+    }
+}
+
 /// A feature in the collapsed sidebar: its icon, its name as a tooltip.
 struct ShellRailButton: View {
     let title: String
@@ -455,12 +541,15 @@ struct AwakeSidebarPages: View {
     @Binding var page: AwakeView.Page
 
     var body: some View {
+        ShellPages(pages: Self.pages(lid: model.lidAvailable), page: $page)
+    }
+
+    static func pages(lid: Bool) -> [(AwakeView.Page, String)] {
         var pages: [(AwakeView.Page, String)] = [
             (.overview, "Overview"), (.sessions, "Sessions"), (.agents, "Agents"), (.timer, "Timer"), (.apps, "Apps"),
         ]
-        if model.lidAvailable { pages.append((.lid, "Lid closed")) }
-        pages += [(.limits, "Limits"), (.log, "Log")]
-        return ShellPages(pages: pages, page: $page)
+        if lid { pages.append((.lid, "Lid closed")) }
+        return pages + [(.limits, "Limits"), (.log, "Log")]
     }
 }
 
@@ -496,10 +585,13 @@ struct DiskSidebarPages: View {
     @Binding var page: DiskView.Page
 
     var body: some View {
-        var pages: [(DiskView.Page, String)] = [(.overview, "Overview"), (.worktrees, "Worktrees")]
-        pages += DiskView.kinds.map { (.items($0), DiskView.short($0)) }
-        pages += [(.automation, "Automation"), (.sharing, "Sharing"), (.history, "History")]
-        return ShellPages(pages: pages, page: $page)
+        ShellPages(pages: Self.pages, page: $page)
+    }
+
+    @MainActor static var pages: [(DiskView.Page, String)] {
+        [(.overview, "Overview"), (.worktrees, "Worktrees")]
+            + DiskView.kinds.map { (.items($0), DiskView.short($0)) }
+            + [(.automation, "Automation"), (.sharing, "Sharing"), (.history, "History")]
     }
 }
 
