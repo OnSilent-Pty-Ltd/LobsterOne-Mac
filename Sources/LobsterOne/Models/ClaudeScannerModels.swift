@@ -33,6 +33,9 @@ struct ClaudeFileState: Codable {
     var toolCalls: [ToolCallRecord] = []
     var modelUsage: [String: ModelTokenRecord] = [:]
     var filesModified: Set<String> = []
+    /// True for a file in which no line carries the file's own session id, so every line is
+    /// counted. Otherwise lines under another id are a copied history and are left out.
+    var countsEveryLine: Bool?
 }
 
 struct ToolCallRecord: Codable, Hashable {
