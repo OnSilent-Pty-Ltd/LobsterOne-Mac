@@ -32,6 +32,10 @@ struct DashboardRank: Equatable {
 
     var title: String { Self.title(metric) }
 
+    /// 0 to 1: how far up the board you stand, for the meter beside a rank. Taken from the
+    /// rounded "top N%" so the meter and the words beside it always agree.
+    var standing: Double { min(1, max(0, 1 - Double(topPercent) / 100)) }
+
     /// The board's name for the scene's headline, short enough to keep it to two lines.
     var shortTitle: String {
         switch metric {
@@ -73,6 +77,38 @@ struct DashboardRace: Equatable {
 
     var yourRank: Int?
     var rows: [Row]
+
+    /// Each row's bar as a share of the leader's value. Negative days (more lines removed than
+    /// added) draw no bar rather than a backwards one.
+    var fractions: [Double] { DashboardWeek.fractions(rows.map(\.value)) }
+
+    /// True when you are the only one on today's board.
+    var justYou: Bool { rows.count == 1 && rows[0].isYou }
+}
+
+/// The week's seven token buckets, shaped for the small chart and the streak dots.
+enum DashboardWeek {
+    /// Each value as a share of the largest, 0 to 1. All zeros (or nothing) gives all zeros.
+    static func fractions(_ values: [Double]) -> [Double] {
+        let peak = values.max() ?? 0
+        guard peak > 0 else { return values.map { _ in 0 } }
+        return values.map { min(1, max(0, $0 / peak)) }
+    }
+
+    static func fractions(_ values: [Int]) -> [Double] { fractions(values.map(Double.init)) }
+
+    /// The daily average over the days shown, as a share of the busiest day; nil when the week
+    /// is empty, so no line is drawn.
+    static func averageFraction(_ values: [Int]) -> Double? {
+        guard let peak = values.max(), peak > 0 else { return nil }
+        let average = Double(values.reduce(0, +)) / Double(values.count)
+        return average / Double(peak)
+    }
+
+    /// One dot per day: whether any tokens were used that day.
+    static func activeDays(_ burn: SevenDayBurn?) -> [Bool] {
+        (burn?.days ?? []).map { $0.tokens > 0 }
+    }
 }
 
 /// Streak and personal bests.
@@ -263,6 +299,26 @@ enum DashboardWords {
         let whole = Int(value.rounded())
         if abs(whole) >= 100_000 { return SevenDayBurn.formatTokens(abs(whole)).withSign(whole < 0) }
         return whole.formatted(.number.grouping(.automatic))
+    }
+
+    /// "1h 28m", "38m": tighter, for the big figures where the units are drawn small.
+    static func shortDuration(_ seconds: Double) -> String {
+        duration(seconds).replacingOccurrences(of: " h", with: "h").replacingOccurrences(of: " m", with: "m")
+    }
+
+    /// A figure split into its number runs and its unit runs ("$", "K", "h ", "m"), so the units
+    /// can be drawn smaller than the digits.
+    static func figureRuns(_ value: String) -> [(text: String, isNumber: Bool)] {
+        var runs: [(text: String, isNumber: Bool)] = []
+        for character in value {
+            let number = character.isNumber || ".,-\u{2212}\u{202F}".contains(character)
+            if let last = runs.last, last.isNumber == number {
+                runs[runs.count - 1].text.append(character)
+            } else {
+                runs.append((String(character), number))
+            }
+        }
+        return runs
     }
 
     static func plural(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }

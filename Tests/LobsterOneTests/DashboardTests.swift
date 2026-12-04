@@ -140,3 +140,50 @@ private func daily(entries: Int, you: Int?) -> Data {
     #expect(DashboardWords.count(-1_500_000) == "-1.5M")
     #expect(DashboardWords.duration(3600) == "1 h 0 m")
 }
+
+// MARK: Tiles
+
+@Test func rankStandingMatchesTheTopShare() {
+    #expect(abs(rank("lines_net", 2, of: 8, percentile: 0.86).standing - 0.86) < 0.0001)
+    #expect(abs(rank("prs", 2, of: 8, percentile: 0.749).standing - 0.75) < 0.0001)
+    // "Top 1%" is the floor, so the meter stops just short of full.
+    #expect(abs(rank("lines_net", 1, of: 500, percentile: 1).standing - 0.99) < 0.0001)
+    #expect(rank("lines_net", 40, of: 40, percentile: 0).standing == 0)
+}
+
+@Test func weekFractionsScaleToTheBusiestDay() {
+    #expect(DashboardWeek.fractions([0, 50, 100, 25]) == [0, 0.5, 1, 0.25])
+    #expect(DashboardWeek.fractions([0, 0, 0]) == [0, 0, 0])
+    #expect(DashboardWeek.fractions([Int]()).isEmpty)
+    #expect(DashboardWeek.averageFraction([0, 0]) == nil)
+    #expect(DashboardWeek.averageFraction([100, 50, 0, 50]) == 0.5)
+}
+
+@Test func raceBarsDrawNothingBackwards() {
+    let race = DashboardRace(yourRank: 3, rows: [
+        .init(rank: 1, name: "a", value: 2000, isYou: false), .init(rank: 2, name: "b", value: 500, isYou: false),
+        .init(rank: 3, name: "me", value: -40, isYou: true),
+    ])
+    #expect(race.fractions == [1, 0.25, 0])
+    #expect(!race.justYou)
+    #expect(DashboardRace(yourRank: 1, rows: [.init(rank: 1, name: "me", value: 4614, isYou: true)]).justYou)
+}
+
+@Test func weekDotsFollowTheTokenBuckets() {
+    let burn = SevenDayBurn.from([0, 1200, 0, 5].enumerated().map { i, tokens in
+        DailyUsage(date: "2026-12-0\(i + 1)", inputTokens: tokens, outputTokens: 0, costUsd: 0)
+    })
+    #expect(DashboardWeek.activeDays(burn) == [false, true, false, true])
+    #expect(DashboardWeek.activeDays(nil).isEmpty)
+}
+
+@Test func figuresSplitIntoNumbersAndUnits() {
+    func runs(_ s: String) -> [String] { DashboardWords.figureRuns(s).map { ($0.isNumber ? "#" : "u") + $0.text } }
+    #expect(runs("566K") == ["#566", "uK"])
+    #expect(runs("$66.80") == ["u$", "#66.80"])
+    #expect(runs("1h 28m") == ["#1", "uh ", "#28", "um"])
+    #expect(runs("4,614") == ["#4,614"])
+    #expect(runs("-1.5M") == ["#-1.5", "uM"])
+    #expect(DashboardWords.shortDuration(88 * 60) == "1h 28m")
+    #expect(DashboardWords.shortDuration(38 * 60) == "38m")
+}
