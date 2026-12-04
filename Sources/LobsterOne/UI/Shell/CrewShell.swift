@@ -43,6 +43,8 @@ struct CrewView: View {
                 .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         case .digest:
             CrewDigestView(monitor: team, close: { page = .overview })
+                // Whom the digest covers is read against the crew, so read it here too.
+                .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         case .hire:
             HireView(onChange: { Task { await team.refresh() } }, close: { page = .overview })
         case .changes(let member):

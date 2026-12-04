@@ -1,4 +1,5 @@
 import Testing
+import Foundation
 @testable import LobsterOne
 
 @Test func charterSettingsBlockIsLeftOut() {
@@ -25,4 +26,10 @@ import Testing
 
 @Test func fileWithoutSettingsBlockIsKept() {
     #expect(CrewFileView.readable("- one\n- two") == "- one\n- two")
+}
+
+@Test func digestCoversTheMembersWithASection() {
+    let digest = CrewDigest(url: URL(fileURLWithPath: "/tmp/d.md"), date: .now,
+                            text: "# Crew digest\n## In short\n- x\n## Wren\n- did\n## Decisions\n- [ ] y")
+    #expect(digest.covers(["Finn", "Wren", "Cora"]) == ["Wren"])
 }
