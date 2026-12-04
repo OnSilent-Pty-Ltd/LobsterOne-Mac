@@ -126,6 +126,8 @@ struct SettingsView: View {
     @State private var screensaverStyle = ScreensaverInstaller.chosenStyle
     @State private var screensaverSystem = ScreensaverSystemState(choice: .unknown, idleSeconds: nil)
     @State private var screensaverVersion: String?
+    /// The design the Screensaver page's slideshow is on; starts at the chosen one.
+    @State private var screensaverBrowsing = ScreensaverInstaller.chosenStyle
 
     let configService: ConfigService
     let onDisconnect: (String) -> Void
@@ -598,38 +600,21 @@ struct SettingsView: View {
 
     // MARK: Screensaver
 
-    /// One LobsterOne screensaver with four designs, so the tab answers two things apart: is it
-    /// set up (installed, chosen in macOS, when it starts), and which design shows.
+    /// One LobsterOne screensaver with four designs. The page leads with a large picture of a
+    /// design, since that is what people come to choose, and keeps the setup (installed, chosen
+    /// in macOS, when it starts) to one card. While setup needs doing, that card comes first.
     private var screensaverTab: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 18) {
             if screensaverAvailable {
-                VStack(spacing: 0) {
-                    installedStep
-                    rowDivider
-                    chosenStep
-                    rowDivider
-                    timingStep
-                    if let screensaverError {
-                        rowDivider
-                        Text(screensaverError)
-                            .font(BrandFonts.sans(12.5))
-                            .foregroundStyle(PopoverPalette.criticalText)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .lanternGroup()
-
-                section("Design") {
-                    VStack(spacing: 0) {
-                        ForEach(Array(ScreensaverStyle.allCases.enumerated()), id: \.element) { index, style in
-                            if index > 0 { rowDivider }
-                            designRow(style)
-                        }
-                    }
-                }
+                if screensaverNeedsSetup { screensaverStatus }
+                ScreensaverGallery(
+                    browsing: $screensaverBrowsing,
+                    chosen: screensaverStyle,
+                    installed: screensaverInstalled,
+                    canPreview: { if case .other = screensaverSystem.choice { return false }; return true }(),
+                    use: { choose($0, install: false) },
+                    preview: { ScreensaverInstaller.startNow() })
+                if !screensaverNeedsSetup { screensaverStatus }
             } else {
                 Text("The screensaver isn't included in this build.")
                     .font(BrandFonts.sans(13.5))
@@ -650,6 +635,8 @@ struct SettingsView: View {
     #if DEBUG
     /// Stands in for the real install and System Settings state, for offscreen renders in tests.
     static var screensaverStateOverride: (installed: Bool, version: String?, system: ScreensaverSystemState)?
+    /// The design the slideshow opens on in those renders, when not the chosen one.
+    static var screensaverBrowsingOverride: ScreensaverStyle?
     #endif
 
     private var screensaverAvailable: Bool {
@@ -663,62 +650,85 @@ struct SettingsView: View {
         screensaverInstalled && screensaverSystem.choice == .lobsterOne
     }
 
-    private var installedStep: some View {
-        Group {
-            if screensaverInstalled {
-                let version = screensaverVersion.map { "Version \($0). " } ?? ""
-                checklistStep(.done, title: "Installed", detail: "\(version)Updates with the app.") {
-                    DisconnectButton(title: "Remove") {
-                        run { try ScreensaverInstaller.remove() }
-                    }
-                    .accessibilityLabel("Remove the screensaver")
-                }
-            } else {
-                checklistStep(.todo(1), title: "Not installed", detail: "Takes a few seconds.") {
-                    PillButton(title: "Install with \(screensaverStyle.title)", prominent: true) { install() }
-                        .accessibilityLabel("Install the screensaver with the \(screensaverStyle.title) design")
-                }
-            }
-        }
+    /// Not installed, or macOS is known to show another screensaver: the fix leads the page.
+    private var screensaverNeedsSetup: Bool {
+        if case .other = screensaverSystem.choice { return true }
+        return !screensaverInstalled
     }
 
+    /// Setup in one card: a single line when all is well, a second with the fix when macOS
+    /// shows something else, and the install step before there is anything to show.
+    private var screensaverStatus: some View {
+        VStack(spacing: 0) {
+            if !screensaverInstalled {
+                checklistStep(.todo(1), title: "Not installed",
+                              detail: "Installs with \(screensaverStyle.title). Takes a few seconds.") {
+                    LanternButton(title: "Install", primary: true) { install() }
+                        .accessibilityLabel("Install the screensaver with the \(screensaverStyle.title) design")
+                }
+            } else if screensaverActive {
+                checklistStep(.done, title: "LobsterOne is your screensaver", detail: installedDetail) {
+                    LanternActions {
+                        settingsButton
+                        removeButton
+                    }
+                }
+            } else {
+                checklistStep(.done, title: "Installed", detail: installedDetail) {
+                    LanternActions { removeButton }
+                }
+                rowDivider
+                chosenStep
+            }
+            if let screensaverError {
+                rowDivider
+                Text(screensaverError)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.criticalText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .lanternGroup()
+    }
+
+    /// "Version 2026.11.18 · Starts after 5 minutes idle", with the fix when it never starts.
+    private var installedDetail: String {
+        let idle = screensaverSystem.idleSeconds
+        var parts: [String] = []
+        if let screensaverVersion { parts.append("Version \(screensaverVersion)") }
+        parts.append(ScreensaverSystemState.timingTitle(idle))
+        let line = parts.joined(separator: " \u{00B7} ")
+        return idle == 0 ? line + ". Set a time in System Settings, Lock Screen." : line
+    }
+
+    private var settingsButton: some View {
+        LanternButton(title: "Open System Settings") { ScreensaverInstaller.openScreenSaverSettings() }
+            .accessibilityLabel("Open Screen Saver in System Settings")
+    }
+
+    private var removeButton: some View {
+        LanternButton(title: "Remove") { run { try ScreensaverInstaller.remove() } }
+            .accessibilityLabel("Remove the screensaver")
+    }
+
+    /// Installed, but macOS shows another screensaver (or can't say which).
     private var chosenStep: some View {
         let mark: StepMark
         let title: String
-        let detail: String?
+        let detail: String
         let pickIt = "Pick LobsterOne at the bottom of the list, under Other."
         switch screensaverSystem.choice {
-        case .lobsterOne where screensaverInstalled:
-            (mark, title, detail) = (.done, "LobsterOne is your screensaver", nil)
-        case .unknown:
-            (mark, title, detail) = (.neutral, "Check that LobsterOne is chosen in System Settings", pickIt)
         case .other(let name):
             (mark, title, detail) = (.todo(2), "Not your screensaver yet", "macOS is using \(name ?? "another screensaver"). \(pickIt)")
-        case .lobsterOne:
-            // Still chosen in macOS after a remove: it has nothing to show until it's back.
-            (mark, title, detail) = (.todo(2), "Not your screensaver yet", "Install it, then \(pickIt.prefix(1).lowercased() + pickIt.dropFirst())")
+        default:
+            (mark, title, detail) = (.neutral, "Check that LobsterOne is chosen in System Settings", pickIt)
         }
-        return checklistStep(mark, title: title, detail: detail, dimmed: !screensaverInstalled) {
-            if !screensaverActive {
-                PillButton(title: "Open System Settings", prominent: screensaverInstalled) {
-                    ScreensaverInstaller.openScreenSaverSettings()
-                }
-                .disabled(!screensaverInstalled)
+        return checklistStep(mark, title: title, detail: detail) {
+            LanternButton(title: "Open System Settings", primary: true) { ScreensaverInstaller.openScreenSaverSettings() }
                 .accessibilityLabel("Open Screen Saver in System Settings")
-            }
-        }
-    }
-
-    private var timingStep: some View {
-        let idle = screensaverSystem.idleSeconds
-        let timeSet = (idle ?? 0) > 0
-        return checklistStep(timeSet && screensaverActive ? .done : .neutral,
-                             title: ScreensaverSystemState.timingTitle(idle),
-                             detail: idle == 0 ? "Set a time in System Settings, Lock Screen." : "Set in System Settings, Lock Screen.",
-                             dimmed: !screensaverInstalled) {
-            PillButton(title: "Preview now", prominent: false) { ScreensaverInstaller.startNow() }
-                .disabled(!screensaverInstalled)
-                .accessibilityLabel("Start the screensaver now")
         }
     }
 
@@ -775,67 +785,6 @@ struct SettingsView: View {
         .accessibilityHidden(true)
     }
 
-    /// One design: a radio, a still of it, one sentence, and either "Showing" or a way to show it.
-    private func designRow(_ style: ScreensaverStyle) -> some View {
-        let chosen = style == screensaverStyle
-        let showing = chosen && screensaverInstalled
-        return HStack(spacing: 14) {
-            ZStack {
-                if chosen {
-                    Circle().strokeBorder(PopoverPalette.brand, lineWidth: 5)
-                } else {
-                    Circle().fill(PopoverPalette.background)
-                    Circle().strokeBorder(PopoverPalette.lineStrong, lineWidth: 1.5)
-                }
-            }
-            .frame(width: 18, height: 18)
-            .accessibilityHidden(true)
-
-            Group {
-                if let image = ScreensaverInstaller.previewImage(style) {
-                    Image(nsImage: image).resizable().aspectRatio(16 / 9, contentMode: .fill)
-                } else {
-                    Rectangle().fill(PopoverPalette.background)
-                }
-            }
-            .frame(width: 128, height: 72)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11)
-                    .strokeBorder(chosen ? PopoverPalette.brand : .clear, lineWidth: 2)
-                    .padding(-4))
-            .padding(.vertical, 4)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(style.title)
-                        .font(BrandFonts.sans(14.5, weight: .semibold))
-                    if showing { Chip(text: "Showing") }
-                }
-                Text(style.summary)
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(style.title)\(showing ? ", showing" : ""). \(style.summary)")
-            .accessibilityAddTraits(chosen ? .isSelected : [])
-
-            // Before install, picking a row only chooses the design; the Install step above
-            // installs with it, so the rows don't repeat four identical install buttons.
-            if screensaverInstalled && !chosen {
-                PillButton(title: "Show this design", prominent: false) { choose(style, install: false) }
-                    .accessibilityLabel("Show \(style.title)")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .contentShape(Rectangle())
-        .onTapGesture { if !chosen { choose(style, install: false) } }
-    }
-
     private func choose(_ style: ScreensaverStyle, install: Bool) {
         screensaverStyle = style
         onScreensaverStyleChanged(style)
@@ -865,6 +814,7 @@ struct SettingsView: View {
             screensaverInstalled = override.installed
             screensaverSystem = override.system
             screensaverVersion = override.version
+            if let browsing = Self.screensaverBrowsingOverride { screensaverBrowsing = browsing }
             return
         }
         #endif
