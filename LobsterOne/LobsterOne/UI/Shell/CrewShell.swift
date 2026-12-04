@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// Crew's pages in the app window. `changes` is what a crew member changed in their charter,
-/// opened from the menu bar or from Agents; it has no row of its own in the sidebar.
+/// opened from the menu bar or from Agents; it has no row of its own in the sidebar. Nor has `file`,
+/// a member's ledger, charter or notebook, read in place.
 enum CrewPage: Hashable {
     case overview, calendar, digest, hire
     case changes(String)
+    case file(String, CrewFileKind)
 }
 
 struct CrewSidebarPages: View {
@@ -52,6 +54,11 @@ struct CrewView: View {
                 keep: { Task { await team.acceptCharter(member); await team.markSeen(member) }; page = .overview },
                 restore: { Task { await team.restoreCharter(member); await team.markSeen(member) }; page = .overview },
                 done: { Task { await team.markSeen(member) }; page = .overview })
+        case .file(let name, let kind):
+            let member = team.snapshot?.members.first { $0.name == name }
+            CrewFileView(name: member?.displayName ?? TeamScanner.title(name), face: member?.persona?.face,
+                         kind: kind, url: member.flatMap { kind.url(for: $0) }, close: { page = .overview })
+                .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         }
     }
 

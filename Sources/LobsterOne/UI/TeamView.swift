@@ -94,6 +94,7 @@ struct TeamView: View {
                                   isExpanded: expandedID == member.id,
                                   toggle: { toggle(member.id) },
                                   open: { perform(.openURL($0)) },
+                                  read: { perform(.open(.crew(.file(member.name, $0)))) },
                                   locate: { TeamFormat.locate($0, near: projectFolders) },
                                   openSource: { perform(.openSource($0)) },
                                   seeChanges: { perform(.crewChanges(member.name)) },
@@ -158,7 +159,7 @@ struct TeamView: View {
                     VStack(alignment: .trailing, spacing: 2) {
                         if decisions > 0 {
                             let meaning = decisions == 1 ? "1 decision waiting" : "\(decisions) decisions waiting"
-                            TeamPill(text: "\(decisions)", tone: .brand)
+                            TeamPill(text: "\(decisions) to decide", tone: .brand)
                                 .help(meaning)
                                 .accessibilityLabel(meaning)
                         }
@@ -186,6 +187,8 @@ struct TeamView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(monitor.isPreparingDigest
                          ? "Aurelia is reading the notebooks\u{2026}"
+                         : decisions == 1 ? "Her last digest has 1 decision waiting for you."
+                         : decisions > 1 ? "Her last digest has \(decisions) decisions waiting for you."
                          : "Once asked, she reads every charter, notebook and ledger and tells you what needs your eye.")
                         .font(BrandFonts.sans(13))
                         .fixedSize(horizontal: false, vertical: true)
@@ -474,6 +477,8 @@ struct TeamMemberRow: View {
     let isExpanded: Bool
     let toggle: () -> Void
     let open: (URL) -> Void
+    /// Opens one of the member's files in the app window.
+    let read: (CrewFileKind) -> Void
     /// The file a finding is about, when it can be found on disk.
     var locate: (CrewFinding) -> URL? = { _ in nil }
     /// Opens a finding's file in an editor.
@@ -631,13 +636,13 @@ struct TeamMemberRow: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
                 if FileManager.default.fileExists(atPath: ledger.path) {
-                    Button("Ledger") { open(ledger) }
+                    Button("Ledger") { read(.ledger) }
                         .help(TeamFormat.homePath(ledger))
                 }
-                Button("Charter") { open(member.charterURL) }
+                Button("Charter") { read(.charter) }
                     .help(TeamFormat.homePath(member.charterURL))
                 if let notebook = member.notebook {
-                    Button("Notebook") { open(notebook.url) }
+                    Button("Notebook") { read(.notebook) }
                         .help(TeamFormat.homePath(notebook.url))
                 }
                 Spacer(minLength: 0)
@@ -682,7 +687,7 @@ extension TeamMemberRow {
                 .font(BrandFonts.sans(12.5))
                 .fixedSize(horizontal: false, vertical: true)
             if warning, let notebook = member.notebook {
-                Button("Open the notebook") { open(notebook.url) }
+                Button("Open the notebook") { read(.notebook) }
                     .buttonStyle(.plain).font(BrandFonts.sans(12.5, weight: .semibold)).underline()
             } else if !warning {
                 Button("See what changed") { seeChanges() }
