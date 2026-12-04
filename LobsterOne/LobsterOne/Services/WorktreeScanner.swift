@@ -1,6 +1,7 @@
 import Foundation
 
-/// A checkout an agent worked in, under a repository's `.claude/worktrees`.
+/// A checkout an agent worked in: under a repository's `.claude/worktrees`, or where another tool
+/// that runs agents keeps the ones it makes.
 nonisolated struct Worktree: Identifiable, Equatable, Sendable {
     enum State: Equatable, Sendable {
         /// Clean, and everything on its branch is already in the main branch.
@@ -32,6 +33,8 @@ nonisolated struct Worktree: Identifiable, Equatable, Sendable {
     var dependencies: [String] = []
     /// On disk, once measured.
     var bytes: Int?
+    /// The tool that made it and keeps its own record of it ("Paseo", "Orca"); nil for Claude Code's.
+    var tool: String?
 
     /// Removing it loses nothing: no file outside a commit, and the branch stays.
     var canRemove: Bool { state == .merged || state == .unmerged }
@@ -71,17 +74,26 @@ nonisolated struct WorktreeSnapshot: Equatable, Sendable {
 ///
 /// - Repositories: the folders Claude Code sessions ran in, from the `cwd` in `projects/*/*.jsonl`.
 ///   The disk is not searched.
-/// - Worktrees: the folders in each repository's `.claude/worktrees`, matched to git by their `.git` file.
+/// - Worktrees: the folders in each repository's `.claude/worktrees`, matched to git by their `.git` file,
+///   and the worktrees git lists for it that sit in another tool's folder (`toolFolders`). A worktree
+///   anywhere else is the person's own and is not listed.
 /// - State: `git status`, then whether the branch adds anything to the main branch as last fetched.
 nonisolated enum WorktreeScanner {
     static let folder = ".claude/worktrees"
+
+    /// Where other tools keep the worktrees they make, to the tool's name. These are their defaults;
+    /// a tool set up to keep them elsewhere is not followed.
+    static func toolFolders(home: String = NSHomeDirectory()) -> [String: String] {
+        [home + "/.paseo/worktrees": "Paseo", home + "/orca/workspaces": "Orca"]
+    }
     /// Untracked folders by these names are installs, not work.
     static let dependencyFolders: Set<String> = ["node_modules", ".venv", "venv"]
     /// A worktree counts as in use for this long after a session last wrote from it.
     static let inUseWindow: TimeInterval = 3600
 
     static func scan(claudeDirectory: URL = TeamScanner.defaultClaudeDirectory, now: Date = Date(),
-                     git: WorktreeGit? = WorktreeGit.find(), access: DiskAccess = .standard()) -> WorktreeSnapshot {
+                     git: WorktreeGit? = WorktreeGit.find(), access: DiskAccess = .standard(),
+                     tools: [String: String] = toolFolders()) -> WorktreeSnapshot {
         let sessions = sessions(projects: claudeDirectory.appendingPathComponent("projects"), now: now)
         // Session folders are only compared as text here; a guarded one is not touched before the person agrees.
         var guarded: [String] = []
@@ -89,8 +101,8 @@ nonisolated enum WorktreeScanner {
             if let root = access.root(of: folder), !guarded.contains(root) { guarded.append(root) }
         }
         let blocked = access.allowed ? guarded.filter { DiskAccess.isBlocked($0) } : []
-        let repositories = repositories(for: sessions.keys, access: access).compactMap { root -> WorktreeSnapshot.Repository? in
-            let trees = worktrees(in: root, sessions: sessions, now: now, git: git)
+        let repositories = repositories(for: sessions.keys, access: access, tools: tools).compactMap { root -> WorktreeSnapshot.Repository? in
+            let trees = worktrees(in: root, sessions: sessions, now: now, git: git, tools: tools)
             return trees.isEmpty ? nil : WorktreeSnapshot.Repository(root: root, trees: trees, shareable: WorktreeSharing.candidates(in: root),
                                                                      shared: WorktreeSharing.shared(in: root))
         }
@@ -152,12 +164,18 @@ nonisolated enum WorktreeScanner {
 
     // MARK: - Repositories
 
-    /// The folders with a `.claude/worktrees` among: each session folder, the folders above it, and
-    /// the ones directly inside it (for a folder that holds several repositories). A folder `access`
-    /// does not let through is neither listed nor asked about.
-    static func repositories(for folders: some Sequence<String>, access: DiskAccess = .open, fileManager: FileManager = .default) -> [String] {
+    /// The folders with a `.claude/worktrees`, or with a worktree in another tool's folder, among:
+    /// each session folder, the folders above it, the ones directly inside it (for a folder that
+    /// holds several repositories), and the repository of a session that ran in another tool's
+    /// worktree. A folder `access` does not let through is neither listed nor asked about.
+    static func repositories(for folders: some Sequence<String>, access: DiskAccess = .open, tools: [String: String] = [:],
+                             fileManager: FileManager = .default) -> [String] {
         var candidates: Set<String> = []
         for folder in folders {
+            if tool(for: folder, in: tools) != nil {
+                if let root = repository(ofWorktree: folder, fileManager: fileManager) { candidates.insert(root) }
+                continue
+            }
             if let range = folder.range(of: "/\(Self.folder)/") {
                 candidates.insert(String(folder[..<range.lowerBound]))
                 continue
@@ -172,21 +190,69 @@ nonisolated enum WorktreeScanner {
                 candidates.insert(folder + "/" + child)
             }
         }
-        return candidates.filter { access.mayRead($0) && isDirectory($0 + "/" + Self.folder, fileManager) }.sorted()
+        return candidates.filter {
+            access.mayRead($0) && (isDirectory($0 + "/" + Self.folder, fileManager) || !toolWorktrees(of: $0, tools: tools, fileManager).isEmpty)
+        }.sorted()
+    }
+
+    /// The tool whose folder the path is inside, if any. Compared as text: the path itself is not
+    /// touched, since it can be in a folder the person has not agreed to yet.
+    static func tool(for path: String, in tools: [String: String] = toolFolders()) -> String? {
+        let path = URL(fileURLWithPath: path).standardizedFileURL.path
+        return tools.first { path.hasPrefix($0.key + "/") || path.hasPrefix(resolved($0.key) + "/") }?.value
+    }
+
+    /// The repository a folder is a linked worktree of, from the `.git` file in it or above it.
+    /// nil in a main checkout, in a submodule, and outside git.
+    static func repository(ofWorktree path: String, fileManager: FileManager = .default) -> String? {
+        var url = URL(fileURLWithPath: path)
+        while url.path != "/" {
+            if fileManager.fileExists(atPath: url.path + "/.git") {
+                guard let link = gitdir(in: url.path, fileManager),
+                      let range = link.range(of: "/.git/worktrees/", options: .backwards) else { return nil }
+                return URL(fileURLWithPath: String(link[..<range.lowerBound])).standardizedFileURL.path
+            }
+            url.deleteLastPathComponent()
+        }
+        return nil
+    }
+
+    /// The repository a session folder belongs to when that folder is a worktree: by Claude Code's
+    /// layout, or from git for a worktree in another tool's folder. nil when it is not one, and
+    /// for another tool's worktree that is gone.
+    static func repository(ofSession folder: String, tools: [String: String] = toolFolders()) -> String? {
+        if let range = folder.range(of: "/\(Self.folder)/") { return String(folder[..<range.lowerBound]) }
+        return tool(for: folder, in: tools) == nil ? nil : repository(ofWorktree: folder)
+    }
+
+    /// The worktrees git lists for the repository that sit in another tool's folder, to the tool's name.
+    static func toolWorktrees(of root: String, tools: [String: String], _ fileManager: FileManager = .default) -> [String: String] {
+        guard !tools.isEmpty else { return [:] }
+        let records = root + "/.git/worktrees"
+        var found: [String: String] = [:]
+        for name in (try? fileManager.contentsOfDirectory(atPath: records)) ?? [] {
+            // Each record names the worktree's `.git` file.
+            guard let text = try? String(contentsOfFile: records + "/" + name + "/gitdir", encoding: .utf8),
+                  let line = text.split(whereSeparator: \.isNewline).first, line.hasPrefix("/") else { continue }
+            let path = URL(fileURLWithPath: String(line)).deletingLastPathComponent().standardizedFileURL.path
+            if let tool = tool(for: path, in: tools), isDirectory(path, fileManager) { found[path] = tool }
+        }
+        return found
     }
 
     // MARK: - Worktrees
 
     static func worktrees(in root: String, sessions: [String: Date], now: Date, git: WorktreeGit?,
-                          fileManager: FileManager = .default) -> [Worktree] {
+                          tools: [String: String] = [:], fileManager: FileManager = .default) -> [Worktree] {
         let folder = root + "/" + Self.folder
         let names = ((try? fileManager.contentsOfDirectory(atPath: folder)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
-        let paths = names.map { folder + "/" + $0 }.filter { isDirectory($0, fileManager) }
+        let made = toolWorktrees(of: root, tools: tools, fileManager)
+        let paths = names.map { folder + "/" + $0 }.filter { isDirectory($0, fileManager) } + made.keys.sorted()
         guard !paths.isEmpty else { return [] }
         // One answer for the repository: its worktrees share its config and its main branch.
         let refusal = git.map { $0.refusal(in: root) } ?? "Git was not found on this Mac."
         let base = refusal == nil ? git.flatMap { mainBranch(in: root, git: $0) } : nil
-        return paths.map { classify($0, repository: root, base: base, refusal: refusal, sessions: sessions, now: now, git: git) }
+        return paths.map { classify($0, repository: root, base: base, refusal: refusal, sessions: sessions, now: now, git: git, tool: made[$0]) }
     }
 
     /// One worktree's state now. Also run again just before a removal.
@@ -198,19 +264,19 @@ nonisolated enum WorktreeScanner {
     }
 
     private static func classify(_ path: String, repository root: String, base: String?, refusal: String?,
-                                 sessions: [String: Date], now: Date, git: WorktreeGit?,
+                                 sessions: [String: Date], now: Date, git: WorktreeGit?, tool: String? = nil,
                                  fileManager: FileManager = .default) -> Worktree {
         let lastSession = sessions.filter { $0.key == path || $0.key.hasPrefix(path + "/") }.values.max()
         guard let link = gitFolder(of: path, repository: root, fileManager) else {
             return Worktree(path: path, repository: root, branch: nil, state: .orphaned,
-                            lastUsed: [modified(path, fileManager), lastSession].compactMap { $0 }.max())
+                            lastUsed: [modified(path, fileManager), lastSession].compactMap { $0 }.max(), tool: tool)
         }
         let head = (try? String(contentsOfFile: link + "/HEAD", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let branch = head.flatMap { $0.hasPrefix("ref: refs/heads/") ? String($0.dropFirst("ref: refs/heads/".count)) : nil }
         let lastUsed = [modified(path, fileManager), modified(link + "/index", fileManager), modified(link + "/HEAD", fileManager), lastSession]
             .compactMap { $0 }.max()
         func tree(_ state: Worktree.State, dependencies: [String] = []) -> Worktree {
-            Worktree(path: path, repository: root, branch: branch, state: state, lastUsed: lastUsed, dependencies: dependencies)
+            Worktree(path: path, repository: root, branch: branch, state: state, lastUsed: lastUsed, dependencies: dependencies, tool: tool)
         }
 
         let busy = lastSession.map { now.timeIntervalSince($0) < inUseWindow } ?? false
@@ -259,15 +325,20 @@ nonisolated enum WorktreeScanner {
     /// The worktree's own folder inside the repository's `.git/worktrees`, read from its `.git` file.
     /// nil unless that file is a plain file pointing into this repository.
     static func gitFolder(of path: String, repository root: String, _ fileManager: FileManager = .default) -> String? {
+        guard let link = gitdir(in: path, fileManager).map(resolved),
+              link.hasPrefix(resolved(root + "/.git/worktrees") + "/"), isDirectory(link, fileManager),
+              fileManager.fileExists(atPath: link + "/HEAD") else { return nil }
+        return link
+    }
+
+    /// Where a folder's `.git` file points, as a full path. nil unless `.git` is a plain file that says.
+    private static func gitdir(in path: String, _ fileManager: FileManager) -> String? {
         let file = path + "/.git"
         guard (try? fileManager.attributesOfItem(atPath: file)[.type] as? FileAttributeType) == .typeRegular,
               let text = try? String(contentsOfFile: file, encoding: .utf8),
               let line = text.split(whereSeparator: \.isNewline).first, line.hasPrefix("gitdir: ") else { return nil }
         let target = String(line.dropFirst("gitdir: ".count)).trimmingCharacters(in: .whitespaces)
-        let link = resolved(target.hasPrefix("/") ? target : path + "/" + target)
-        guard link.hasPrefix(resolved(root + "/.git/worktrees") + "/"), isDirectory(link, fileManager),
-              fileManager.fileExists(atPath: link + "/HEAD") else { return nil }
-        return link
+        return target.hasPrefix("/") ? target : path + "/" + target
     }
 
     /// The commit the remote's default branch was at when last fetched; a local `main` or `master`

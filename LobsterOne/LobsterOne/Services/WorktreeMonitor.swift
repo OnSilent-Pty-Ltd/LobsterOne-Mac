@@ -8,9 +8,10 @@ final class WorktreeMonitor: ObservableObject {
     /// The popover opening does not start a scan more often than this.
     static let minimumInterval: TimeInterval = 600
 
-    /// The merged worktrees nobody has touched for `days`.
+    /// The merged worktrees nobody has touched for `days`. Another tool's are left to the person:
+    /// that tool keeps its own record of them, and would find one gone.
     nonisolated static func dueForAutoRemoval(_ snapshot: WorktreeSnapshot, days: Int, now: Date) -> [Worktree] {
-        snapshot.merged.filter { DiskAutoClean.isDue($0.lastUsed, days: days, now: now) }
+        snapshot.merged.filter { $0.tool == nil && DiskAutoClean.isDue($0.lastUsed, days: days, now: now) }
     }
 
     /// What a removal came to.

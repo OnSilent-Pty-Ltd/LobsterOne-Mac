@@ -80,7 +80,7 @@ final class ClaudeSessionScanner: ObservableObject {
     /// Clear the scan cache and immediately re-scan all session files.
     /// The next upload will re-import everything, recalculating cost estimates.
     func forceRescan() async {
-        cache = ClaudeScannerCache()
+        cache = ClaudeScannerCache(worktreeProjects: cache.worktreeProjects)
         saveCache()
         await scan()
     }
@@ -120,14 +120,21 @@ final class ClaudeSessionScanner: ObservableObject {
                 continue
             }
 
-            let projectName = Self.projectName(from: projectDir.lastPathComponent, username: username)
-
             // Find JSONL files in the project directory
             guard let jsonlFiles = try? fm.contentsOfDirectory(
                 at: projectDir,
                 includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
                 options: [.skipsHiddenFiles]
             ) else { continue }
+
+            // A session in a worktree counts toward its repository's project.
+            let dirName = projectDir.lastPathComponent
+            if cache.worktreeProjects?[dirName] == nil,
+               let repository = Self.toolWorktreeRepository(dirName: dirName, transcripts: jsonlFiles) {
+                cache.worktreeProjects = (cache.worktreeProjects ?? [:]).merging([dirName: repository]) { $1 }
+            }
+            let projectName = Self.projectName(
+                from: cache.worktreeProjects?[dirName] ?? Self.repositoryDirName(from: dirName), username: username)
 
             for jsonlFile in jsonlFiles where jsonlFile.pathExtension == "jsonl" {
                 let key = jsonlFile.path
@@ -373,6 +380,35 @@ final class ClaudeSessionScanner: ObservableObject {
     }
 
     // MARK: - Project Name Extraction
+
+    /// Claude Code names a project folder after the path sessions started in, with every character
+    /// that is not a letter or a digit turned into a dash.
+    nonisolated static func dirName(for path: String) -> String {
+        String(path.unicodeScalars.map { ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) ? Character($0) : "-" })
+    }
+
+    /// The project folder name of the repository, for a folder named after one of Claude Code's own
+    /// worktrees in it; any other name as it is.
+    nonisolated static func repositoryDirName(from dirName: String) -> String {
+        guard let range = dirName.range(of: Self.dirName(for: "/" + WorktreeScanner.folder + "/")), range.lowerBound > dirName.startIndex else {
+            return dirName
+        }
+        return String(dirName[..<range.lowerBound])
+    }
+
+    /// The project folder name of the repository, for a folder named after a worktree in another
+    /// tool's folder. Asks git, so nil once that checkout is gone; nil for every other folder,
+    /// without reading anything.
+    nonisolated static func toolWorktreeRepository(dirName: String, transcripts: [URL],
+                                                   tools: [String: String] = WorktreeScanner.toolFolders()) -> String? {
+        guard tools.keys.contains(where: { dirName.hasPrefix(Self.dirName(for: $0 + "/")) }),
+              let transcript = transcripts.first(where: { $0.pathExtension == "jsonl" }),
+              let cwd = WorktreeScanner.workingFolders(in: transcript, fromEnd: false).first,
+              let repository = WorktreeScanner.repository(ofSession: cwd, tools: tools) else { return nil }
+        // Git may have written the path through a link (`/tmp`); Claude Code names folders by the real one.
+        // A guarded folder is not touched to find out.
+        return Self.dirName(for: DiskAccess.standard().mayRead(repository) ? WorktreeScanner.resolved(repository) : repository)
+    }
 
     nonisolated static func projectName(from dirName: String, username: String?) -> String {
         var name = dirName

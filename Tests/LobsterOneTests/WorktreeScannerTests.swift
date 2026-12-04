@@ -51,6 +51,16 @@ private final class FakeRepository {
         return path
     }
 
+    /// The folder the repository sits in; it goes with the repository.
+    var base: String { URL(fileURLWithPath: root).deletingLastPathComponent().path }
+
+    /// A worktree on a new branch of the same name, in a folder outside the repository; returns its path.
+    func worktree(_ name: String, in folder: String) throws -> String {
+        try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try run("worktree", "add", "-q", "\(folder)/\(name)", "-b", name)
+        return "\(folder)/\(name)"
+    }
+
     func state(_ path: String, sessions: [String: Date] = [:], now: Date = Date()) -> Worktree {
         WorktreeScanner.classify(path, repository: root, sessions: sessions, now: now, git: git)
     }
@@ -313,6 +323,78 @@ private final class FakeRepository {
         let snapshot = WorktreeSnapshot(scannedAt: now, repositories: [.init(root: "/repo", trees: trees)])
         #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, days: 7, now: now).map(\.name) == ["old-merged"])
         #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, days: 30, now: now).isEmpty)
+    }
+}
+
+/// Worktrees another tool made, kept in that tool's folder outside the repository.
+@Suite struct ToolWorktreeTests {
+    @Test func aWorktreeInAToolsFolderIsListedUnderItsRepository() throws {
+        let repo = try FakeRepository()
+        let tools = [repo.base + "/paseo": "Paseo"]
+        let made = try repo.worktree("task", in: repo.base + "/paseo/x1")
+        let own = try repo.worktree("by-hand", in: repo.base + "/elsewhere")
+        #expect(WorktreeScanner.repository(ofWorktree: made + "/src") == repo.root)
+        #expect(WorktreeScanner.repository(ofWorktree: repo.root) == nil)
+        // A session that ran only in the tool's worktree still leads to the repository; the person's own does not.
+        #expect(WorktreeScanner.repositories(for: [made], tools: tools) == [repo.root])
+        #expect(WorktreeScanner.repositories(for: [own], tools: tools).isEmpty)
+        #expect(WorktreeScanner.repositories(for: [made]).isEmpty)
+
+        let trees = WorktreeScanner.worktrees(in: repo.root, sessions: [:], now: Date(), git: repo.git, tools: tools)
+        #expect(trees.map(\.path) == [made])
+        #expect(trees.first?.tool == "Paseo")
+        #expect(trees.first?.repository == repo.root)
+        #expect(trees.first?.state == .merged)
+        #expect(repo.state(try repo.worktree("claude")).tool == nil)
+    }
+
+    @Test func aToolsWorktreeGoesWhenAskedAndNeverByItself() throws {
+        let repo = try FakeRepository()
+        let tools = [repo.base + "/orca": "Orca"]
+        let claude = URL(fileURLWithPath: repo.root + "/no-claude")
+        let made = try repo.worktree("task", in: repo.base + "/orca/app")
+        let own = try repo.worktree("by-hand", in: repo.base + "/elsewhere")
+        let tree = try #require(WorktreeScanner.worktrees(in: repo.root, sessions: [:], now: Date(), git: repo.git, tools: tools).first)
+
+        let now = Date()
+        let old = Worktree(path: made, repository: repo.root, branch: "task", state: .merged, lastUsed: now.addingTimeInterval(-30 * 86_400), tool: "Orca")
+        let snapshot = WorktreeSnapshot(scannedAt: now, repositories: [.init(root: repo.root, trees: [old])])
+        #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, days: 7, now: now).isEmpty)
+
+        // A worktree outside every tool's folder is the person's, whatever the caller says about it.
+        var claimed = repo.state(own)
+        claimed.tool = "Orca"
+        #expect(throws: WorktreeRemover.Failure.notAWorktree) {
+            try WorktreeRemover.remove(claimed, claudeDirectory: claude, git: repo.git, tools: tools)
+        }
+        #expect(FileManager.default.fileExists(atPath: own))
+
+        try WorktreeRemover.remove(tree, claudeDirectory: claude, git: repo.git, tools: tools)
+        #expect(!FileManager.default.fileExists(atPath: made))
+        #expect(try repo.run("rev-parse", "--verify", "-q", "task").isEmpty == false)
+    }
+
+    @Test func aSessionInAWorktreeCountsTowardItsRepository() throws {
+        #expect(ClaudeSessionScanner.dirName(for: "/Users/me/.paseo/worktrees/a1/fix") == "-Users-me--paseo-worktrees-a1-fix")
+        #expect(ClaudeSessionScanner.repositoryDirName(from: "-Users-me-code-app--claude-worktrees-fix") == "-Users-me-code-app")
+        #expect(ClaudeSessionScanner.repositoryDirName(from: "-Users-me-code-app") == "-Users-me-code-app")
+
+        let repo = try FakeRepository()
+        let tools = [repo.base + "/paseo": "Paseo"]
+        let made = try repo.worktree("task", in: repo.base + "/paseo/x1")
+        let transcript = URL(fileURLWithPath: repo.base + "/s.jsonl")
+        try #"{"type":"user","cwd":"\#(made)"}"#.write(to: transcript, atomically: true, encoding: .utf8)
+        let folder = ClaudeSessionScanner.dirName(for: made)
+        #expect(ClaudeSessionScanner.toolWorktreeRepository(dirName: folder, transcripts: [transcript], tools: tools)
+                == ClaudeSessionScanner.dirName(for: repo.root))
+        // A folder that is not in a tool's folder is not looked into.
+        #expect(ClaudeSessionScanner.toolWorktreeRepository(dirName: ClaudeSessionScanner.dirName(for: repo.root), transcripts: [transcript], tools: tools) == nil)
+        #expect(TeamScanner.projectName(cwd: made, tools: tools) == "app")
+
+        // Once the checkout is gone git cannot say, and the name stays the worktree's.
+        try repo.run("worktree", "remove", made)
+        #expect(ClaudeSessionScanner.toolWorktreeRepository(dirName: folder, transcripts: [transcript], tools: tools) == nil)
+        #expect(TeamScanner.projectName(cwd: made, tools: tools) == "task")
     }
 }
 
