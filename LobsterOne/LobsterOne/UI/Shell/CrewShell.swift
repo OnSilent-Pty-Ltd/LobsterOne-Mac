@@ -14,7 +14,7 @@ struct CrewSidebarPages: View {
         ShellPages(pages: Self.pages, page: $page)
     }
 
-    static let pages: [(CrewPage, String)] = [(.overview, "Today"), (.calendar, "Calendar"), (.digest, "Digest"), (.hire, "Hire")]
+    static let pages: [(CrewPage, String)] = [(.overview, "Today"), (.hire, "Hire"), (.calendar, "Calendar"), (.digest, "Digest")]
 }
 
 /// Crew's pages: today's jobs as a scene first, then the calendar, the digest and hiring.

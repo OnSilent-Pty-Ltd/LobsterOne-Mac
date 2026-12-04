@@ -284,16 +284,21 @@ struct AwakeDonePicture: View {
     let quietMinutes: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            AwakeTimeline(tokens: Self.burst(0.02...0.13) + Self.burst(0.34...0.42) + [0.58], silence: 0.14...0.33,
-                          silenceNote: "40 min of tests, no tokens", turnEnds: 0.44, restart: 0.58, sleeps: 0.84,
+        VStack(alignment: .leading, spacing: 12) {
+            AwakeTimeline(tokens: Self.burst(0.03...0.13) + Self.burst(0.33...0.41), silence: 0.15...0.31,
+                          silenceNote: "40 min of tests, no tokens", turnEnds: 0.44, restart: 0.58, sleeps: 0.86,
                           quietNote: "\(quietMinutes) min quiet")
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text("A silent turn is still work. A late token starts the wait again.")
                     .font(DiskFont.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Capsule().fill(PopoverPalette.text).frame(width: 1.5, height: 10)
+                // The key: a sliver of the bar with one token in it.
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3).fill(PopoverPalette.brand).frame(width: 16, height: 10)
+                    Capsule().fill(Color.white.opacity(0.9)).frame(width: 1.5, height: 6)
+                }
                 Text("a token").font(DiskFont.sans(11.5)).foregroundStyle(PopoverPalette.secondary)
             }
         }
@@ -305,82 +310,104 @@ struct AwakeDonePicture: View {
     }
 
     private static func burst(_ range: ClosedRange<CGFloat>) -> [CGFloat] {
-        Array(stride(from: range.lowerBound, through: range.upperBound, by: 0.018))
+        Array(stride(from: range.lowerBound, through: range.upperBound, by: 0.016))
     }
 }
 
-/// One line of time. Positions are fractions of its length.
+/// One line of time. Positions are fractions of its length. Top to bottom: brackets naming two
+/// stretches, the bar (the turn in orange with its tokens marked inside, then the wait, then
+/// sleep), and the names of its moments under their ticks.
 private struct AwakeTimeline: View {
     let tokens: [CGFloat]
-    /// A stretch of the turn with no tokens, drawn as a dashed line where the ticks would be.
+    /// A stretch of the turn with no tokens: a plain gap in the marks, bracketed above.
     let silence: ClosedRange<CGFloat>?
     let silenceNote: String
     let turnEnds: CGFloat
-    /// Where a token lands during the wait, if one does.
+    /// Where a token lands during the wait, if one does. The wait before it is thrown away.
     let restart: CGFloat?
     let sleeps: CGFloat
     let quietNote: String
 
-    // Rows, top to bottom: notes, tokens, the bar, the names of its moments.
-    private let tokenY: CGFloat = 20
-    private let barY: CGFloat = 34
-    private let namesY: CGFloat = 47
+    private let bracketY: CGFloat = 18
+    private let barY: CGFloat = 28
+    private let barHeight: CGFloat = 10
+    private let namesY: CGFloat = 46
 
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
+            let waitStart = restart ?? turnEnds
             ZStack(alignment: .topLeading) {
+                if let silence { bracket(silenceNote, silence, width: width) }
+                bracket(quietNote, waitStart...sleeps, width: width)
+
+                // Sleep is the ground; the wait and the turn are laid over it.
+                segment(0, 1, PopoverPalette.track, width: width)
+                if let restart { segment(turnEnds, restart, PopoverPalette.bar.opacity(0.45), width: width) }
+                segment(waitStart, sleeps, PopoverPalette.bar, width: width)
+                segment(0, turnEnds, PopoverPalette.brand, width: width)
                 ForEach(tokens, id: \.self) { at in
-                    Capsule().fill(PopoverPalette.text).frame(width: 1.5, height: 10).offset(x: width * at, y: tokenY)
-                }
-                if let silence {
-                    Line()
-                        .stroke(PopoverPalette.secondary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        .frame(width: width * (silence.upperBound - silence.lowerBound), height: 1)
-                        .offset(x: width * silence.lowerBound, y: tokenY + 5)
-                    note(silenceNote, centre: (silence.lowerBound + silence.upperBound) / 2, width: width)
+                    Capsule().fill(Color.white.opacity(0.9))
+                        .frame(width: 1.5, height: barHeight - 4)
+                        .offset(x: width * at, y: barY + 2)
                 }
 
-                Capsule().fill(PopoverPalette.track).frame(width: width, height: 8).offset(y: barY)
-                Capsule().fill(PopoverPalette.bar).frame(width: width * sleeps, height: 8).offset(y: barY)
-                Capsule().fill(PopoverPalette.brand).frame(width: width * turnEnds, height: 8).offset(y: barY)
-                if let restart {
-                    // The wait so far is thrown away: a break in the bar where the token landed.
-                    Rectangle().fill(LanternPalette.card).frame(width: 3, height: 8).offset(x: width * restart - 1, y: barY)
-                    name("Late token", at: restart, width: width)
-                }
-                note(quietNote, centre: ((restart ?? turnEnds) + sleeps) / 2, width: width)
+                tick(at: 0, width: width)
+                tick(at: turnEnds, width: width)
+                if let restart { tick(at: restart, width: width, strong: true) }
+                tick(at: sleeps, width: width)
 
-                name("Prompt", at: 0, width: width)
+                name("Prompt", at: 0, width: width, align: .leading)
                 name("Turn ends", at: turnEnds, width: width)
+                if let restart { name("Late token", at: restart, width: width) }
                 name("Mac sleeps", at: sleeps, width: width)
             }
         }
         .frame(height: 62)
     }
 
-    private func note(_ text: String, centre: CGFloat, width: CGFloat) -> some View {
-        Text(text)
-            .font(DiskFont.sans(11.5))
-            .foregroundStyle(PopoverPalette.secondary)
-            .fixedSize()
-            .frame(width: 0)
-            .offset(x: width * centre, y: 0)
+    private func segment(_ from: CGFloat, _ to: CGFloat, _ color: Color, width: CGFloat) -> some View {
+        UnevenRoundedRectangle(topLeadingRadius: from == 0 ? 5 : 0, bottomLeadingRadius: from == 0 ? 5 : 0,
+                               bottomTrailingRadius: to == 1 ? 5 : 0, topTrailingRadius: to == 1 ? 5 : 0)
+            .fill(color)
+            .frame(width: max(0, width * (to - from)), height: barHeight)
+            .offset(x: width * from, y: barY)
     }
 
-    /// A moment on the line: a tick through the bar and its name underneath.
-    private func name(_ text: String, at: CGFloat, width: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
-            Rectangle().fill(PopoverPalette.text).frame(width: 1.5, height: 14).offset(x: width * at, y: barY - 3)
-            Text(text).font(DiskFont.sans(11.5, weight: .medium)).fixedSize().offset(x: width * at, y: namesY)
+    /// A thin bracket over a stretch, its note centred on top.
+    private func bracket(_ text: String, _ range: ClosedRange<CGFloat>, width: CGFloat) -> some View {
+        let from = width * range.lowerBound + 2, to = width * range.upperBound - 2
+        return ZStack(alignment: .topLeading) {
+            Path { path in
+                path.move(to: CGPoint(x: from, y: bracketY + 4))
+                path.addLine(to: CGPoint(x: from, y: bracketY))
+                path.addLine(to: CGPoint(x: to, y: bracketY))
+                path.addLine(to: CGPoint(x: to, y: bracketY + 4))
+            }
+            .stroke(PopoverPalette.secondary.opacity(0.6), lineWidth: 1)
+            Text(text)
+                .font(DiskFont.sans(11.5))
+                .foregroundStyle(PopoverPalette.secondary)
+                .fixedSize()
+                .frame(width: 0)
+                .offset(x: (from + to) / 2, y: 0)
         }
     }
 
-    private struct Line: Shape {
-        func path(in rect: CGRect) -> Path {
-            Path { path in
-                path.move(to: CGPoint(x: rect.minX, y: rect.midY))
-                path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+    private func tick(at: CGFloat, width: CGFloat, strong: Bool = false) -> some View {
+        Capsule().fill(PopoverPalette.text.opacity(strong ? 1 : 0.75))
+            .frame(width: strong ? 2 : 1.5, height: barHeight + 8)
+            .offset(x: min(max(width * at - 0.75, 0), width - 2), y: barY - 4)
+    }
+
+    /// A moment's name under its tick: centred, except at the very start, where it lines up with the tick.
+    private func name(_ text: String, at: CGFloat, width: CGFloat, align: HorizontalAlignment = .center) -> some View {
+        let label = Text(text).font(DiskFont.sans(11.5, weight: .medium)).fixedSize()
+        return Group {
+            if align == .leading {
+                label.offset(x: width * at, y: namesY)
+            } else {
+                label.frame(width: 0).offset(x: width * at, y: namesY)
             }
         }
     }
