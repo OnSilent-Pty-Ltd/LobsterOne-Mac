@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The app's one window: a sidebar of features, each opening to its pages, and the page on the

@@ -111,60 +111,57 @@ struct AwakeCountdownBar: View {
     }
 }
 
-/// The Awake window: what is keeping this Mac awake, the rules that decide it, and the limits on them.
-@MainActor
-final class AwakeWindow {
-    static let shared = AwakeWindow()
-    private var window: NSWindow?
-
-    func show(model: AwakeModel) {
-        window?.close()
-        let host = NSHostingController(rootView: AwakeView(model: model))
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Awake"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+extension AwakeHeadline {
+    /// The scene's two lines: what holds the Mac, then what happens next, in the brand colour.
+    static func lantern(_ model: AwakeModel) -> (top: String, accent: String) {
+        let others = AwakeFormat.names(model.others.map(\.name))
+        let one = model.others.count == 1
+        switch model.hold {
+        case .none where !others.isEmpty:
+            return (one ? others : AwakeFormat.count(model.others.count, "other app", "other apps"),
+                    one ? "keeps the light on." : "keep the light on.")
+        case .none:
+            return ("Free to sleep.", "Nothing holds it up.")
+        case .agents:
+            return ("Awake for " + AwakeFormat.count(model.working.count, "agent", "agents") + ",", "until they finish.")
+        case .quiet(_, let until):
+            let left = AwakeFormat.duration(until.timeIntervalSince(model.now))
+            return ("All done.", others.isEmpty ? "Sleeps in \(left)." : "Lets go in \(left).")
+        case .timer(let until?):
+            return ("Awake until \(AwakeFormat.clock(until)),", "\(AwakeFormat.duration(until.timeIntervalSince(model.now))) to go.")
+        case .timer(nil):
+            return ("Staying awake", "until you say.")
+        case .apps(let names):
+            return ("Awake while", "\(names.first ?? "an app") is open.")
+        }
     }
 }
 
+/// Awake's pages in the app window: a scene first, then one page per rule.
 struct AwakeView: View {
     enum Page: Hashable { case overview, sessions, agents, timer, apps, lid, limits, log }
 
     @ObservedObject var model: AwakeModel
-    @State var page: Page = .overview
-    @State var question: DiskQuestion?
+    @Binding var page: Page
+    let ask: (DiskQuestion) -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar.frame(width: 244)
-            Rectangle().fill(PopoverPalette.divider).frame(width: 1)
+        if page == .overview {
+            overview
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
             pane
                 .padding(.horizontal, 28)
-                .padding(.top, 12)
+                .padding(.top, 44)
                 .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
-        .background(PopoverPalette.background)
-        .foregroundStyle(PopoverPalette.text)
-        .font(DiskFont.sans(14))
-        .overlay { if let question { DiskDialog(question: question) { self.question = nil } } }
-        .animation(.easeOut(duration: 0.15), value: question?.id)
     }
-
-    private func ask(_ question: DiskQuestion) { self.question = question }
 
     @ViewBuilder
     private var pane: some View {
         switch page {
-        case .overview: overview
+        case .overview: EmptyView()
         case .sessions: AwakeSessionsPane(model: model)
         case .agents: AwakeAgentsPane(model: model)
         case .timer: AwakeTimerPane(model: model)
@@ -175,177 +172,120 @@ struct AwakeView: View {
         }
     }
 
-    // MARK: Sidebar
-
-    private var sidebar: some View {
-        let settings = model.settings
-        let working = model.working.count
-        return VStack(alignment: .leading, spacing: 2) {
-            sidebarRow(.overview, symbol: "moon", title: "Overview")
-
-            DiskSidebarGroup(title: "Right now")
-            sidebarRow(.sessions, symbol: "terminal", title: "Sessions",
-                       value: working > 0 ? "\(working) working" : nil,
-                       note: model.others.isEmpty ? nil : AwakeFormat.count(model.others.count, "other app", "other apps"),
-                       flag: working == 0 && !model.waiting.isEmpty)
-
-            DiskSidebarGroup(title: "Stay awake")
-            sidebarRow(.agents, symbol: "bolt", title: "Agents", note: settings.agents ? "On" : "Off")
-            sidebarRow(.timer, symbol: "timer", title: "Timer", value: timerValue)
-            sidebarRow(.apps, symbol: "macwindow", title: "Apps",
-                       note: settings.apps.contains(where: \.on) ? "On" : "Off")
-            if model.lidAvailable {
-                sidebarRow(.lid, symbol: "laptopcomputer", title: "Lid closed",
-                           note: settings.helper == .notSetUp ? "Set up" : settings.lidClosed ? "On" : "Off")
-            }
-
-            DiskSidebarGroup(title: "Stay safe")
-            sidebarRow(.limits, symbol: "battery.50percent", title: "Limits")
-
-            DiskSidebarGroup(title: "Kept")
-            sidebarRow(.log, symbol: "book", title: "Log")
-
-            Spacer(minLength: 0)
-            HStack(spacing: 7) {
-                Image(systemName: model.power.onPower ? "powerplug" : "battery.50percent")
-                    .font(.system(size: 11, weight: .medium))
-                Text(model.power.onPower ? "On power \u{00B7} \(model.power.battery)%" : "On battery \u{00B7} \(model.power.battery)%")
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .font(DiskFont.sans(12))
-            .foregroundStyle(PopoverPalette.secondary)
-            .frame(height: 28)
-            .padding(.leading, 10)
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 12)
-        .padding(.bottom, 12)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(PopoverPalette.card)
-    }
-
-    private var timerValue: String? {
-        guard case .timer(let until) = model.hold else { return nil }
-        return until.map { AwakeFormat.duration($0.timeIntervalSince(model.now)) } ?? "On"
-    }
-
-    private func sidebarRow(_ target: Page, symbol: String, title: String, value: String? = nil, note: String? = nil, flag: Bool = false) -> some View {
-        DiskSidebarRow(symbol: symbol, title: title, selected: page == target, value: value, note: note, flag: flag) { page = target }
-    }
-
     // MARK: Overview
 
-    /// One statement, one button, and what stands behind the statement. Everything else has its own page.
+    /// What holds the Mac, said once, with the way to change it; then the rules as cards.
     private var overview: some View {
-        let headline = AwakeHeadline(model)
-        return VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .center, spacing: 20) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(headline.label)
-                        .font(DiskFont.sans(13.5))
-                        .foregroundStyle(PopoverPalette.secondary)
-                    Text(headline.big)
-                        .font(DiskFont.sans(44, weight: .semibold))
-                        .tracking(-0.03 * 44)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    if !headline.line.isEmpty {
-                        Text(headline.line)
-                            .font(DiskFont.sans(13.5))
-                            .foregroundStyle(PopoverPalette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 8) { actions }
-                        .padding(.top, 12)
+        let words = AwakeHeadline.lantern(model)
+        let lit = model.hold.isHolding || !model.others.isEmpty
+        return VStack(alignment: .leading, spacing: 0) {
+            LanternScene(top: words.top, accent: words.accent) {
+                AwakeArt(kind: lit ? .lighthouse : .moon, width: 170)
+            } actions: {
+                LanternActions { actions }
+            } extra: {
+                if case .quiet(let since, let until) = model.hold {
+                    AwakeCountdownBar(since: since, until: until, now: model.now).frame(width: 300)
                 }
-                Spacer(minLength: 0)
-                AwakeArt(kind: model.hold.isHolding || !model.others.isEmpty ? .lighthouse : .moon,
-                         width: model.hold.isHolding || !model.others.isEmpty ? 132 : 170)
-            }
-            .padding(.top, 8)
-
-            if model.hold.isHolding {
-                VStack(alignment: .leading, spacing: 10) {
-                    if case .quiet(let since, let until) = model.hold {
-                        AwakeCountdownBar(since: since, until: until, now: model.now)
-                    }
-                    HStack(spacing: 6) { facts }
-                }
+                if model.hold.isHolding { factLine }
             }
 
-            let tools = AwakeSession.Tool.allCases.filter { tool in model.sessions.contains { $0.tool == tool && $0.state != .ended } }
-            if !tools.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    DiskSectionTitle(text: "Agents")
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(tools.enumerated()), id: \.element) { index, tool in
-                            if index > 0 { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
-                            let status = Self.status(model.sessions.filter { $0.tool == tool && $0.state != .ended })
-                            DiskNavRow(symbol: "terminal", title: tool.name, trailing: status.text, warn: status.warn) { page = .sessions }
-                        }
+            VStack(alignment: .leading, spacing: 16) {
+                LanternSectionHeader(title: "Stay awake when\u{2026}", link: "See sessions") { page = .sessions }
+                HStack(alignment: .top, spacing: 12) {
+                    LanternCard(title: "Agents are working", caption: agentsCaption, open: { page = .agents }) {
+                        art(.lamp)
+                    } accessory: {
+                        AwakeSwitch(label: "Stay awake while agents work", isOn: $model.settings.agents)
                     }
-                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                DiskSectionTitle(text: "Rules")
-                VStack(alignment: .leading, spacing: 0) {
-                    DiskNavRow(symbol: "bolt", title: "While agents work",
-                               trailing: model.settings.agents ? "\(model.settings.quietMinutes) min after the last one" : "Off") { page = .agents }
-                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-                    DiskNavRow(symbol: "macwindow", title: "While apps are open", trailing: appsStatus) { page = .apps }
-                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-                    if model.lidAvailable {
-                        DiskNavRow(symbol: "laptopcomputer", title: "With the lid closed",
-                                   trailing: lidStatus, warn: model.settings.helper == .notSetUp) { page = .lid }
-                        Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    LanternCard(title: "Apps are open", caption: appsCaption, open: { page = .apps }) {
+                        art(.windows)
+                    } accessory: {
+                        LanternTag(text: appsStatus.uppercased(), good: appsStatus != "Off")
                     }
-                    DiskNavRow(symbol: "battery.50percent", title: "Limits", trailing: limitsStatus) { page = .limits }
+                    LanternCard(title: "Within limits", caption: limitsCaption, quiet: true, open: { page = .limits }) {
+                        art(.battery)
+                    } accessory: {
+                        LanternTag(text: limitsStatus == "None" ? "NONE" : "ALWAYS ON", good: limitsStatus != "None")
+                    }
                 }
-                .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.top, 6)
+            .padding(.horizontal, 32)
+            .padding(.top, 22)
+            .padding(.bottom, 28)
         }
+    }
+
+    /// A drawing sized to sit in a card's art row.
+    private func art(_ kind: AwakeArt.Kind) -> some View {
+        AwakeArt(kind: kind, width: min(54, 50 * AwakeArt.aspect(kind)))
     }
 
     @ViewBuilder
     private var actions: some View {
         switch model.hold {
         case .none:
-            DiskPill(title: "Keep awake", filled: true) { model.act(.keepAwake(until: nil)) }
-            DiskPill(title: "For a set time") { page = .timer }
+            LanternButton(title: "Keep awake", primary: true) { model.act(.keepAwake(until: nil)) }
+            LanternButton(title: "1 h") { model.act(.keepAwake(until: Date().addingTimeInterval(3600))) }
+            LanternButton(title: "For a set time") { page = .timer }
         case .quiet:
-            DiskPill(title: "Keep awake", filled: true) { model.act(.keepAwake(until: nil)) }
-            DiskPill(title: "Let it sleep") { model.act(.letSleep) }
+            LanternButton(title: "Keep awake", primary: true) { model.act(.keepAwake(until: nil)) }
+            LanternButton(title: "Let it sleep") { model.act(.letSleep) }
         default:
-            DiskPill(title: "Let it sleep", filled: true) { model.act(.letSleep) }
+            LanternButton(title: "Let it sleep", primary: true) { model.act(.letSleep) }
         }
     }
 
-    /// Where the Mac stands: the lid, and the power.
-    @ViewBuilder
-    private var facts: some View {
-        if model.hold.isHolding {
-            if model.lidAvailable, model.survivesLid {
-                DiskChip(text: "You can close the lid", tone: .good, tick: true)
-            } else {
-                DiskChip(text: "Sleeps if you close the lid", tone: .plain)
+    /// Where the Mac stands, most pressing first: an agent waiting on the person, the battery
+    /// floor, then the lid.
+    private var facts: [(text: String, tone: DiskChip.Tone, tick: Bool)] {
+        var facts: [(text: String, tone: DiskChip.Tone, tick: Bool)] = []
+        if model.hold == .agents, !model.waiting.isEmpty, case .hold(let minutes) = model.settings.waiting {
+            facts.append(("\(model.waiting.count) waiting on you: up to \(minutes) min more", .warn, false))
+        }
+        if let floor = model.settings.batteryFloor, !model.power.onPower {
+            facts.append(("Stops at \(floor)%", model.power.battery - floor <= 10 ? .warn : .plain, false))
+        }
+        if model.lidAvailable, model.survivesLid {
+            facts.append(("You can close the lid", .good, true))
+        } else {
+            facts.append(("Sleeps if you close the lid", .plain, false))
+        }
+        return facts
+    }
+
+    /// As many facts as fit beside the drawing, on one line; the most pressing stay.
+    private var factLine: some View {
+        let facts = facts
+        return ViewThatFits(in: .horizontal) {
+            ForEach((1...facts.count).reversed(), id: \.self) { count in
+                HStack(spacing: 6) {
+                    ForEach(facts.prefix(count), id: \.text) { DiskChip(text: $0.text, tone: $0.tone, tick: $0.tick) }
+                }
+                .fixedSize()
             }
         }
-        if model.hold == .agents, !model.waiting.isEmpty, case .hold(let minutes) = model.settings.waiting {
-            DiskChip(text: "\(model.waiting.count) waiting on you: up to \(minutes) min more", tone: .warn)
-        }
-        if let floor = model.settings.batteryFloor, !model.power.onPower, model.hold.isHolding {
-            DiskChip(text: "Stops at \(floor)%", tone: model.power.battery - floor <= 10 ? .warn : .plain)
-        }
+        .frame(maxWidth: 400, alignment: .leading)
     }
 
-    private var lidStatus: String {
-        if model.settings.helper == .notSetUp { return "Set up" }
-        guard model.settings.lidClosed else { return "Off" }
-        return model.settings.lidOnPowerOnly ? "On power only" : "On"
+    private var agentsCaption: String {
+        model.settings.agents ? "Until \(model.settings.quietMinutes) min after the last one finishes."
+                              : "Off. The Mac sleeps as usual while they work."
+    }
+
+    private var appsCaption: String {
+        let on = model.settings.apps.filter(\.on).map(\.name)
+        return on.isEmpty ? "Pick apps that should hold it, like Xcode." : "\(AwakeFormat.names(on)) hold it while open."
+    }
+
+    private var limitsCaption: String {
+        switch (model.settings.batteryFloor, model.settings.longestHours) {
+        case (let floor?, let hours?): "Lets go below \(floor)% battery or after \(hours) h."
+        case (let floor?, nil): "Lets go below \(floor)% battery."
+        case (nil, let hours?): "Lets go after \(hours) h."
+        case (nil, nil): "Nothing stops it once it is holding."
+        }
     }
 
     private var appsStatus: String {
@@ -358,16 +298,5 @@ struct AwakeView: View {
         if let floor = model.settings.batteryFloor { parts.append("Below \(floor)%") }
         if let hours = model.settings.longestHours { parts.append("after \(hours) h") }
         return parts.isEmpty ? "None" : parts.joined(separator: " \u{00B7} ")
-    }
-
-    /// One tool's sessions in a few words; a warning when all it has is waiting on the person.
-    static func status(_ sessions: [AwakeSession]) -> (text: String, warn: Bool) {
-        let working = sessions.filter { $0.state == .working }.count
-        let waiting = sessions.filter { $0.state == .waiting }.count
-        if working > 0 {
-            return ("\(working) working" + (waiting > 0 ? " \u{00B7} \(waiting) waiting" : ""), false)
-        }
-        if waiting > 0 { return ("\(waiting) waiting on you", true) }
-        return ("Finished", false)
     }
 }

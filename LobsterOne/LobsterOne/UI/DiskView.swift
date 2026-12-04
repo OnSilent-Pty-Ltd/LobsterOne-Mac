@@ -147,30 +147,6 @@ struct DiskCard: View {
     }
 }
 
-/// The Disk window: what coding agents have left on this Mac, one row per kind, each opening its own list.
-@MainActor
-final class DiskWindow {
-    static let shared = DiskWindow()
-    private var window: NSWindow?
-
-    func show(monitor: DiskMonitor) {
-        window?.close()
-        let host = NSHostingController(rootView: DiskView(monitor: monitor))
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Disk"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        Task { await monitor.refresh(ifOlderThan: 60) }
-    }
-}
-
 // MARK: - Shared pieces
 
 /// The Disk window's type: the brand face, a step larger than the popover's, since this is a
@@ -327,113 +303,43 @@ struct DiskTile: View {
 
 // MARK: - The window
 
+/// Clean up's pages in the app window: a scene first, then a page per kind of leftover and the
+/// settings that keep it small.
 struct DiskView: View {
     enum Page: Hashable { case overview, worktrees, items(DiskItem.Kind), automation, sharing, history }
 
     @ObservedObject var monitor: DiskMonitor
-    @State var page: Page = .overview
-    @State var question: DiskQuestion?
+    @Binding var page: Page
+    let ask: (DiskQuestion) -> Void
 
     static let kinds: [DiskItem.Kind] = [.scratch, .version, .build, .npx]
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar.frame(width: 244)
-            Rectangle().fill(PopoverPalette.divider).frame(width: 1)
+        if page == .overview {
+            overview
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
             VStack(alignment: .leading, spacing: 16) {
                 banners
                 pane
             }
             .padding(.horizontal, 28)
-            .padding(.top, 12)
+            .padding(.top, 44)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
-        .background(PopoverPalette.background)
-        .foregroundStyle(PopoverPalette.text)
-        .font(DiskFont.sans(14))
-        .overlay { if let question { DiskDialog(question: question) { self.question = nil } } }
-        .animation(.easeOut(duration: 0.15), value: question?.id)
     }
-
-    private func ask(_ question: DiskQuestion) { self.question = question }
 
     @ViewBuilder
     private var pane: some View {
         switch page {
-        case .overview: overview
+        case .overview: EmptyView()
         case .worktrees: WorktreesPane(disk: monitor, monitor: monitor.worktrees, ask: ask)
         case .items(let kind): DiskItemsPane(monitor: monitor, kind: kind, ask: ask)
         case .automation: DiskAutomationPane(monitor: monitor, ask: ask)
         case .sharing: DiskSharingPane(monitor: monitor.worktrees)
         case .history: DiskHistoryPane(monitor: monitor)
         }
-    }
-
-    // MARK: Sidebar
-
-    private var sidebar: some View {
-        let snapshot = monitor.worktrees.snapshot
-        let shareable = snapshot?.repositories.filter { !$0.shareable.isEmpty } ?? []
-        let sharing = shareable.filter { $0.shareable.allSatisfy($0.shared.contains) }.count
-        return VStack(alignment: .leading, spacing: 2) {
-            sidebarRow(.overview, symbol: "internaldrive", title: "Overview")
-
-            group("Clean up")
-            sidebarRow(.worktrees, symbol: "arrow.triangle.branch", title: "Worktrees",
-                       free: snapshot?.isMeasured == true ? WorktreeSnapshot.bytes(snapshot?.merged ?? []) : nil,
-                       flag: !(snapshot?.unchecked.isEmpty ?? true) || !(snapshot?.blocked.isEmpty ?? true))
-            ForEach(Self.kinds, id: \.self) { kind in
-                let clearable = monitor.items(kind).filter { $0.state == .clearable }
-                sidebarRow(.items(kind), symbol: Self.symbol(kind), title: Self.short(kind),
-                           free: clearable.allSatisfy { $0.bytes != nil } && monitor.items != nil ? DiskMonitor.bytes(clearable) : nil)
-            }
-
-            group("Keep it small")
-            sidebarRow(.automation, symbol: "clock.arrow.circlepath", title: "Automation")
-            sidebarRow(.sharing, symbol: "link", title: "Sharing",
-                       note: shareable.isEmpty ? nil : "\(sharing) of \(shareable.count)")
-
-            group("Kept")
-            sidebarRow(.history, symbol: "text.bubble", title: "History",
-                       note: monitor.historyBytes.map(WorktreeFormat.size))
-
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
-                if let activity = monitor.activity {
-                    DiskSpinner()
-                    Text(activity + "\u{2026}").lineLimit(1)
-                } else {
-                    Text(monitor.scannedAt.map { "Checked \(TeamFormat.when($0, now: Date()))" } ?? "").lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Button { Task { await monitor.refresh() } } label: {
-                    LineGlyph(data: HorizonGlyphs.refresh, size: 15).frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(monitor.isBusy)
-                .opacity(monitor.isBusy ? 0.35 : 1)
-                .help("Check again")
-                .accessibilityLabel("Check again")
-            }
-            .font(DiskFont.sans(12))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.leading, 10)
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 12)
-        .padding(.bottom, 12)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(PopoverPalette.card)
-    }
-
-    private func group(_ title: String) -> some View { DiskSidebarGroup(title: title) }
-
-    /// `free` is what the page can give back; `note` is a plain fact about it.
-    private func sidebarRow(_ target: Page, symbol: String, title: String, free: Int? = nil, note: String? = nil, flag: Bool = false) -> some View {
-        DiskSidebarRow(symbol: symbol, title: title, selected: page == target,
-                       value: free.flatMap { $0 > 0 ? WorktreeFormat.size($0) : nil }, note: note, flag: flag) { page = target }
     }
 
     static func symbol(_ kind: DiskItem.Kind) -> String {
@@ -445,7 +351,7 @@ struct DiskView: View {
         }
     }
 
-    private static func short(_ kind: DiskItem.Kind) -> String {
+    static func short(_ kind: DiskItem.Kind) -> String {
         switch kind {
         case .scratch: "Scratch"
         case .version: "Old versions"
@@ -510,53 +416,102 @@ struct DiskView: View {
 
     // MARK: Overview
 
-    /// One number, one button, and where the number comes from. Everything else has its own page.
+    /// One kind of leftover as a card: what it is, how much of it is safe to clear, and its page.
+    private struct Pile: Identifiable {
+        let id: String
+        let title: String
+        let caption: String
+        let art: DiskArt.Kind
+        let bytes: Int
+        let page: Page
+    }
+
+    /// The kinds with something safe to clear, biggest first.
+    private var piles: [Pile] {
+        var piles: [Pile] = []
+        if let snapshot = monitor.worktrees.snapshot, snapshot.isMeasured {
+            piles.append(Pile(id: "worktrees", title: "Worktrees", caption: "Checkouts your agents left behind, already merged.",
+                              art: .branches, bytes: WorktreeSnapshot.bytes(snapshot.merged), page: .worktrees))
+        }
+        for kind in Self.kinds {
+            let clearable = monitor.items(kind).filter { $0.state == .clearable }
+            guard clearable.allSatisfy({ $0.bytes != nil }) else { continue }
+            piles.append(Pile(id: "\(kind)", title: Self.short(kind), caption: DiskFormat.about(kind),
+                              art: DiskFormat.art(kind), bytes: DiskMonitor.bytes(clearable), page: .items(kind)))
+        }
+        return piles.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }
+    }
+
+    /// One number, one button; then where the number comes from, as cards.
     private var overview: some View {
         let totals = DiskTotals(monitor)
-        return VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .center, spacing: 20) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(!totals.measured ? "Adding it up" : totals.safe > 0 ? "Safe to clear" : "Nothing to clear")
-                        .font(DiskFont.sans(13.5))
-                        .foregroundStyle(PopoverPalette.secondary)
-                    Text(!totals.measured ? "\u{2026}" : totals.safe > 0 ? WorktreeFormat.size(totals.safe) : "All clear")
-                        .font(DiskFont.sans(44, weight: .semibold))
-                        .tracking(-0.03 * 44)
+        let words: (top: String, accent: String) =
+            !totals.measured ? ("Adding it up.", "One moment.")
+            : totals.safe > 0 ? ("\(WorktreeFormat.size(totals.safe)) ready", "to clear away.")
+            : ("All clear.", "Nothing left behind.")
+        let piles = Array(piles.prefix(3))
+        return VStack(alignment: .leading, spacing: 0) {
+            LanternScene(top: words.top, accent: words.accent) {
+                DiskArt(kind: .box, width: 190)
+            } actions: {
+                LanternActions {
                     if totals.measured, totals.safe > 0 {
-                        DiskPill(title: monitor.isWorking ? "Clearing" : "Clear it all", filled: true, busy: monitor.isWorking) {
+                        LanternButton(title: monitor.isWorking ? "Clearing" : "Clear it all", primary: true, busy: monitor.isWorking) {
                             ask(DiskQuestion(title: "Clear everything safe?",
                                              message: "Frees \(WorktreeFormat.size(totals.safe)). Branches and your session history stay.") {
                                 await monitor.clearSafe()
                             })
                         }
                         .disabled(monitor.isWorking)
-                        .padding(.top, 10)
+                        if let first = piles.first {
+                            LanternButton(title: "Review first") { page = first.page }
+                        }
+                    } else {
+                        LanternButton(title: "Check again", primary: true, busy: monitor.isBusy) { Task { await monitor.refresh() } }
+                            .disabled(monitor.isBusy)
                     }
                 }
-                Spacer(minLength: 0)
-                DiskArt(kind: .box, width: 190)
-            }
-            .padding(.top, 8)
-
-            VStack(alignment: .leading, spacing: 8) {
-                WorktreeBar(merged: totals.safe, other: totals.look, inUse: totals.kept)
-                HStack(spacing: 18) {
-                    legend("Safe to clear", totals.safe, PopoverPalette.brand)
-                    legend("Needs a look", totals.look, PopoverPalette.bar)
-                    legend("In use or kept", totals.kept, PopoverPalette.track)
-                }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                DiskSectionTitle(text: "Keep it small")
-                VStack(alignment: .leading, spacing: 0) {
-                    row(symbol: "clock.arrow.circlepath", title: "Clear automatically", trailing: automationStatus) { page = .automation }
-                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-                    row(symbol: "link", title: "Share dependencies between worktrees", trailing: sharingStatus) { page = .sharing }
+            VStack(alignment: .leading, spacing: 16) {
+                banners
+                if piles.isEmpty {
+                    LanternSectionHeader(title: "Keep it small")
+                    HStack(alignment: .top, spacing: 12) {
+                        LanternCard(title: "Clear automatically", caption: "Clear what is safe once it sits unused.",
+                                    open: { page = .automation }) {
+                            DiskArt(kind: .clock, width: 54)
+                        } accessory: {
+                            LanternTag(text: automationStatus.uppercased(), good: automationStatus != "Off")
+                        }
+                        LanternCard(title: "Share dependencies", caption: "Stop every new worktree installing its own node_modules.",
+                                    open: { page = .sharing }) {
+                            DiskArt(kind: .branches, width: 54)
+                        } accessory: {
+                            if let sharingStatus { LanternTag(text: sharingStatus.uppercased(), good: sharingStatus != "Off") }
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    LanternSectionHeader(title: "Biggest piles", link: "Clear automatically") { page = .automation }
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(piles) { pile in
+                            LanternCard(title: pile.title, caption: pile.caption, open: { page = pile.page }) {
+                                DiskArt(kind: pile.art, width: 54)
+                            } accessory: {
+                                Text(WorktreeFormat.size(pile.bytes))
+                                    .font(BrandFonts.mono(13, weight: .medium))
+                            }
+                        }
+                        // Keep the cards one width when fewer than three have something to clear.
+                        ForEach(piles.count..<3, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
             }
-            .padding(.top, 6)
+            .padding(.horizontal, 32)
+            .padding(.top, 22)
+            .padding(.bottom, 28)
         }
     }
 
@@ -572,22 +527,6 @@ struct DiskView: View {
         let able = snapshot.repositories.filter { !$0.shareable.isEmpty }
         let on = able.filter { $0.shareable.allSatisfy($0.shared.contains) }.count
         return able.isEmpty ? "Nothing to share" : on == 0 ? "Off" : "\(on) of \(able.count) repos"
-    }
-
-    @ViewBuilder
-    private func legend(_ title: String, _ bytes: Int, _ color: Color) -> some View {
-        if bytes > 0 {
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
-                Text("\(title) \(WorktreeFormat.size(bytes))")
-                    .font(DiskFont.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-            }
-        }
-    }
-
-    private func row(symbol: String, title: String, trailing: String?, open: @escaping () -> Void) -> some View {
-        DiskNavRow(symbol: symbol, title: title, trailing: trailing, open: open)
     }
 }
 
@@ -707,104 +646,6 @@ struct DiskItemsPane: View {
         .font(DiskFont.sans(13))
         .padding(.horizontal, 14)
         .frame(height: 62)
-    }
-}
-
-// MARK: - Pieces every window with a sidebar shares
-
-/// A small heading over a group of pages in a sidebar.
-struct DiskSidebarGroup: View {
-    let title: String
-
-    var body: some View {
-        Text(title)
-            .font(DiskFont.sans(11.5, weight: .semibold))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.horizontal, 10)
-            .padding(.top, 18)
-            .padding(.bottom, 4)
-    }
-}
-
-/// One page in a sidebar. `value` is what the page offers, in the brand colour; `note` is a plain
-/// fact about it; `flag` is a dot that says the page wants a look.
-struct DiskSidebarRow: View {
-    let symbol: String
-    let title: String
-    let selected: Bool
-    var value: String?
-    var note: String?
-    var flag = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(selected ? PopoverPalette.brandText : PopoverPalette.secondary)
-                    .frame(width: 18)
-                Text(title)
-                    .font(DiskFont.sans(13.5, weight: selected ? .semibold : .regular))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if flag {
-                    Circle().fill(PopoverPalette.warningText).frame(width: 6, height: 6)
-                } else if let value {
-                    Text(value)
-                        .font(DiskFont.sans(12, weight: .medium))
-                        .foregroundStyle(PopoverPalette.brandText)
-                        .lineLimit(1)
-                        .fixedSize()
-                } else if let note {
-                    Text(note)
-                        .font(DiskFont.sans(12))
-                        .foregroundStyle(PopoverPalette.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 38)
-            .background(selected ? PopoverPalette.background : .clear, in: RoundedRectangle(cornerRadius: 9))
-            .contentShape(RoundedRectangle(cornerRadius: 9))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-/// A row that opens another page: a symbol, a name, where things stand, and a chevron.
-/// `trailing` nil means still being measured.
-struct DiskNavRow: View {
-    let symbol: String
-    let title: String
-    let trailing: String?
-    var warn = false
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 12) {
-                DiskTile(symbol: symbol)
-                Text(title).font(DiskFont.sans(14, weight: .medium))
-                Spacer(minLength: 8)
-                if let trailing {
-                    Text(trailing)
-                        .font(DiskFont.sans(13.5))
-                        .foregroundStyle(warn ? PopoverPalette.warningText : PopoverPalette.secondary)
-                } else {
-                    DiskSpinner()
-                }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(PopoverPalette.secondary)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 62)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 

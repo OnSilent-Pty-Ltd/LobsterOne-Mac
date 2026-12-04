@@ -255,6 +255,11 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         Task { @MainActor in self.bannerUnreadCount = 0 }
     }
 
+    /// Opens the app window at a page, with Settings one click away in its sidebar.
+    func showAppWindow(_ place: ShellPlace) {
+        AppShellWindow.shared.show(place, awake: awakeModel, disk: diskMonitor) { [weak self] in self?.onSettings?() }
+    }
+
     var onSignOut: (() -> Void)?
     var onQuit: (() -> Void)?
     var onSettings: (() -> Void)?
@@ -339,9 +344,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case .crewCalendar:
             CrewCalendarWindow.shared.show(calendar: calendarMonitor, team: teamMonitor)
         case .disk:
-            DiskWindow.shared.show(monitor: diskMonitor)
+            showAppWindow(.cleanUp(.overview))
         case .awake:
-            if let awakeModel { AwakeWindow.shared.show(model: awakeModel) }
+            showAppWindow(.awake(.overview))
         case .removeCrew(let name):
             do {
                 try CrewInstaller().remove(agentNamed: name)
