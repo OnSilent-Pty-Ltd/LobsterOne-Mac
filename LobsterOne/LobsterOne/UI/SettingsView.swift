@@ -197,8 +197,9 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // In the app window a page without a headline starts below the clear title bar.
-            .padding(.top, embedded && Self.embeddedTitle(router.tab) == nil ? 30 : 0)
+            // In the app window a page without a headline starts below the clear title bar, unless
+            // it opens on a scene, which runs up under it.
+            .padding(.top, embedded && Self.embeddedTitle(router.tab) == nil && !Self.opensOnScene(router.tab) ? 30 : 0)
         }
         .frame(width: embedded ? nil : SettingsTab.windowWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -225,16 +226,29 @@ struct SettingsView: View {
         case .preferences: "General"
         case .aws: "AWS costs"
         case .about, .diagnostics, .logs: nil
+        // Sounds is a feature of its own in the sidebar, so it opens on a scene instead.
+        case .sounds: nil
         default: tab.title
         }
     }
+
+    /// Pages that start with a scene, full width and up under the title bar.
+    static func opensOnScene(_ tab: SettingsTab) -> Bool { tab == .sounds }
+
+    #if DEBUG
+    /// The pack the Sounds scene opens on in offscreen renders, when not the one in use.
+    static var soundsBrowsingOverride: String?
+    #endif
 
     @ViewBuilder
     private func page(_ tab: SettingsTab) -> some View {
         switch tab {
         case .preferences: scrolling { preferencesTab }
         case .notifications: scrolling { notificationsTab }
-        case .sounds: scrolling { SoundsPane() }
+        case .sounds:
+            // The scene runs edge to edge, so the page brings its own scroll view and margins.
+            ScrollView { SoundsPane() }
+                .scrollBounceBehavior(.basedOnSize)
         case .tools: scrolling { toolsTab }
         case .screensaver: scrolling { screensaverTab }
         case .account: scrolling { accountTab }
@@ -1842,6 +1856,13 @@ private struct SoundsPane: View {
     @State private var detected: Set<SoundTool> = []
     /// The "Review…" popover for moments the person's own hooks already sound at.
     @State private var reviewingOwnSounds = false
+    /// The pack clicked in the gallery, shown in the scene; nil shows the one in use.
+    @State private var browsing: String?
+    /// The first tile showing in the gallery, so the arrows know where to go from.
+    @State private var leading: String?
+    /// The page's width, so the picture in the scene grows when the sidebar folds away.
+    @State private var pageWidth: CGFloat = 680
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let installer = SoundCueInstaller()
     private let systemSounds = SoundCueInstaller.systemSoundNames()
 
@@ -1857,128 +1878,71 @@ private struct SoundsPane: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            card {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Play sounds in")
-                                .font(BrandFonts.sans(14.5, weight: .semibold))
-                            HStack(spacing: 6) {
-                                ForEach(visibleTools) { tool in toolChip(tool) }
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                scene(showing)
+                    .id(showing.id)
+                    .transition(.opacity)
+            }
+            .background(LanternPalette.ground)
+
+            // Every pack in one row; a click shows it in the scene, and the scene's button uses it.
+            HStack(spacing: 6) {
+                LanternSectionHeader(title: "Packs")
+                pager
+            }
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, 20)
+            gallery
+                .padding(.top, 6)
+
+            VStack(alignment: .leading, spacing: 18) {
+                // With no tool chosen nothing plays, so where to play them comes first.
+                if !settings.enabled { toolsCard }
+
+                if !doubledMoments.isEmpty {
+                    ownSoundsNotice(doubledMoments)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("Moments")
+                    card {
+                        VStack(spacing: 0) {
+                            ForEach(Array(SoundCue.allCases.enumerated()), id: \.element) { index, cue in
+                                if index > 0 { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
+                                row(cue)
                             }
                         }
-                        Spacer(minLength: 8)
-                        HStack(spacing: 8) {
-                            Image(systemName: "speaker.fill").font(.system(size: 11)).foregroundStyle(PopoverPalette.tertiary)
-                            Slider(value: $settings.volume, in: 0.1...1) { editing in
-                                if !editing { save() }
-                            }
-                            .tint(PopoverPalette.brand)
-                            .controlSize(.small)
-                            .frame(width: 130)
-                            .accessibilityLabel("Volume")
-                            Image(systemName: "speaker.wave.3.fill").font(.system(size: 11)).foregroundStyle(PopoverPalette.tertiary)
-                        }
-                        .disabled(!settings.enabled)
-                        .opacity(settings.enabled ? 1 : 0.5)
-                        .help("Volume")
-                    }
-                    ForEach(visibleTools) { tool in
-                        if settings.plays(in: tool), let note = note(for: tool) {
-                            smallLine(note, color: PopoverPalette.secondary)
-                        }
-                        if let message = toolErrors[tool] {
-                            smallLine(message, color: PopoverPalette.criticalText)
-                        }
-                    }
-                    smallLine("LobsterOne adds small hooks to each tool's settings, so sounds play even when this app is closed. Your own hooks stay as they are.",
-                              color: PopoverPalette.tertiary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-            }
-
-            if !doubledMoments.isEmpty {
-                ownSoundsNotice(doubledMoments)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("Pack")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(SoundPack.all) { pack in
-                            SoundPackCover(pack: pack, selected: settings.pack?.id == pack.id) { use(pack) }
-                        }
-                    }
-                    // Room for the selected cover's outline.
-                    .padding(4)
-                }
-                .padding(.horizontal, -4)
-            }
-            .disabled(!settings.enabled)
-            .opacity(settings.enabled ? 1 : 0.55)
-
-            VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("Moments")
-                card {
-                    VStack(spacing: 0) {
-                        ForEach(Array(SoundCue.allCases.enumerated()), id: \.element) { index, cue in
-                            if index > 0 { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
-                            row(cue)
-                        }
                     }
                 }
-            }
-            .disabled(!settings.enabled)
-            .opacity(settings.enabled ? 1 : 0.55)
+                .disabled(!settings.enabled)
+                .opacity(settings.enabled ? 1 : 0.55)
 
-            card {
-                VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "moon.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(PopoverPalette.tertiary)
-                            .accessibilityHidden(true)
-                        Text("Quiet times")
-                            .font(BrandFonts.sans(13.5, weight: .semibold))
-                        if settings.quietTimes.isEmpty {
-                            Text("None")
-                                .font(BrandFonts.sans(12.5))
-                                .foregroundStyle(PopoverPalette.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        PillButton(title: "Add", prominent: false) {
-                            settings.quietTimes.append(QuietTime())
-                            save()
-                        }
-                        .help("Add a quiet time: no sounds during those hours, every day")
-                        .accessibilityLabel("Add a quiet time")
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    ForEach($settings.quietTimes) { $quiet in
-                        Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-                        quietRow($quiet)
-                    }
+                if settings.enabled { toolsCard }
+
+                quietTimesCard
+                    .disabled(!settings.enabled)
+                    .opacity(settings.enabled ? 1 : 0.55)
+
+                if let error {
+                    Text(error)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.criticalText)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("New sessions pick up changes; a session that's already open keeps the sounds it started with.")
+                        .font(BrandFonts.sans(12))
+                        .foregroundStyle(PopoverPalette.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 2)
                 }
             }
-            .disabled(!settings.enabled)
-            .opacity(settings.enabled ? 1 : 0.55)
-
-            if let error {
-                Text(error)
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.criticalText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("New sessions pick up changes; a session that's already open keeps the sounds it started with.")
-                    .font(BrandFonts.sans(12))
-                    .foregroundStyle(PopoverPalette.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 2)
-            }
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, 22)
+            .padding(.bottom, 26)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .onAppear {
             detected = Set([CodexSoundCueInstaller.isDetected() ? SoundTool.codex : nil,
                             VibeSoundCueInstaller.isDetected() ? SoundTool.vibe : nil].compactMap { $0 })
@@ -1986,6 +1950,187 @@ private struct SoundsPane: View {
             customSounds = installer.customSounds()
             let imported = Set(customSounds.map(\.label))
             macSounds = installer.soundsOnThisMac().filter { !imported.contains($0.deletingPathExtension().lastPathComponent) }
+            #if DEBUG
+            if let id = SettingsView.soundsBrowsingOverride { browsing = id }
+            #endif
+            // A pack far along the row is brought into view, with a neighbour before it.
+            let ids = SoundPack.all.map(\.id)
+            if leading == nil, let at = ids.firstIndex(of: showing.id), at > 2 { leading = ids[at - 1] }
+        }
+    }
+
+    // MARK: Packs
+
+    /// The pack the scene shows: the one last clicked in the gallery, else the one in use, else
+    /// the first (when the moments are a mix of the person's own).
+    private var showing: SoundPack {
+        SoundPack.all.first { $0.id == browsing } ?? settings.pack ?? SoundPack.all[0]
+    }
+
+    /// The pack shown large on the horizon, named by one of its own sounds, with the button that
+    /// plays that sound and, while it isn't in use, the one that uses it.
+    private func scene(_ pack: SoundPack) -> some View {
+        let cue = SoundPackHeadline.cue(for: pack)
+        let inUse = settings.pack?.id == pack.id
+        return LanternScene(top: pack.name + ".", accent: SoundPackHeadline.line(pack.sound(for: cue))) {
+            // 246 points at the narrowest page, so the second line of the headline keeps clear of it.
+            SoundPackArt(pack: pack, width: min(300, max(246, (pageWidth * 0.38).rounded())))
+        } actions: {
+            LanternActions {
+                if inUse {
+                    LanternButton(title: "Play a sample", primary: true) { playSample(pack) }
+                        .accessibilityLabel("Play a sample of the \(pack.name) pack")
+                    SoundPackInUse(title: settings.enabled ? "In use" : "Chosen")
+                } else {
+                    LanternButton(title: "Use \(pack.name)", primary: true) { use(pack) }
+                        .accessibilityLabel("Use the \(pack.name) pack")
+                    LanternButton(title: "Play a sample") { playSample(pack) }
+                        .accessibilityLabel("Play a sample of the \(pack.name) pack")
+                }
+            }
+        } extra: {
+            Text(pack.detail)
+                .font(BrandFonts.sans(14))
+                .foregroundStyle(LanternPalette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 300, alignment: .leading)
+        }
+    }
+
+    private var gallery: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(SoundPack.all) { pack in
+                    SoundPackTile(pack: pack, showing: pack.id == showing.id, inUse: settings.pack?.id == pack.id,
+                                  inUseTitle: settings.enabled ? "In use" : "Chosen", play: { playSample(pack) }) { show(pack) }
+                        .id(pack.id)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        // Tiles' edges line up with the cards below, at the page margin.
+        .contentMargins(.horizontal, LanternPage.side - 10, for: .scrollContent)
+        .scrollPosition(id: $leading, anchor: .leading)
+    }
+
+    /// Arrows that page the row, for a mouse wheel that only scrolls up and down.
+    private var pager: some View {
+        let ids = SoundPack.all.map(\.id)
+        let at = leading.flatMap { ids.firstIndex(of: $0) } ?? 0
+        let page = 3
+        return HStack(spacing: 4) {
+            pagerButton(left: true, enabled: at > 0) { move(to: ids[max(0, at - page)]) }
+            pagerButton(left: false, enabled: at < ids.count - 4) { move(to: ids[min(ids.count - 1, at + page)]) }
+        }
+    }
+
+    private func pagerButton(left: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            LineGlyph(data: HorizonGlyphs.chevronDown, size: 14, lineWidth: 2.2)
+                .rotationEffect(.degrees(left ? 90 : -90))
+                .frame(width: 26, height: 26)
+                .background(LanternPalette.ground, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(LanternPress())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(left ? "Earlier packs" : "More packs")
+    }
+
+    private func move(to id: String) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { leading = id }
+    }
+
+    private func show(_ pack: SoundPack) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { browsing = pack.id }
+    }
+
+    /// Plays the sound the scene names the pack by, at the main volume. A numbered set plays
+    /// one of its versions, as the hook would.
+    private func playSample(_ pack: SoundPack) {
+        let sound = pack.sound(for: SoundPackHeadline.cue(for: pack))
+        SoundCueInstaller.preview(SoundCueSettings.Entry(on: true, sound: sound), volume: settings.volume)
+    }
+
+    // MARK: Cards
+
+    /// Where sounds play, and how loud.
+    private var toolsCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Play sounds in")
+                            .font(BrandFonts.sans(14.5, weight: .semibold))
+                        HStack(spacing: 6) {
+                            ForEach(visibleTools) { tool in toolChip(tool) }
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 8) {
+                        Image(systemName: "speaker.fill").font(.system(size: 11)).foregroundStyle(PopoverPalette.tertiary)
+                        Slider(value: $settings.volume, in: 0.1...1) { editing in
+                            if !editing { save() }
+                        }
+                        .tint(PopoverPalette.brand)
+                        .controlSize(.small)
+                        .frame(width: 130)
+                        .accessibilityLabel("Volume")
+                        Image(systemName: "speaker.wave.3.fill").font(.system(size: 11)).foregroundStyle(PopoverPalette.tertiary)
+                    }
+                    .disabled(!settings.enabled)
+                    .opacity(settings.enabled ? 1 : 0.5)
+                    .help("Volume")
+                }
+                ForEach(visibleTools) { tool in
+                    if settings.plays(in: tool), let note = note(for: tool) {
+                        smallLine(note, color: PopoverPalette.secondary)
+                    }
+                    if let message = toolErrors[tool] {
+                        smallLine(message, color: PopoverPalette.criticalText)
+                    }
+                }
+                smallLine(settings.enabled
+                          ? "LobsterOne adds small hooks to each tool's settings, so sounds play even when this app is closed. Your own hooks stay as they are."
+                          : "Sounds are off. Choose a tool and LobsterOne adds small hooks to its settings, so sounds play even when this app is closed. Your own hooks stay as they are.",
+                          color: PopoverPalette.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+    }
+
+    private var quietTimesCard: some View {
+        card {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "moon.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(PopoverPalette.tertiary)
+                        .accessibilityHidden(true)
+                    Text("Quiet times")
+                        .font(BrandFonts.sans(13.5, weight: .semibold))
+                    if settings.quietTimes.isEmpty {
+                        Text("None")
+                            .font(BrandFonts.sans(12.5))
+                            .foregroundStyle(PopoverPalette.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    PillButton(title: "Add", prominent: false) {
+                        settings.quietTimes.append(QuietTime())
+                        save()
+                    }
+                    .help("Add a quiet time: no sounds during those hours, every day")
+                    .accessibilityLabel("Add a quiet time")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                ForEach($settings.quietTimes) { $quiet in
+                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    quietRow($quiet)
+                }
+            }
         }
     }
 
@@ -2330,10 +2475,10 @@ private struct SoundsPane: View {
         })
     }
 
-    /// Applies a pack and plays its session-start sound as a taste.
+    /// Applies a pack and plays its sample as a taste.
     private func use(_ pack: SoundPack) {
         settings.apply(pack)
-        SoundCueInstaller.preview(settings.entry(.sessionStart), volume: settings.volume(for: .sessionStart))
+        playSample(pack)
         save()
     }
 
@@ -2428,7 +2573,7 @@ struct SoundPackCover: View {
     private static var cache: [String: NSImage] = [:]
 
     /// The pack's cover art, from Resources/Packs.
-    private static func art(_ id: String) -> NSImage? {
+    static func art(_ id: String) -> NSImage? {
         if let image = cache[id] { return image }
         #if SWIFT_PACKAGE
         let image = Bundle.module.url(forResource: "pack-\(id)", withExtension: "jpg", subdirectory: "Packs").flatMap(NSImage.init(contentsOf:))
