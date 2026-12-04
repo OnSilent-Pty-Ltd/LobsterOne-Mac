@@ -9,7 +9,7 @@ struct AwakeRows<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
     }
 }
 
@@ -83,7 +83,8 @@ struct AwakeHeader: View {
     static let frame = CGSize(width: 124, height: 88)
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        // Top-aligned, so the title sits at the same height as on pages without a drawing.
+        HStack(alignment: .top, spacing: 16) {
             DiskPaneHeader(title: title, about: about) { EmptyView() }
             AwakeArt(kind: art, width: min(Self.frame.width, Self.frame.height * AwakeArt.aspect(art)))
                 .frame(width: Self.frame.width, height: Self.frame.height, alignment: .trailing)
@@ -297,7 +298,7 @@ struct AwakeDonePicture: View {
             }
         }
         .padding(16)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("An agent is working from your prompt until its turn ends, even with no tokens for a long time. "
                             + "Then the Mac waits \(quietMinutes) minutes and sleeps. A token in that time starts the wait again.")
@@ -345,7 +346,7 @@ private struct AwakeTimeline: View {
                 Capsule().fill(PopoverPalette.brand).frame(width: width * turnEnds, height: 8).offset(y: barY)
                 if let restart {
                     // The wait so far is thrown away: a break in the bar where the token landed.
-                    Rectangle().fill(PopoverPalette.card).frame(width: 3, height: 8).offset(x: width * restart - 1, y: barY)
+                    Rectangle().fill(LanternPalette.card).frame(width: 3, height: 8).offset(x: width * restart - 1, y: barY)
                     name("Late token", at: restart, width: width)
                 }
                 note(quietNote, centre: ((restart ?? turnEnds) + sleeps) / 2, width: width)
@@ -447,7 +448,7 @@ struct AwakeTimerPane: View {
             }
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)

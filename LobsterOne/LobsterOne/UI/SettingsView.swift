@@ -174,6 +174,12 @@ struct SettingsView: View {
                         .padding(.bottom, 10)
                     Rectangle().fill(PopoverPalette.divider).frame(height: 1)
                 }
+            } else if let title = Self.embeddedTitle(router.tab) {
+                LanternPageTitle(title: title)
+                    .padding(.horizontal, LanternPage.side)
+                    .padding(.top, LanternPage.top)
+                    .padding(.bottom, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // A tab is built the first time it's opened and then kept, so Diagnostics doesn't
@@ -188,8 +194,8 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // In the app window the pages start below the clear title bar.
-            .padding(.top, embedded ? 30 : 0)
+            // In the app window a page without a headline starts below the clear title bar.
+            .padding(.top, embedded && Self.embeddedTitle(router.tab) == nil ? 30 : 0)
         }
         .frame(width: embedded ? nil : SettingsTab.windowWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -206,6 +212,17 @@ struct SettingsView: View {
         .task { notificationPermission = await PaceNotifier.permission() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { notificationPermission = await PaceNotifier.permission() }
+        }
+    }
+
+    /// The page's headline in the app window, where the sidebar names it. About has its own
+    /// picture and title, and Diagnostics and Logs lead back to it, so they have none.
+    static func embeddedTitle(_ tab: SettingsTab) -> String? {
+        switch tab {
+        case .preferences: "General"
+        case .aws: "AWS costs"
+        case .about, .diagnostics, .logs: nil
+        default: tab.title
         }
     }
 
@@ -268,8 +285,8 @@ struct SettingsView: View {
         ScrollView {
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
+                .padding(.horizontal, embedded ? LanternPage.side : 24)
+                .padding(.top, embedded ? 18 : 22)
                 .padding(.bottom, 26)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -602,8 +619,7 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
 
                 section("Design") {
                     VStack(spacing: 0) {
@@ -885,7 +901,7 @@ struct SettingsView: View {
                 }
             }
             .padding(16)
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
 
             section("This Mac") {
                 VStack(spacing: 0) {
@@ -1045,13 +1061,11 @@ struct SettingsView: View {
     /// A sentence-case label over a Sand card, the same pairing the popover uses.
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(BrandFonts.sans(13, weight: .medium))
-                .foregroundStyle(PopoverPalette.secondary)
-                .padding(.leading, 2)
+            if !(embedded && title == Self.embeddedTitle(router.tab)) {
+                LanternGroupTitle(text: title)
+            }
             content()
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
         }
     }
 
@@ -1188,8 +1202,7 @@ struct SettingsView: View {
                         if source.type != unconfiguredSources.last?.type { rowDivider }
                     }
                 }
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
             }
 
             HStack {
@@ -1596,15 +1609,14 @@ private struct PillButton: View {
         Button(action: action) {
             Text(title)
                 .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(prominent ? PopoverPalette.onBrand : PopoverPalette.text)
+                .foregroundStyle(prominent ? LanternPalette.onInk : LanternPalette.text)
                 .padding(.horizontal, 14)
                 .frame(height: 34)
-                .background(prominent ? (hovering ? PopoverPalette.primaryHover : PopoverPalette.brand)
-                                      : (hovering ? PopoverPalette.hover : PopoverPalette.background), in: Capsule())
-                .overlay(Capsule().strokeBorder(prominent ? Color.clear : PopoverPalette.lineStrong))
+                .background(prominent ? (hovering ? LanternPalette.ink.opacity(0.85) : LanternPalette.ink)
+                                      : (hovering ? LanternPalette.actions : LanternPalette.ground), in: Capsule())
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LanternPress())
         .onHover { hovering = $0 }
     }
 }
@@ -1972,10 +1984,7 @@ private struct SoundsPane: View {
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(BrandFonts.sans(13, weight: .medium))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.leading, 2)
+        LanternGroupTitle(text: title)
     }
 
     private func smallLine(_ text: String, color: Color) -> some View {
@@ -2331,8 +2340,7 @@ private struct SoundsPane: View {
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.card)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
     }
 }
 

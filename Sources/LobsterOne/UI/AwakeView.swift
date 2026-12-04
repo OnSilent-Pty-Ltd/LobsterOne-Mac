@@ -8,9 +8,10 @@ struct AwakeArt: View {
 
     let kind: Kind
     var width: CGFloat = 150
+    var glow = false
 
     var body: some View {
-        SpotArt(name: "awake-\(kind.rawValue)", folder: "Awake", width: width)
+        SpotArt(name: "awake-\(kind.rawValue)", folder: "Awake", width: width, glow: glow)
     }
 
     /// Width over height of each drawing as cut, to fit one into a frame.
@@ -151,9 +152,9 @@ struct AwakeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
             pane
-                .padding(.horizontal, 28)
-                .padding(.top, 44)
-                .padding(.bottom, 24)
+                .padding(.horizontal, LanternPage.side)
+                .padding(.top, LanternPage.top)
+                .padding(.bottom, LanternPage.bottom)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
@@ -180,7 +181,8 @@ struct AwakeView: View {
         let lit = model.hold.isHolding || !model.others.isEmpty
         return VStack(alignment: .leading, spacing: 0) {
             LanternScene(top: words.top, accent: words.accent) {
-                AwakeArt(kind: lit ? .lighthouse : .moon, width: 170)
+                // The lamp breathes while LobsterOne itself holds the Mac; another app's hold leaves it still.
+                AwakeArt(kind: lit ? .lighthouse : .moon, width: 170, glow: model.hold.isHolding)
             } actions: {
                 LanternActions { actions }
             } extra: {

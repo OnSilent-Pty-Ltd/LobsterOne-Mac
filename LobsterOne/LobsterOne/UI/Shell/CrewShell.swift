@@ -254,6 +254,8 @@ struct CrewArch: View {
         }
         .frame(width: Self.width, height: height)
         .clipShape(shape)
+        // No outline: a soft glow behind the arch lifts the cream portrait off the cream scene.
+        .background(shape.fill(LanternPalette.card).shadow(color: .black.opacity(0.13), radius: 10))
         .accessibilityHidden(true)
     }
 }

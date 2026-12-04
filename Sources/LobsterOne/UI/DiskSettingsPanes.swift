@@ -104,7 +104,7 @@ struct DiskAutomationPane: View {
                         }
                     }
                 }
-                .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
                 Text("Checked when LobsterOne starts and when you open it. Only what a page already marks as safe is ever cleared.")
                     .font(DiskFont.sans(12))
                     .foregroundStyle(PopoverPalette.secondary)
@@ -129,7 +129,7 @@ struct DiskAutomationPane: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 66)
-                .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -176,7 +176,7 @@ struct DiskSharingPane: View {
                             row(repository)
                         }
                     }
-                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                    .lanternGroup()
                     Text("Applies to worktrees made from now on. One on a branch with different dependencies should run its own install.")
                         .font(DiskFont.sans(12))
                         .foregroundStyle(PopoverPalette.secondary)
@@ -284,7 +284,7 @@ struct SharingPicture: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .accessibilityElement(children: .combine)
     }
 

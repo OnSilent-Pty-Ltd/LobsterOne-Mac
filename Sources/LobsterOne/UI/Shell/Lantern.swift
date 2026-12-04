@@ -118,7 +118,7 @@ struct LanternButton: View {
             .background(background, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LanternPress())
         .onHover { hovering = $0 }
     }
 
@@ -170,8 +170,8 @@ struct LanternCard<Art: View, Accessory: View>: View {
                     art.frame(height: 50, alignment: .bottomLeading)
                     Text(title)
                         .font(BrandFonts.sans(15, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(caption)
                         .font(BrandFonts.sans(13))
                         .foregroundStyle(LanternPalette.secondary)
@@ -186,7 +186,7 @@ struct LanternCard<Art: View, Accessory: View>: View {
                 .shadow(color: .black.opacity(hovering ? 0.06 : 0), radius: 9, y: 6)
                 .contentShape(RoundedRectangle(cornerRadius: 14))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LanternPress(depth: 0.985))
             .onHover { hovering = $0 }
             .accessibilityHint("Opens its page")
 
@@ -210,4 +210,70 @@ struct LanternTag: View {
             .padding(.vertical, 3)
             .background(good ? PopoverPalette.successBackground : LanternPalette.ground, in: Capsule())
     }
+}
+
+// MARK: - Pages after the first
+
+extension View {
+    /// A group of rows on a page: white, with a hairline, like the cards under a scene.
+    func lanternGroup(_ radius: CGFloat = 14) -> some View {
+        background(LanternPalette.card, in: RoundedRectangle(cornerRadius: radius))
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
+    }
+}
+
+/// A button that gives a little under the finger, then springs back.
+struct LanternPress: ButtonStyle {
+    var depth: CGFloat = 0.97
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? depth : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// The page title and the line under it, on every page after a feature's first.
+struct LanternPageTitle: View {
+    let title: String
+    var about: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(BrandFonts.sans(34, weight: .heavy))
+                .tracking(-0.03 * 34)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityAddTraits(.isHeader)
+            if let about, !about.isEmpty {
+                Text(about)
+                    .font(BrandFonts.sans(14))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .foregroundStyle(LanternPalette.text)
+    }
+}
+
+/// A heading over a group of rows inside a page.
+struct LanternGroupTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(BrandFonts.sans(14, weight: .bold))
+            .foregroundStyle(LanternPalette.text)
+            .padding(.leading, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Where every page after a feature's first starts, so titles line up from page to page.
+enum LanternPage {
+    static let side: CGFloat = 32
+    static let top: CGFloat = 52
+    static let bottom: CGFloat = 24
 }

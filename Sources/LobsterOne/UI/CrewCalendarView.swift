@@ -150,13 +150,13 @@ struct CrewCalendarView: View {
                 case .editor(let editing): editor(editing)
                 }
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 44)
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, LanternPage.top)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             footer
-                .padding(.horizontal, 28)
+                .padding(.horizontal, LanternPage.side)
                 .padding(.vertical, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -177,8 +177,10 @@ struct CrewCalendarView: View {
     private func heading(_ title: String, _ sub: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(BrandFonts.sans(20, weight: .bold))
-                .tracking(-0.03 * 20)
+                .font(BrandFonts.sans(34, weight: .heavy))
+                .tracking(-0.03 * 34)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Text(sub)
                 .font(BrandFonts.sans(13))
                 .foregroundStyle(PopoverPalette.secondary)
@@ -247,10 +249,10 @@ struct CrewCalendarView: View {
                     Text("New job")
                 }
                 .font(BrandFonts.sans(12.5, weight: .semibold))
-                .foregroundStyle(PopoverPalette.onBrand)
+                .foregroundStyle(LanternPalette.onInk)
                 .padding(.horizontal, 13)
                 .frame(height: 28)
-                .background(PopoverPalette.brand, in: Capsule())
+                .background(LanternPalette.ink, in: Capsule())
                 .contentShape(Capsule())
                 .opacity(nobody ? 0.45 : 1)
             }
@@ -923,12 +925,12 @@ private enum CalendarButtons {
         Button(action: action) {
             Text(title)
                 .font(BrandFonts.sans(small ? 12.5 : 13, weight: .semibold))
-                .foregroundStyle(PopoverPalette.onBrand)
+                .foregroundStyle(LanternPalette.onInk)
                 .lineLimit(1)
                 .padding(.horizontal, small ? 13 : 16)
                 .frame(maxWidth: small ? .infinity : nil)
                 .frame(height: small ? 28 : 32)
-                .background(PopoverPalette.brand, in: Capsule())
+                .background(LanternPalette.ink, in: Capsule())
                 .contentShape(Capsule())
                 .opacity(enabled ? 1 : 0.45)
         }

@@ -178,6 +178,8 @@ struct AppShellView: View {
     let parts: ShellParts
     let settings: SettingsView
     @ObservedObject private var disk: DiskMonitor
+    @Namespace private var pill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(router: ShellRouter, parts: ShellParts, settings: SettingsView) {
         self.router = router
@@ -207,7 +209,13 @@ struct AppShellView: View {
             Rectangle().fill(LanternPalette.groundLine).frame(width: 1)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // Each page fades in over the last, so moving around reads as one place changing.
+                .id(router.place)
+                .transition(.opacity)
         }
+        .environment(\.shellPill, pill)
+        // The sidebar's pill glides to the new page and the open feature unfolds, together.
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88), value: router.place)
         .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
@@ -321,6 +329,7 @@ struct ShellPageRow: View {
     let selected: Bool
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.shellPill) private var pill
 
     var body: some View {
         Button(action: action) {
@@ -332,8 +341,13 @@ struct ShellPageRow: View {
                 .padding(.trailing, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 30)
-                .background(selected ? LanternPalette.selected : hovering ? LanternPalette.rowHover : .clear,
-                            in: RoundedRectangle(cornerRadius: 8))
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 8).fill(LanternPalette.selected).pillGeometry(pill)
+                    } else if hovering {
+                        RoundedRectangle(cornerRadius: 8).fill(LanternPalette.rowHover)
+                    }
+                }
                 .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
@@ -438,5 +452,26 @@ struct DiskSidebarFooter: View {
         .font(BrandFonts.sans(12))
         .foregroundStyle(PopoverPalette.secondary)
         .padding(.leading, 10)
+    }
+}
+
+// MARK: - The sidebar's pill
+
+private struct ShellPillKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    /// Shared by every page row, so the one pill moves between them instead of blinking.
+    var shellPill: Namespace.ID? {
+        get { self[ShellPillKey.self] }
+        set { self[ShellPillKey.self] = newValue }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func pillGeometry(_ namespace: Namespace.ID?) -> some View {
+        if let namespace { matchedGeometryEffect(id: "shell.pill", in: namespace) } else { self }
     }
 }

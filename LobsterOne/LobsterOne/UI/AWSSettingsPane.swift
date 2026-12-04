@@ -68,7 +68,7 @@ struct AWSSettingsPane: View {
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 16)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
     }
 
     // MARK: - Logins
@@ -605,8 +605,7 @@ struct AWSSettingsPane: View {
                 .foregroundStyle(PopoverPalette.secondary)
                 .padding(.leading, 2)
             content()
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
         }
     }
 

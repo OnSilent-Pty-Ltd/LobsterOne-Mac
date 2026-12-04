@@ -13,8 +13,10 @@ struct CrewDigestView: View {
                     CrewFace(face: CrewDigestWriter.face, name: CrewDigestWriter.displayName, size: 44)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Aurelia's digest")
-                            .font(BrandFonts.sans(20, weight: .bold))
-                            .tracking(-0.03 * 20)
+                            .font(BrandFonts.sans(34, weight: .heavy))
+                            .tracking(-0.03 * 34)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                         Text(monitor.digest.map { "Written \(TeamFormat.when($0.date, now: Date()))" } ?? "Not written yet")
                             .font(BrandFonts.sans(13))
                             .foregroundStyle(PopoverPalette.secondary)
@@ -45,8 +47,8 @@ struct CrewDigestView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 44)
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, LanternPage.top)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
@@ -63,7 +65,7 @@ struct CrewDigestView: View {
                 Spacer()
                 button("Done", filled: true, action: close)
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, LanternPage.side)
             .padding(.vertical, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -117,10 +119,10 @@ struct CrewDigestView: View {
         Button(action: action) {
             Text(title)
                 .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(filled ? PopoverPalette.onBrand : PopoverPalette.text)
+                .foregroundStyle(filled ? LanternPalette.onInk : PopoverPalette.text)
                 .padding(.horizontal, 16)
                 .frame(height: 32)
-                .background(filled ? PopoverPalette.brand : PopoverPalette.card, in: Capsule())
+                .background(filled ? LanternPalette.ink : LanternPalette.ground, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

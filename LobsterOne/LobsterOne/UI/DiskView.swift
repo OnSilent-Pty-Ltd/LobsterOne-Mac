@@ -193,15 +193,15 @@ struct DiskPill: View {
                 if busy { DiskSpinner().colorScheme(filled ? .dark : .light) }
                 Text(title).font(DiskFont.sans(13, weight: .semibold))
             }
-            .foregroundStyle(filled ? PopoverPalette.onBrand : PopoverPalette.text)
-            .padding(.horizontal, 18)
-            .frame(height: 38)
-            .background(filled ? (hovering ? PopoverPalette.primaryHover : PopoverPalette.brand)
-                               : (hovering ? PopoverPalette.cardHover : PopoverPalette.card), in: Capsule())
+            .foregroundStyle(filled ? LanternPalette.onInk : LanternPalette.text)
+            .padding(.horizontal, 16)
+            .frame(height: 34)
+            .background(filled ? (hovering ? LanternPalette.ink.opacity(0.85) : LanternPalette.ink)
+                               : (hovering ? LanternPalette.actions : LanternPalette.ground), in: Capsule())
             .opacity(enabled ? 1 : 0.55)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LanternPress())
         .disabled(busy)
         .onHover { hovering = $0 }
     }
@@ -259,20 +259,12 @@ struct DiskPaneHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(DiskFont.sans(22, weight: .bold))
-                    .tracking(-0.03 * 22)
-                Text(about)
-                    .font(DiskFont.sans(13.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(alignment: .top, spacing: 16) {
+            LanternPageTitle(title: title, about: about)
+                .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
     }
 }
 
@@ -280,12 +272,7 @@ struct DiskPaneHeader<Trailing: View>: View {
 struct DiskSectionTitle: View {
     let text: String
 
-    var body: some View {
-        Text(text)
-            .font(DiskFont.sans(12, weight: .semibold))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.leading, 2)
-    }
+    var body: some View { LanternGroupTitle(text: text) }
 }
 
 /// The square a row's symbol sits in.
@@ -297,7 +284,7 @@ struct DiskTile: View {
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(PopoverPalette.secondary)
             .frame(width: 36, height: 36)
-            .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 10))
+            .background(LanternPalette.ground, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -323,9 +310,9 @@ struct DiskView: View {
                 banners
                 pane
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 44)
-            .padding(.bottom, 24)
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, LanternPage.top)
+            .padding(.bottom, LanternPage.bottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
@@ -452,7 +439,7 @@ struct DiskView: View {
         let piles = Array(piles.prefix(3))
         return VStack(alignment: .leading, spacing: 0) {
             LanternScene(top: words.top, accent: words.accent) {
-                DiskArt(kind: .box, width: 190)
+                DiskArt(kind: .box, width: 190, glow: monitor.isWorking)
             } actions: {
                 LanternActions {
                     if totals.measured, totals.safe > 0 {
@@ -575,7 +562,7 @@ struct DiskItemsPane: View {
                             smallRow(small, folded: folded)
                         }
                     }
-                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                    .lanternGroup()
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }

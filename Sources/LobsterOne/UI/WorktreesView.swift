@@ -273,7 +273,7 @@ struct WorktreesPane: View {
                 }
             }
         }
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
     }
 
     private func summary(_ repository: WorktreeSnapshot.Repository) -> String {

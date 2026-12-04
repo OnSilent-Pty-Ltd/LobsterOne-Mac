@@ -58,13 +58,13 @@ struct HireView: View {
                 case .done: done
                 }
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 44)
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, LanternPage.top)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             footer
-                .padding(.horizontal, 28)
+                .padding(.horizontal, LanternPage.side)
                 .padding(.vertical, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -83,8 +83,10 @@ struct HireView: View {
                     .foregroundStyle(PopoverPalette.brandText)
             }
             Text(title)
-                .font(BrandFonts.sans(20, weight: .bold))
-                .tracking(-0.03 * 20)
+                .font(BrandFonts.sans(34, weight: .heavy))
+                .tracking(-0.03 * 34)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             if let sub {
                 Text(sub)
                     .font(BrandFonts.sans(13))
@@ -559,10 +561,10 @@ struct HireView: View {
         Button(action: action) {
             Text(title)
                 .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(PopoverPalette.onBrand)
+                .foregroundStyle(LanternPalette.onInk)
                 .padding(.horizontal, 16)
                 .frame(height: 32)
-                .background(PopoverPalette.brand, in: Capsule())
+                .background(LanternPalette.ink, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
