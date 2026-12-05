@@ -288,6 +288,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// The AWS page came into view. Logins that failed get a free check each time,
     /// however recent the figures are.
     var onAWSPageOpened: (() -> Void)?
+    var onAddClaudeCodeBand: (() -> Void)?
     var onNotificationsViewed: (() -> Void)?
     /// Join from a town invite row: AppDelegate opens the town in the browser.
     var onJoinTown: ((String) -> Void)?
@@ -325,6 +326,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         /// Starts `aws sso login` for the logins whose sign-in expired. Only a click sends this.
         case awsSignIn
         case awsCancelSignIn
+        /// The Team page's nudge: adds the band to Claude Code, then shows Settings, Tools.
+        case addClaudeCodeBand
         case openURL(URL)
         /// Opens a file a crew member named, in the editor for source code rather than the file's
         /// own app, so a script or `.command` file is read, never run.
@@ -377,6 +380,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case .awsSettings: onShowAWSSettings?()
         case .awsSignIn: onAWSSignIn?()
         case .awsCancelSignIn: onAWSCancelSignIn?()
+        case .addClaudeCodeBand: onAddClaudeCodeBand?()
         case .openURL(let url): NSWorkspace.shared.open(url)
         case .openSource(let url):
             let editor = NSWorkspace.shared.urlForApplication(toOpen: .sourceCode)
