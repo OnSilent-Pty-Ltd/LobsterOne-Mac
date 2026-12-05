@@ -204,7 +204,7 @@ private let approvalRequired = #"""
     @Test func eachRowSaysWhatIsTrue() {
         let row = { ToolPluginsSection.detail(.init(tool: .orca, status: $0)) }
         #expect(row(.notInstalled) == ToolPlugin.Tool.orca.summary)
-        #expect(row(.notRunning) == "Open Orca to install LobsterOne's plugin in it.")
+        #expect(row(.notRunning) == "Orca is closed. Open it to install LobsterOne's plugin or to check on it.")
         #expect(row(.installed(current: false)).contains("newer version"))
     }
 }
