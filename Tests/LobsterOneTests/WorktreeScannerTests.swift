@@ -328,6 +328,13 @@ private final class FakeRepository {
 
 /// Worktrees another tool made, kept in that tool's folder outside the repository.
 @Suite struct ToolWorktreeTests {
+    @Test func t3CodesWorktreeFolderIsOneOfTheToolFolders() {
+        let tools = WorktreeScanner.toolFolders(home: "/Users/sam")
+        #expect(tools["/Users/sam/.t3/worktrees"] == "T3 Code")
+        #expect(WorktreeScanner.tool(for: "/Users/sam/.t3/worktrees/app/t3-fix-login", in: tools) == "T3 Code")
+        #expect(WorktreeScanner.tool(for: "/Users/sam/.t3/userdata", in: tools) == nil)
+    }
+
     @Test func aWorktreeInAToolsFolderIsListedUnderItsRepository() throws {
         let repo = try FakeRepository()
         let tools = [repo.base + "/paseo": "Paseo"]
