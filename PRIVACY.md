@@ -81,6 +81,7 @@ Each file it edits gets a `.lobsterone-backup` copy first, where noted.
 | A folder in `.claude/worktrees/` that git does not list | Moved to the Trash, not deleted | Only when you press Trash on it in the Disk window |
 | `.claude/settings.local.json` in a repository, and a line in its `.git/info/exclude` if git would otherwise show that file as new | Claude Code's `worktree.symlinkDirectories`, so new worktrees link to the main checkout's `node_modules` or virtual environment | Only when you press Share in the Disk window; Stop takes it out again |
 | Scratch folders, old versions, build folders and npx tools, as above | The same deletions, without asking each time | Only for a kind whose "automatically" switch you have turned on, and only what that page already marks as safe and has not been used for the days you chose. Every switch is off until you turn it on |
+| `~/Library/Application Support/LobsterOne/ClaudeCode/` | The LobsterOne mod for Claude Code (the band above the prompt), installed into Claude Code at user scope with its own `claude plugin` commands. It reads your project's name, logo and colours on your Mac to draw the band and sends nothing. Removing it uninstalls the plugin and deletes the folder | When you add the mod (Settings → Tools, or the setup guide) |
 | `~/.zshrc`, `~/.bashrc`, `~/.zprofile`, `~/.bash_profile` | Comments out old telemetry lines | Only when you choose that fix in Diagnostics |
 
 ## Stopping it
