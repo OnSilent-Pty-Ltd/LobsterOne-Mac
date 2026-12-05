@@ -137,6 +137,10 @@ jobs:
           mkdir -p "$DEST"
           ditto ScreenSaver/build/LobsterOne.saver "$DEST/LobsterOne.saver"
 
+          # The Paseo and Orca plugins are plain files the app hands to those tools
+          # (ToolPlugin.swift). They ride along as resources and are sealed by the re-sign below.
+          ditto Plugins "$APP_PATH/Contents/Resources/Plugins"
+
           # Re-sign the app with the entitlements it was exported with.
           codesign -d --entitlements - --xml "$APP_PATH" > "$RUNNER_TEMP/app.entitlements"
 

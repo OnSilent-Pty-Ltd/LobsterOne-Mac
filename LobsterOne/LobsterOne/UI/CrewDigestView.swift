@@ -1,34 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The window for Aurelia's digest: the decisions as a checklist, then what she wrote.
-@MainActor
-final class CrewDigestWindow {
-    static let shared = CrewDigestWindow()
-    private var window: NSWindow?
-
-    func show(monitor: TeamMonitor) {
-        window?.close()
-        let view = CrewDigestView(monitor: monitor, close: { [weak self] in self?.window?.close() })
-        let host = NSHostingController(rootView: view)
-        host.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.title = "Crew"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        self.window = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-    }
-}
-
+/// The crew digest, written by Aurelia from every member's files: the decisions as a checklist,
+/// then what she wrote. The header says whom it covers and when a newer one would cover more.
 struct CrewDigestView: View {
     @ObservedObject var monitor: TeamMonitor
     let close: () -> Void
-
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -36,13 +13,26 @@ struct CrewDigestView: View {
                 HStack(spacing: 12) {
                     CrewFace(face: CrewDigestWriter.face, name: CrewDigestWriter.displayName, size: 44)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Aurelia's digest")
-                            .font(BrandFonts.sans(20, weight: .bold))
-                            .tracking(-0.03 * 20)
-                        Text(monitor.digest.map { "Written \(TeamFormat.when($0.date, now: Date()))" } ?? "Not written yet")
+                        Text("Crew digest")
+                            .font(BrandFonts.sans(34, weight: .heavy))
+                            .tracking(-0.03 * 34)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Text(byline)
                             .font(BrandFonts.sans(13))
                             .foregroundStyle(PopoverPalette.secondary)
+                            .lineLimit(2)
                     }
+                }
+                if let staleNote, !monitor.isPreparingDigest {
+                    Text(staleNote)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.brandText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 12))
                 }
                 if let digest = monitor.digest {
                     ScrollView {
@@ -54,14 +44,23 @@ struct CrewDigestView: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(maxHeight: .infinity)
+                } else if monitor.isPreparingDigest {
+                    LanternLoader(label: "Aurelia is reading the notebooks")
                 } else {
-                    Text("There is no digest yet. Ask for one from the Agents page.")
+                    Text("There is no digest yet. Once asked, Aurelia reads every charter, notebook and ledger and tells you what needs your eye.")
                         .font(BrandFonts.sans(13.5))
                         .foregroundStyle(PopoverPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let problem = monitor.digestProblem {
+                    Text(problem)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.criticalText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 6)
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, LanternPage.top)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
@@ -69,16 +68,49 @@ struct CrewDigestView: View {
                 if let digest = monitor.digest {
                     button("Open the file", filled: false) { NSWorkspace.shared.open(digest.url) }
                 }
+                // Runs Claude Code once on the person's plan, so it is only ever started from here or Today.
+                if monitor.keeper != nil {
+                    button(monitor.isPreparingDigest ? "Writing\u{2026}" : monitor.digest == nil ? "Ask for a digest" : "Write a new one",
+                           filled: false) { Task { await monitor.prepareDigest() } }
+                        .disabled(monitor.isPreparingDigest)
+                }
                 Spacer()
                 button("Done", filled: true, action: close)
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, LanternPage.side)
             .padding(.vertical, 14)
         }
-        .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
+    }
+
+    /// The crew by name, as the digest's sections are headed.
+    private var crewNames: [String] { monitor.snapshot?.members.map(\.displayName) ?? [] }
+
+    /// Who wrote it, when, and whom it covers.
+    private var byline: String {
+        guard let digest = monitor.digest else { return "Written by Aurelia, chief of staff, when you ask" }
+        var parts = ["By Aurelia", "written \(TeamFormat.when(digest.date, now: Date()))"]
+        let covered = digest.covers(crewNames)
+        if !covered.isEmpty { parts.append("covers \(ListFormatter.localizedString(byJoining: covered))") }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    /// Said when a new digest would tell more: someone is missing from it, or it is over a week old.
+    private var staleNote: String? {
+        guard let digest = monitor.digest else { return nil }
+        let names = crewNames
+        let missing = names.filter { !digest.covers(names).contains($0) }
+        if !missing.isEmpty, monitor.snapshot != nil {
+            let who = ListFormatter.localizedString(byJoining: missing)
+            return "It doesn\u{2019}t cover \(who) yet. Write a new one to include \(missing.count == 1 ? "them" : "everyone")."
+        }
+        if Date().timeIntervalSince(digest.date) > 7 * 24 * 3600 {
+            return "It\u{2019}s over a week old. Write a new one for this week."
+        }
+        return nil
     }
 
     private func decisions(_ decisions: [CrewDigest.Decision]) -> some View {
@@ -126,10 +158,10 @@ struct CrewDigestView: View {
         Button(action: action) {
             Text(title)
                 .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(filled ? PopoverPalette.onBrand : PopoverPalette.text)
+                .foregroundStyle(filled ? LanternPalette.onInk : PopoverPalette.text)
                 .padding(.horizontal, 16)
                 .frame(height: 32)
-                .background(filled ? PopoverPalette.brand : PopoverPalette.card, in: Capsule())
+                .background(filled ? LanternPalette.ink : LanternPalette.ground, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -152,7 +184,7 @@ struct DigestText: View {
         var result: [Block] = []
         for line in text.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("# ") else { continue } // the window has its own title
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("# ") else { continue } // the page has its own title
             let indent = line.prefix { $0 == " " }.count / 2
             if trimmed.hasPrefix("## ") {
                 result.append(Block(id: result.count, kind: .heading, text: String(trimmed.dropFirst(3))))

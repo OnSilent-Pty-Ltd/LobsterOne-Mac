@@ -88,3 +88,33 @@ nonisolated enum CrewFindings {
         """
     }
 }
+
+/// Which findings came from a run the app started from the calendar. Those are the ones the app
+/// asks about: nobody watched the run. A finding raised in a Claude Code session was read there.
+///
+/// Kept in the app's own folder, out of the crew's reach, one list of finding ids per member.
+nonisolated struct CrewScheduledFindings: Sendable {
+    let url: URL
+
+    init(supportDirectory: URL) {
+        url = supportDirectory.appendingPathComponent("scheduled-findings.json")
+    }
+
+    private func load() -> [String: [String]] {
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode([String: [String]].self, from: data) else { return [:] }
+        return saved
+    }
+
+    func ids(for agent: String) -> Set<String> { Set(load()[agent] ?? []) }
+
+    /// Notes what a run added. Ids no longer in the ledger are forgotten.
+    func record(_ added: Set<String>, for agent: String, ledger: [CrewFinding]) {
+        guard !added.isEmpty else { return }
+        var saved = load()
+        let present = Set(ledger.map(\.id))
+        saved[agent] = Array(Set(saved[agent] ?? []).union(added).intersection(present)).sorted()
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(saved) { try? data.write(to: url, options: .atomic) }
+    }
+}

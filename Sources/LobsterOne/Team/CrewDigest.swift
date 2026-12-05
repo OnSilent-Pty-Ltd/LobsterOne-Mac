@@ -16,6 +16,14 @@ nonisolated struct CrewDigest: Equatable, Sendable {
     let text: String
 
     var decisions: [Decision] { Self.decisions(in: text) }
+
+    /// Which of `names` have a section of their own ("## Wren"), in the order given.
+    func covers(_ names: [String]) -> [String] {
+        let headings = Set(text.split(whereSeparator: \.isNewline)
+            .filter { $0.hasPrefix("## ") }
+            .map { $0.dropFirst(3).trimmingCharacters(in: .whitespaces).lowercased() })
+        return names.filter { headings.contains($0.lowercased()) }
+    }
     var openDecisions: [Decision] { decisions.filter { !$0.done } }
 
     /// The digest without its Decisions section, which the window shows as a checklist instead.

@@ -229,7 +229,7 @@ struct DenScene {
 }
 
 /// Shows a `DenScene`, scaled to fill the view. Garry, the shells and the plants are true
-/// pixel art on one grid (see Sprites/README.md); the den is the web game's original. The
+/// pixel art on one grid (see ScreenSaver/Sprites/README.md); the den is the web game's original. The
 /// sand, shadows, sign glow, bubbles and sand puffs are made here on that same grid.
 ///
 /// Everything is a Core Animation layer, so a frame is a handful of position and image
@@ -331,7 +331,6 @@ final class DenView: NSView {
     ]
 
     override init(frame: NSRect) {
-        let bundle = Bundle(for: DenView.self)
         var names = ["den", "den_off", "kelp", "sea-fan", "garry-idle", "garry-blink", "garry-sleep",
                      "garry-cheer", "garry-wave", "garry-reach", "garry-grip", "garry-push"]
         names += (1...4).flatMap { ["garry-walk-\($0)", "garry-carry-\($0)-left"] }
@@ -339,7 +338,7 @@ final class DenView: NSView {
         names += (1...DenScene.shellKinds).map { "shell-\($0)" }
         var loaded: [String: CGImage] = [:]
         for name in names {
-            if let url = bundle.url(forResource: name, withExtension: "png"),
+            if let url = SaverAssets.sprite(name),
                let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
                 loaded[name] = CGImageSourceCreateImageAtIndex(source, 0, nil)
             }

@@ -55,6 +55,8 @@ struct ClosureAuthRecoveryEnvironment: AuthRecoveryEnvironment, @unchecked Senda
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusBar = StatusBarController()
+    /// Holds the Mac awake while agents work, and lets it go when they are done.
+    private lazy var awake = AwakeEngine()
     private let activityMonitor = ActivityMonitor()
     private let clientPolicyService = ClientPolicyService()
     private let codexScanner: CodexSessionScanner
@@ -76,9 +78,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let awsCosts = AWSCostService()
     private lazy var screensaverLeaderboard = ScreensaverLeaderboard(keychain: keychainService, auth: authService)
     private var setupWindow: NSWindow?
-    private var settingsWindow: NSWindow?
     private let settingsRouter = SettingsRouter()
-    private var settingsTitleCancellable: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
     private var statusFetchTask: Task<Void, Never>?
     private var configWatcher: ConfigWatcher?
@@ -117,6 +117,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Keeps the app from being napped, and nothing more. Plain `.userInitiated` also stops the
+    /// Mac from sleeping when idle, which this app did for as long as it ran; whether the Mac
+    /// stays awake is the Awake engine's call alone.
+    static let appNapOptions: ProcessInfo.ActivityOptions = .userInitiatedAllowingIdleSystemSleep
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         paceNotifier.onOpen = { [weak self] in self?.statusBar.showPopover() }
@@ -124,11 +129,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         _ = dictationHUD
         dictation.start()
 
-        // Prevent App Nap so polling timers keep firing when the app is in the background
-        appNapActivity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .idleSystemSleepDisabled],
-            reason: "Monitoring AI coding tool usage"
-        )
+        // Prevent App Nap so polling timers keep firing when the app is in the background.
+        appNapActivity = ProcessInfo.processInfo.beginActivity(options: Self.appNapOptions, reason: "Monitoring AI coding tool usage")
+
+        awake.start()
+        statusBar.awakeModel = awake.model
 
         try? SMAppService.mainApp.register()
 
@@ -153,6 +158,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ScreensaverInstaller.updateIfOutdated()
         screensaverSnapshot.style = ScreensaverInstaller.chosenStyle
 
+        // So is a Paseo plugin this app installed. It asks Paseo, which takes a moment: off the main thread.
+        Task.detached { ToolPlugin(.paseo)?.updateIfOutdated() }
+
         // Migrate credentials and config from old Robocog locations
         migrateFromRobocog()
 
@@ -161,10 +169,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusBar.onCheckForUpdates = { [weak self] in
             self?.checkForUpdatesOnRequest()
         }
+        AppShellWindow.shared.parts = { [weak self] in
+            guard let self else { return nil }
+            return ShellParts(
+                dashboard: statusBar.dashboard,
+                awake: statusBar.awakeModel, disk: statusBar.diskMonitor,
+                team: statusBar.teamMonitor, calendar: statusBar.calendarMonitor,
+                crewEnabled: UserDefaults.standard.object(forKey: TeamMonitor.enabledKey) as? Bool ?? true,
+                // The app delegate lives as long as the app, so holding it here is safe.
+                settingsRouter: settingsRouter, makeSettings: { self.makeSettingsView() })
+        }
         statusBar.onSettings = { [weak self] in self?.showSettings() }
         statusBar.onRefreshNow = { [weak self] in self?.pollingService.refreshNow() }
         statusBar.onShowDiagnostics = { [weak self] in self?.showSettings(tab: .diagnostics) }
         statusBar.onShowAWSSettings = { [weak self] in self?.showSettings(tab: .aws) }
+        statusBar.onAWSSignIn = { [weak self] in self?.awsCosts.signInToFailed() }
+        statusBar.onAWSCancelSignIn = { [weak self] in self?.awsCosts.cancelSignIn() }
+        statusBar.onAWSPageOpened = { [weak self] in
+            Task { await self?.awsCosts.retryFailed() }
+        }
         statusBar.onNotificationsViewed = { [weak self] in
             self?.pollingService.markAllNotificationsRead()
         }
@@ -191,18 +214,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] state in
                 guard let self else { return }
-                var mergedState = state
-
                 // Merge Anthropic real quota data when available
                 let anthState = self.anthropicQuotaService.state
-                if anthState.source == .oauthAPI {
-                    mergedState.percentUsed = anthState.primaryPct
-                    mergedState.isRealQuota = true
-                    mergedState.anthropicState = anthState
-                    if let planLabel = anthState.planLabel {
-                        mergedState.planTier = planLabel
-                    }
-                }
+                let mergedState = state.merging(anthropic: anthState)
 
                 self.statusBar.quotaState = mergedState
                 self.statusBar.updateDisplay()
@@ -231,13 +245,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        // The Anthropic fetch runs alongside the backend poll and usually lands after it,
+        // so merge again when it arrives. Otherwise the bar keeps the ~ estimate until the
+        // next poll, up to 15 minutes away (always the case right after launch).
+        anthropicQuotaService.$state
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] anthState in
+                guard let self else { return }
+                let mergedState = self.pollingService.quotaState.merging(anthropic: anthState)
+                self.statusBar.quotaState = mergedState
+                self.statusBar.updateDisplay()
+                self.statusBar.buildMenu()
+                self.screensaverSnapshot.update(quota: mergedState, burn: self.statusBar.sevenDayBurn)
+            }
+            .store(in: &cancellables)
+
         pollingService.$sevenDayBurn
             .receive(on: RunLoop.main)
             .sink { [weak self] burn in
                 guard let self else { return }
                 self.statusBar.sevenDayBurn = burn
+                self.statusBar.dashboard.burn = burn
                 self.statusBar.buildMenu()
                 self.screensaverSnapshot.update(quota: self.statusBar.quotaState, burn: burn)
+            }
+            .store(in: &cancellables)
+
+        // The window's Dashboard shows the same poll's figures; it makes no calls of its own for them.
+        pollingService.$today
+            .receive(on: RunLoop.main)
+            .sink { [weak self] today in self?.statusBar.dashboard.today = today }
+            .store(in: &cancellables)
+
+        pollingService.$awaitingFirstAnswer
+            .receive(on: RunLoop.main)
+            .sink { [weak self] waiting in
+                self?.statusBar.awaitingFirstPoll = waiting
+                self?.statusBar.dashboard.awaitingFirstPoll = waiting
             }
             .store(in: &cancellables)
 
@@ -491,6 +536,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             connectTool: { [weak self] tool in try await self?.addSource(tool.rawValue) },
             disconnectTool: { [weak self] tool in self?.removeSource(tool.rawValue) },
             previewSound: { entry, volume in SoundCueInstaller.preview(entry, volume: volume) },
+            awakeAvailable: { true },
+            awakeEnabled: { [weak self] in self?.awake.model.settings.agents ?? false },
+            awakeQuietMinutes: { [weak self] in self?.awake.model.settings.quietMinutes ?? AwakeSettings().quietMinutes },
+            setAwake: { [weak self] on, minutes in
+                self?.awake.model.settings.agents = on
+                self?.awake.model.settings.quietMinutes = minutes
+            },
+            otherAwakeApps: { AwakeOtherApps.running() },
             dictationEnabled: { DictationController.isEnabled },
             setDictationEnabled: { [weak self] on in self?.dictation.setEnabled(on) },
             selectedMicrophone: { DictationMicrophones.selectedUID },
@@ -519,15 +572,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await refreshScreensaverLeaderboard(force: true) }
     }
 
-    /// Opens Settings, or brings it forward, on the given tab (or the last one shown).
+    /// Opens the app window on Settings, at the given tab (or the last one shown).
     private func showSettings(tab: SettingsTab? = nil) {
-        if let tab { settingsRouter.tab = tab }
-        if let existing = settingsWindow, existing.isVisible {
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            return
-        }
+        AppShellWindow.shared.show(.settings(tab ?? settingsRouter.tab))
+    }
 
+    /// Settings with the app's hooks, for the app window.
+    private func makeSettingsView() -> SettingsView {
         let diagnosticsView = DiagnosticsView(
             runChecks: { [weak self] in
                 await self?.runDiagnosticChecks() ?? DiagnosticCheck.initial()
@@ -565,8 +616,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsView.dictation = dictation
         settingsView.account = settingsAccount()
         settingsView.awsCosts = awsCosts
+        settingsView.embedded = true
         settingsView.onSignOut = { [weak self] in
-            self?.settingsWindow?.close()
+            AppShellWindow.shared.close()
             self?.signOut()
         }
         settingsView.onCheckForUpdates = { [weak self] in
@@ -577,7 +629,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsView.onRunSetupGuide = { [weak self] in
             // Closed first: its pages hold what they read when they opened, and the guide changes it.
-            self?.settingsWindow?.close()
+            AppShellWindow.shared.close()
             self?.showSetupWizard(startAt: .tools)
         }
         settingsView.onTownInvitesChanged = { [weak self] enabled in
@@ -595,25 +647,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if installed { self.liveActivity.start() } else { self.liveActivity.stop() }
         }
 
-        // Same warm look as the popover, title bar included. One size for every tab, so the
-        // window stays put when you switch; SwiftUI doesn't size the window itself.
-        let host = NSHostingController(rootView: settingsView)
-        host.sizingOptions = []
-        let window = NSWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable]
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = PopoverPalette.backgroundNS
-        window.isReleasedWhenClosed = false
-        // The app's one window size; shorter only when the screen is, and the pages scroll then.
-        window.setContentSize(AppWindow.fitted)
-        // The title follows the tab, as in System Settings.
-        settingsTitleCancellable = settingsRouter.$tab
-            .receive(on: RunLoop.main)
-            .sink { [weak window] tab in window?.title = tab.title }
-        settingsWindow = window
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        return settingsView
     }
 
     /// Only while the leaderboard design is chosen and the screensaver is installed.

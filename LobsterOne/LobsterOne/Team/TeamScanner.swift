@@ -334,10 +334,13 @@ nonisolated enum TeamScanner {
     }
 
     /// The repository folder, not a worktree inside it: `…/Robocog---Mac/.claude/worktrees/x` reads as `Robocog---Mac`.
-    static func projectName(cwd: String) -> String {
+    /// A worktree in another tool's folder reads as its repository while the checkout is there.
+    static func projectName(cwd: String, tools: [String: String] = WorktreeScanner.toolFolders()) -> String {
         var path = cwd
         if let range = path.range(of: "/.claude/worktrees/") ?? path.range(of: "/.worktrees/") {
             path = String(path[..<range.lowerBound])
+        } else if let root = WorktreeScanner.repository(ofSession: path, tools: tools) {
+            path = root
         }
         return URL(fileURLWithPath: path).lastPathComponent
     }

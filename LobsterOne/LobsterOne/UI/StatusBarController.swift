@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
@@ -12,6 +13,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     @Published var unreadNotificationCount: Int = 0
     @Published var clientPolicy: ClientPolicy = .okDefault
     @Published var sevenDayBurn: SevenDayBurn?
+    /// Signed in, and the first status poll has not answered yet: the Code page waits for it
+    /// instead of asking the person to connect a tool.
+    @Published var awaitingFirstPoll = false
     /// Open invites into the harbour town, one popover row each.
     @Published var townInvites: [TownInvite] = []
     /// Unread count captured when the popover opened. The live count is cleared on open (the
@@ -20,20 +24,37 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// AWS costs, once connected: the popover gains its AWS page.
     @Published var awsConnected = false
     var costMonitor: CostMonitor?
-    /// The crew, for the popover's Team page.
-    let teamMonitor = TeamMonitor()
+    /// Today's figures and the boards, for the app window's Dashboard and the popover's tile.
+    let dashboard: DashboardService
+    /// The crew, for the popover's Agents page and its Crew tile.
+    let teamMonitor: TeamMonitor
     /// The crew's calendar: jobs set for a day and time, and what came of each.
-    let calendarMonitor = CrewCalendarMonitor()
+    let calendarMonitor: CrewCalendarMonitor
+    /// What coding agents have left on disk, for the popover's tile and the Disk window.
+    let diskMonitor: DiskMonitor
+    /// What is keeping the Mac awake, for the moon in the popover's footer and the Awake window.
+    /// Nil until there is something real behind it, and the moon stays hidden.
+    var awakeModel: AwakeModel?
     private var crewWatcher: CrewWatcher?
     private var crewSubscriptions: Set<AnyCancellable> = []
     /// Shows a dot in the menu bar while a crew member needs attention.
     static let crewInMenuBarKey = "crewInMenuBar"
     /// Said on the AWS page when the list may not be the whole bill.
-    @Published var awsNote: String?
+    @Published var awsNote: AWSCostService.PageNote?
     /// How many logins a refresh reads through; each is one billed request.
     @Published var awsLoginCount = 1
     /// Adds this month's AWS total to the menu bar title (on unless switched off in Settings).
     var costInMenuBar = false
+
+    /// The parts are passed in only by the render test, which draws the popover with sample ones.
+    init(dashboard: DashboardService? = nil, teamMonitor: TeamMonitor? = nil,
+         calendarMonitor: CrewCalendarMonitor? = nil, diskMonitor: DiskMonitor? = nil) {
+        self.dashboard = dashboard ?? DashboardService()
+        self.teamMonitor = teamMonitor ?? TeamMonitor()
+        self.calendarMonitor = calendarMonitor ?? CrewCalendarMonitor()
+        self.diskMonitor = diskMonitor ?? DiskMonitor()
+        super.init()
+    }
 
     func setup() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -56,6 +77,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         updateDisplay()
         buildMenu()
         startCrew()
+        Task { await diskMonitor.refresh() }
     }
 
     /// Watches the crew's files and keeps the menu bar in step, while the Team page is switched on.
@@ -84,7 +106,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
                 if note.userInfo?["run"] as? Bool == true {
                     Task { await self.calendarMonitor.run(key: key) }
                 } else {
-                    CrewCalendarWindow.shared.show(calendar: self.calendarMonitor, team: self.teamMonitor)
+                    self.showAppWindow(.crew(.calendar))
                 }
             }
             .store(in: &crewSubscriptions)
@@ -207,6 +229,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         if awsConnected, let monitor = costMonitor,
            UserDefaults.standard.string(forKey: "popoverPage") == PopoverPage.aws.rawValue {
             Task { await monitor.menuOpened() }
+            onAWSPageOpened?()
         }
         if TeamMonitor.isEnabled() {
             // A dot in the menu bar leads to the Team page; opening it is the look that clears the dot.
@@ -214,10 +237,12 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
                 UserDefaults.standard.set(PopoverPage.team.rawValue, forKey: "popoverPage")
                 teamMonitor.markNoticed()
             }
-            if UserDefaults.standard.string(forKey: "popoverPage") == PopoverPage.team.rawValue {
-                Task { await teamMonitor.menuOpened() }
-            }
+            // The Code page's Crew tile needs the crew too, so read it whichever tab opens (at most once a minute).
+            Task { await teamMonitor.menuOpened() }
         }
+        Task { await diskMonitor.menuOpened() }
+        // The Dashboard tile leads with today's best rank; the service reads the boards at most every few minutes.
+        Task { await dashboard.refresh() }
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -230,7 +255,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         guard let view = popover?.contentViewController?.view,
               let frameView = view.window?.contentView?.superview else { return }
         frameView.wantsLayer = true
-        frameView.layer?.backgroundColor = Self.resolved(PopoverPalette.backgroundNS, in: view.effectiveAppearance).cgColor
+        frameView.layer?.backgroundColor = Self.resolved(LauncherPalette.groundNS, in: view.effectiveAppearance).cgColor
     }
 
     /// A dynamic colour as it looks in the given appearance (layers and images keep a fixed colour).
@@ -246,6 +271,11 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         Task { @MainActor in self.bannerUnreadCount = 0 }
     }
 
+    /// Opens the app window at a page.
+    func showAppWindow(_ place: ShellPlace) {
+        AppShellWindow.shared.show(place)
+    }
+
     var onSignOut: (() -> Void)?
     var onQuit: (() -> Void)?
     var onSettings: (() -> Void)?
@@ -253,15 +283,24 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     var onRefreshNow: (() -> Void)?
     var onShowDiagnostics: (() -> Void)?
     var onShowAWSSettings: (() -> Void)?
+    var onAWSSignIn: (() -> Void)?
+    var onAWSCancelSignIn: (() -> Void)?
+    /// The AWS page came into view. Logins that failed get a free check each time,
+    /// however recent the figures are.
+    var onAWSPageOpened: (() -> Void)?
     var onNotificationsViewed: (() -> Void)?
     /// Join from a town invite row: AppDelegate opens the town in the browser.
     var onJoinTown: ((String) -> Void)?
-    /// Invoked when the user clicks "Download Now" from soft-nudge banner or block popover.
+    /// Invoked when the user clicks "Download Now" in the block popover.
     /// AppDelegate opens the URL in the default browser.
     var onPolicyDownload: ((String) -> Void)?
 
     enum PopoverAction: Equatable {
         case dashboard, refresh, settings, diagnostics, checkForUpdates, signOut, quit, banner
+        /// Opens the app window where it was left, or at the Dashboard the first time.
+        case openApp
+        /// Opens the app window at a page.
+        case open(ShellPlace)
         case joinTown(inviteId: String)
         /// Refresh on the AWS page. Each request is billed, so a press within five minutes
         /// of the last does nothing.
@@ -278,20 +317,32 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case crewDigest
         /// Opens the crew's calendar.
         case crewCalendar
+        /// Opens the Disk window.
+        case disk
+        /// Opens the Awake window.
+        case awake
         case awsSettings
+        /// Starts `aws sso login` for the logins whose sign-in expired. Only a click sends this.
+        case awsSignIn
+        case awsCancelSignIn
         case openURL(URL)
+        /// Opens a file a crew member named, in the editor for source code rather than the file's
+        /// own app, so a script or `.command` file is read, never run.
+        case openSource(URL)
     }
 
     /// Everything except Refresh closes the popover first, so windows and the browser
     /// open in front instead of behind a still-open popover.
     func perform(_ action: PopoverAction) {
         let staysOpen: Bool = switch action {
-        case .refresh, .refreshCosts, .refreshTeam, .removeCrew: true
+        case .refresh, .refreshCosts, .refreshTeam, .removeCrew, .awsSignIn, .awsCancelSignIn: true
         default: false
         }
         if !staysOpen { popover?.performClose(nil) }
         switch action {
-        case .dashboard: NSWorkspace.shared.open(URL(string: "\(Constants.appURL)/dashboard")!)
+        case .dashboard: showAppWindow(.dashboard)
+        case .openApp: showAppWindow(AppShellWindow.shared.place ?? .dashboard)
+        case .open(let place): showAppWindow(place)
         case .refresh: onRefreshNow?()
         case .settings: onSettings?()
         case .diagnostics: onShowDiagnostics?()
@@ -305,15 +356,17 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             }
         case .refreshTeam: Task { await teamMonitor.refresh() }
         case .hireCrew:
-            CrewWindow.shared.show { [weak self] in
-                Task { await self?.teamMonitor.refresh() }
-            }
+            showAppWindow(.crew(.hire))
         case .crewChanges(let name):
-            CrewChangesWindow.shared.show(member: name, monitor: teamMonitor)
+            showAppWindow(.crew(.changes(name)))
         case .crewDigest:
-            CrewDigestWindow.shared.show(monitor: teamMonitor)
+            showAppWindow(.crew(.digest))
         case .crewCalendar:
-            CrewCalendarWindow.shared.show(calendar: calendarMonitor, team: teamMonitor)
+            showAppWindow(.crew(.calendar))
+        case .disk:
+            showAppWindow(.cleanUp(.overview))
+        case .awake:
+            showAppWindow(.awake(.overview))
         case .removeCrew(let name):
             do {
                 try CrewInstaller().remove(agentNamed: name)
@@ -322,10 +375,22 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             }
             Task { await teamMonitor.refresh() }
         case .awsSettings: onShowAWSSettings?()
+        case .awsSignIn: onAWSSignIn?()
+        case .awsCancelSignIn: onAWSCancelSignIn?()
         case .openURL(let url): NSWorkspace.shared.open(url)
+        case .openSource(let url):
+            let editor = NSWorkspace.shared.urlForApplication(toOpen: .sourceCode)
+                ?? NSWorkspace.shared.urlForApplication(toOpen: .plainText)
+            if let editor {
+                NSWorkspace.shared.open([url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
         case .banner:
-            if clientPolicy.level == .soft, let url = clientPolicy.downloadUrl {
-                onPolicyDownload?(url)
+            // The update nudge runs the same Sparkle flow as Check for Updates, so the
+            // update installs in place instead of sending the person to a download page.
+            if clientPolicy.level == .soft {
+                onCheckForUpdates?()
             } else {
                 NSWorkspace.shared.open(URL(string: "\(Constants.appURL)/notifications")!)
                 onNotificationsViewed?()

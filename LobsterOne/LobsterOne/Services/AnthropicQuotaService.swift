@@ -12,19 +12,50 @@ final class AnthropicQuotaService: ObservableObject {
     private let credentialService = ClaudeCredentialService()
     private let apiClient = AnthropicAPIClient()
 
+    /// Last source line logged, so the switch between real quota and the ~ estimate
+    /// shows once in the log, with its reason, instead of on every poll.
+    private var lastSourceNote: String?
+
+    /// Set by a 429: no call goes out before this, however often the poll or Refresh asks.
+    private var quietUntil: Date?
+
+    /// A real reading this recent stays on screen through a failed call, so one rate limit
+    /// or dropped connection doesn't swap the meters for the ~ estimate.
+    static let keepRealReadingFor: TimeInterval = 30 * 60
+    /// Wait after a 429 that names no Retry-After.
+    static let defaultQuietPeriod: TimeInterval = 5 * 60
+
+    /// True when a failed call should leave `state` as it is rather than fall back to the estimate.
+    static func keepsReading(_ state: AnthropicQuotaState, now: Date) -> Bool {
+        state.source == .oauthAPI && now.timeIntervalSince(state.lastUpdated) < keepRealReadingFor
+    }
+
+    private func noteSource(_ note: String) {
+        guard note != lastSourceNote else { return }
+        lastSourceNote = note
+        DebugLog.shared.log(note)
+    }
+
     /// Fetch real quota and optionally sync the snapshot to the Robocog backend.
     func fetch(syncTo lobsterClient: APIClient? = nil, apiKey: String? = nil) async {
+        let now = Date()
+        if let quietUntil, now < quietUntil {
+            if !Self.keepsReading(state, now: now) { state.source = .robocogP90 }
+            return
+        }
         // Delegates a CLI-side token refresh when the stored token is expired
         // (e.g. overnight with no claude session), so we stay on real quota
         // instead of degrading to the ~P90 estimate.
         guard let creds = await credentialService.readCredentialsRefreshingIfNeeded() else {
             state.source = .robocogP90
+            noteSource("Quota source: estimate (~), no valid Claude token")
             return
         }
 
         do {
             let usage = try await apiClient.fetchUsage(accessToken: creds.accessToken)
             state = mapToState(usage, creds: creds)
+            noteSource("Quota source: real, from the Anthropic usage API")
             DebugLog.shared.log("Anthropic quota OK: 5h=\(state.fiveHourPct.map { "\(Int($0))%" } ?? "n/a"), 7d=\(state.sevenDayPct.map { "\(Int($0))%" } ?? "n/a")")
 
             // Sync to backend (fire-and-forget)
@@ -41,8 +72,18 @@ final class AnthropicQuotaService: ObservableObject {
             }
         } catch {
             let msg = (error as? AnthropicAPIError)?.displayMessage ?? error.localizedDescription
-            DebugLog.shared.log("Anthropic API failed: \(msg), falling back to P90")
-            state.source = .robocogP90
+            if case .rateLimited(let retryAfter) = error as? AnthropicAPIError {
+                let wait = retryAfter ?? Self.defaultQuietPeriod
+                quietUntil = Date().addingTimeInterval(wait)
+                DebugLog.shared.log("Anthropic usage API: quiet for \(Int(wait))s after a 429")
+            }
+            if Self.keepsReading(state, now: Date()) {
+                DebugLog.shared.log("Anthropic API failed: \(msg), keeping the last real reading")
+            } else {
+                DebugLog.shared.log("Anthropic API failed: \(msg), falling back to P90")
+                state.source = .robocogP90
+                noteSource("Quota source: estimate (~), Anthropic usage API failed: \(msg)")
+            }
         }
     }
 

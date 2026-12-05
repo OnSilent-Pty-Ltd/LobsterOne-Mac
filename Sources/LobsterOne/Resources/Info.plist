@@ -6,6 +6,16 @@
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>LobsterOne opens System Settings at the screen saver picker.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>LobsterOne looks in the repositories in your Desktop folder where your coding agents worked, to find the worktrees they left behind. Nothing is uploaded.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>LobsterOne looks in the repositories in your Documents folder where your coding agents worked, to find the worktrees they left behind. Nothing is uploaded.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>LobsterOne looks in the repositories in your Downloads folder where your coding agents worked, to find the worktrees they left behind. Nothing is uploaded.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>LobsterOne looks in the repositories on this disk where your coding agents worked, to find the worktrees they left behind. Nothing is uploaded.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>LobsterOne looks in the repositories on this network disk where your coding agents worked, to find the worktrees they left behind. Nothing is uploaded.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>LobsterOne listens while you hold the dictation key, and turns what you say into text on this Mac.</string>
     <key>CFBundleURLTypes</key>

@@ -216,6 +216,12 @@ nonisolated struct CrewNote: Equatable, Sendable {
     var findings: [CrewFinding] = []
 
     var openFindings: [CrewFinding] { findings.filter { $0.status == .open } }
+    /// Ids of the findings a scheduled run added; only those are put to the person in the app.
+    var scheduled: Set<String> = []
+    /// Open findings from scheduled runs, waiting for a ruling.
+    var waitingFindings: [CrewFinding] { openFindings.filter { scheduled.contains($0.id) } }
+    /// Findings from scheduled runs already ruled on.
+    var ruledScheduled: Int { findings.filter { $0.status != .open && scheduled.contains($0.id) }.count }
     /// Findings the owner has ruled on, and how many of those were kept.
     var decidedFindings: (kept: Int, total: Int) {
         (findings.filter { $0.status == .kept }.count, findings.filter { $0.status != .open }.count)
@@ -271,6 +277,7 @@ nonisolated struct CrewKeeper: Sendable {
         installer.refreshGuard()
         var report = CrewReport()
         let state = loadState()
+        let scheduled = CrewScheduledFindings(supportDirectory: installer.supportDirectory)
         for member in members {
             let charter = try? Data(contentsOf: member.charterURL)
             if let charter { history.record(member.name, .charter, content: charter, at: now) }
@@ -289,6 +296,7 @@ nonisolated struct CrewKeeper: Sendable {
                 if growth != 0 { note.notebookGrowth = growth }
             }
             note.findings = CrewFindings.read(for: member)
+            note.scheduled = scheduled.ids(for: member.name)
             report.notes[member.name] = note
 
             if member.persona != nil, let charter {
@@ -303,9 +311,10 @@ nonisolated struct CrewKeeper: Sendable {
                     try? installer.acceptCharter(agentNamed: member.name)
                 }
             }
-            if let first = note.openFindings.first {
-                var item = attention(.findings, member, detail: CrewHistory.hash(Data(note.openFindings.map(\.id).joined(separator: "\n").utf8)))
-                item.count = note.openFindings.count
+            // Only what a scheduled run found: a session's findings were read in the session.
+            if let first = note.waitingFindings.first {
+                var item = attention(.findings, member, detail: CrewHistory.hash(Data(note.waitingFindings.map(\.id).joined(separator: "\n").utf8)))
+                item.count = note.waitingFindings.count
                 item.detail = first.summary
                 report.attention.append(item)
             }

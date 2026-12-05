@@ -21,10 +21,12 @@ extension HorizonGlyphs {
 }
 
 /// "Code | Agents | Infra", under the popover header once there is more than one page to show.
-/// Shortcuts follow the order shown: ⌘1 for the first page, ⌘2 for the next.
+/// Shortcuts follow the order shown: ⌘1 for the first page, ⌘2 for the next. A page in `alerts`
+/// carries a dot while it is not the one open.
 struct PopoverPageSwitch: View {
     @Binding var page: PopoverPage
     let pages: [PopoverPage]
+    var alerts: Set<PopoverPage> = []
 
     var body: some View {
         HStack(spacing: 2) {
@@ -33,23 +35,27 @@ struct PopoverPageSwitch: View {
             }
         }
         .padding(3)
-        .background(PopoverPalette.card, in: Capsule())
+        .lanternGroup(14)
     }
 
     private func segment(_ title: String, _ value: PopoverPage, shortcut: Int) -> some View {
         let selected = page == value
+        let dot = alerts.contains(value) && !selected
         return Button { page = value } label: {
-            Text(title)
-                .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(selected ? PopoverPalette.onBrand : PopoverPalette.secondary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 26)
-                .background(selected ? PopoverPalette.brand : Color.clear, in: Capsule())
-                .contentShape(Capsule())
+            HStack(spacing: 5) {
+                Text(title)
+                if dot { Circle().fill(PopoverPalette.brand).frame(width: 6, height: 6) }
+            }
+            .font(BrandFonts.sans(13, weight: .semibold))
+            .foregroundStyle(selected ? PopoverPalette.onBrand : PopoverPalette.secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 26)
+            .background(selected ? PopoverPalette.brand : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+            .contentShape(RoundedRectangle(cornerRadius: 11))
         }
         .buttonStyle(.plain)
         .help("\(title) (⌘\(shortcut))")
-        .accessibilityLabel("\(title) page")
+        .accessibilityLabel(dot ? "\(title) page, needs a look" : "\(title) page")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -62,16 +68,16 @@ struct AWSCostsView: View {
     let perform: (StatusBarController.PopoverAction) -> Void
     /// Set when the list may not be the whole bill: a login couldn't be read, or the one
     /// connected login sees a single account.
-    var note: String?
+    var note: AWSCostService.PageNote?
     /// How many logins a refresh reads through; each is one billed request.
     @State private var expandedID: String?
     @State private var copiedCommand = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let hPad: CGFloat = 16
+    private let hPad: CGFloat = 14
 
     init(monitor: CostMonitor, now: Date, perform: @escaping (StatusBarController.PopoverAction) -> Void,
-         expandedID: String? = nil, note: String? = nil) {
+         expandedID: String? = nil, note: AWSCostService.PageNote? = nil) {
         self.note = note
         self.monitor = monitor
         self.now = now
@@ -114,14 +120,18 @@ struct AWSCostsView: View {
         return SpendTrend(thisMonth: total, lastMonth: monitor.lastMonthTotal ?? 0, forecast: monitor.forecastTotal)
     }
 
-    private func scopeNote(_ text: String) -> some View {
+    private func scopeNote(_ note: AWSCostService.PageNote) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(text)
+            if note.action == .waiting {
+                LanternDots(size: 5)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+            }
+            Text(note.text)
                 .font(BrandFonts.sans(12.5))
                 .foregroundStyle(PopoverPalette.warningText)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Open Settings") { perform(.awsSettings) }
+            Button(Self.linkTitle(note.action)) { perform(Self.linkAction(note.action)) }
                 .buttonStyle(.plain)
                 .font(BrandFonts.sans(12.5, weight: .semibold))
                 .foregroundStyle(PopoverPalette.warningText)
@@ -134,19 +144,34 @@ struct AWSCostsView: View {
         .padding(.horizontal, hPad)
     }
 
+    static func linkTitle(_ action: AWSCostService.PageNote.Action) -> String {
+        switch action {
+        case .openSettings: "Open Settings"
+        case .signIn: "Sign in"
+        case .waiting: "Cancel"
+        }
+    }
+
+    private static func linkAction(_ action: AWSCostService.PageNote.Action) -> StatusBarController.PopoverAction {
+        switch action {
+        case .openSettings: .awsSettings
+        case .signIn: .awsSignIn
+        case .waiting: .awsCancelSignIn
+        }
+    }
+
     private func totalCard(_ accounts: [AccountCost]) -> some View {
         let trend = totalTrend
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
-                Text("\(accounts.count == 1 ? "AWS" : "\(accounts.count) accounts") · \(monthName)")
+                Text("\(accounts.count > 1 ? "\(accounts.count) accounts" : "AWS") · \(monthName)")
                     .font(BrandFonts.sans(14))
                     .foregroundStyle(PopoverPalette.secondary)
                 Spacer(minLength: 4)
-                if monitor.isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.8)
-                        .frame(width: 16, height: 16)
+                // While the total is still to come its own placeholder says so; one sign is enough.
+                if monitor.isRefreshing, !totalPending {
+                    LanternDots(size: 5)
+                        .accessibilityElement()
                         .accessibilityLabel("Refreshing")
                 }
             }
@@ -157,6 +182,9 @@ struct AWSCostsView: View {
                     .font(BrandFonts.sans(25, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    // Before the first figures, a soft bar where the total will stand, not a dash.
+                    .opacity(totalPending ? 0 : 1)
+                    .overlay(alignment: .leading) { if totalPending { LanternSkeleton(width: 96, height: 20) } }
                 if let trend, let change = trend.change {
                     CostTrendPill(change: change, rising: trend.isRising, suffix: " vs \(lastMonthShortName)")
                 }
@@ -184,7 +212,7 @@ struct AWSCostsView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .accessibilityElement(children: .combine)
         .padding(.horizontal, hPad)
     }
@@ -233,6 +261,22 @@ struct AWSCostsView: View {
                 .padding(.vertical, 4)
                 .frame(minHeight: 32)
                 .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 8))
+            }
+            if let note, note.action != .openSettings, case .needsSignIn = error {
+                // Every login failed on an expired sign-in: the same one click renews them.
+                HStack(spacing: 8) {
+                    if note.action == .waiting {
+                        LanternDots(size: 5)
+                        Text(note.text).font(BrandFonts.sans(12.5))
+                    }
+                    Button { perform(Self.linkAction(note.action)) } label: {
+                        Text(Self.linkTitle(note.action))
+                            .font(BrandFonts.sans(13, weight: .semibold))
+                            .underline()
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             if let action = info.action {
                 Button {
@@ -286,8 +330,7 @@ struct AWSCostsView: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: listMaxHeight)
         .fixedSize(horizontal: false, vertical: true)
-        .background(PopoverPalette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .padding(.horizontal, hPad)
     }
 
@@ -297,17 +340,26 @@ struct AWSCostsView: View {
         }
     }
 
+    /// No figures yet and no error: they are on their way.
+    private var totalPending: Bool {
+        monitor.monthToDateTotal == nil && monitor.error == nil && (monitor.isRefreshing || monitor.snapshot == nil)
+    }
+
     private var emptyLine: some View {
-        Text(monitor.isRefreshing || monitor.snapshot == nil
-             ? "Fetching this month's costs\u{2026}"
-             : "No AWS spend recorded this month yet.")
-            .font(BrandFonts.sans(13.5))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, hPad)
+        Group {
+            if monitor.isRefreshing || monitor.snapshot == nil {
+                LanternLoader(label: "Fetching this month\u{2019}s costs")
+            } else {
+                Text("No AWS spend recorded this month yet.")
+                    .font(BrandFonts.sans(13.5))
+                    .foregroundStyle(PopoverPalette.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .lanternGroup()
+        .padding(.horizontal, hPad)
     }
 
     // MARK: - Caption

@@ -126,6 +126,8 @@ struct SettingsView: View {
     @State private var screensaverStyle = ScreensaverInstaller.chosenStyle
     @State private var screensaverSystem = ScreensaverSystemState(choice: .unknown, idleSeconds: nil)
     @State private var screensaverVersion: String?
+    /// The design the Screensaver page's slideshow is on; starts at the chosen one.
+    @State private var screensaverBrowsing = ScreensaverInstaller.chosenStyle
 
     let configService: ConfigService
     let onDisconnect: (String) -> Void
@@ -145,6 +147,9 @@ struct SettingsView: View {
     var dictation: DictationController?
     /// Reopens the setup guide at its first choice. Nil leaves the row out.
     var onRunSetupGuide: (() -> Void)?
+    /// Shown inside the app window, whose sidebar picks the tab: no tab bar of its own.
+    var embedded = false
+    @State private var showCredits = false
     @State private var isSendingTest = false
     @State private var testResult: String?
 
@@ -164,12 +169,20 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                SettingsTabBar(selection: $router.tab)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 10)
-                Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+            if !embedded {
+                VStack(spacing: 0) {
+                    SettingsTabBar(selection: $router.tab)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 2)
+                        .padding(.bottom, 10)
+                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                }
+            } else if let title = Self.embeddedTitle(router.tab) {
+                LanternPageTitle(title: title)
+                    .padding(.horizontal, LanternPage.side)
+                    .padding(.top, LanternPage.top)
+                    .padding(.bottom, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // A tab is built the first time it's opened and then kept, so Diagnostics doesn't
@@ -184,8 +197,11 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // In the app window a page without a headline starts below the clear title bar, unless
+            // it opens on a scene, which runs up under it.
+            .padding(.top, embedded && Self.embeddedTitle(router.tab) == nil && !Self.opensOnScene(router.tab) ? 30 : 0)
         }
-        .frame(width: SettingsTab.windowWidth)
+        .frame(width: embedded ? nil : SettingsTab.windowWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
@@ -203,12 +219,36 @@ struct SettingsView: View {
         }
     }
 
+    /// The page's headline in the app window, where the sidebar names it. About has its own
+    /// picture and title, and Diagnostics and Logs lead back to it, so they have none.
+    static func embeddedTitle(_ tab: SettingsTab) -> String? {
+        switch tab {
+        case .preferences: "General"
+        case .aws: "AWS costs"
+        case .about, .diagnostics, .logs: nil
+        // Sounds is a feature of its own in the sidebar, so it opens on a scene instead.
+        case .sounds: nil
+        default: tab.title
+        }
+    }
+
+    /// Pages that start with a scene, full width and up under the title bar.
+    static func opensOnScene(_ tab: SettingsTab) -> Bool { tab == .sounds }
+
+    #if DEBUG
+    /// The pack the Sounds scene opens on in offscreen renders, when not the one in use.
+    static var soundsBrowsingOverride: String?
+    #endif
+
     @ViewBuilder
     private func page(_ tab: SettingsTab) -> some View {
         switch tab {
         case .preferences: scrolling { preferencesTab }
         case .notifications: scrolling { notificationsTab }
-        case .sounds: scrolling { SoundsPane() }
+        case .sounds:
+            // The scene runs edge to edge, so the page brings its own scroll view and margins.
+            ScrollView { SoundsPane() }
+                .scrollBounceBehavior(.basedOnSize)
         case .tools: scrolling { toolsTab }
         case .screensaver: scrolling { screensaverTab }
         case .account: scrolling { accountTab }
@@ -262,8 +302,8 @@ struct SettingsView: View {
         ScrollView {
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
+                .padding(.horizontal, embedded ? LanternPage.side : 24)
+                .padding(.top, embedded ? 18 : 22)
                 .padding(.bottom, 26)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -426,9 +466,11 @@ struct SettingsView: View {
             }
 
             section("What an alert looks like") {
-                VStack(alignment: .leading, spacing: 12) {
+                // The preview on the left, the way to try it on the right.
+                HStack(alignment: .center, spacing: 16) {
                     AlertPreview()
-                    HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 8) {
                         PillButton(title: isSendingTest ? "Sending\u{2026}" : "Send a test alert", prominent: false) {
                             Task {
                                 isSendingTest = true
@@ -442,7 +484,9 @@ struct SettingsView: View {
                             Text(testResult)
                                 .font(BrandFonts.sans(12.5))
                                 .foregroundStyle(notificationPermission == .allowed ? PopoverPalette.secondary : PopoverPalette.criticalText)
+                                .multilineTextAlignment(.trailing)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: 170, alignment: .trailing)
                         }
                     }
                 }
@@ -547,6 +591,8 @@ struct SettingsView: View {
                     }
             }
 
+            ToolPluginsSection()
+
             section("What Claude Code sends") {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -574,39 +620,21 @@ struct SettingsView: View {
 
     // MARK: Screensaver
 
-    /// One LobsterOne screensaver with four designs, so the tab answers two things apart: is it
-    /// set up (installed, chosen in macOS, when it starts), and which design shows.
+    /// One LobsterOne screensaver with four designs. The page leads with a large picture of a
+    /// design, since that is what people come to choose, and keeps the setup (installed, chosen
+    /// in macOS, when it starts) to one card. While setup needs doing, that card comes first.
     private var screensaverTab: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 18) {
             if screensaverAvailable {
-                VStack(spacing: 0) {
-                    installedStep
-                    rowDivider
-                    chosenStep
-                    rowDivider
-                    timingStep
-                    if let screensaverError {
-                        rowDivider
-                        Text(screensaverError)
-                            .font(BrandFonts.sans(12.5))
-                            .foregroundStyle(PopoverPalette.criticalText)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-
-                section("Design") {
-                    VStack(spacing: 0) {
-                        ForEach(Array(ScreensaverStyle.allCases.enumerated()), id: \.element) { index, style in
-                            if index > 0 { rowDivider }
-                            designRow(style)
-                        }
-                    }
-                }
+                if screensaverNeedsSetup { screensaverStatus }
+                ScreensaverGallery(
+                    browsing: $screensaverBrowsing,
+                    chosen: screensaverStyle,
+                    installed: screensaverInstalled,
+                    canPreview: { if case .other = screensaverSystem.choice { return false }; return true }(),
+                    use: { choose($0, install: false) },
+                    preview: { ScreensaverInstaller.startNow() })
+                if !screensaverNeedsSetup { screensaverStatus }
             } else {
                 Text("The screensaver isn't included in this build.")
                     .font(BrandFonts.sans(13.5))
@@ -627,6 +655,8 @@ struct SettingsView: View {
     #if DEBUG
     /// Stands in for the real install and System Settings state, for offscreen renders in tests.
     static var screensaverStateOverride: (installed: Bool, version: String?, system: ScreensaverSystemState)?
+    /// The design the slideshow opens on in those renders, when not the chosen one.
+    static var screensaverBrowsingOverride: ScreensaverStyle?
     #endif
 
     private var screensaverAvailable: Bool {
@@ -640,62 +670,85 @@ struct SettingsView: View {
         screensaverInstalled && screensaverSystem.choice == .lobsterOne
     }
 
-    private var installedStep: some View {
-        Group {
-            if screensaverInstalled {
-                let version = screensaverVersion.map { "Version \($0). " } ?? ""
-                checklistStep(.done, title: "Installed", detail: "\(version)Updates with the app.") {
-                    DisconnectButton(title: "Remove") {
-                        run { try ScreensaverInstaller.remove() }
-                    }
-                    .accessibilityLabel("Remove the screensaver")
-                }
-            } else {
-                checklistStep(.todo(1), title: "Not installed", detail: "Takes a few seconds.") {
-                    PillButton(title: "Install with \(screensaverStyle.title)", prominent: true) { install() }
-                        .accessibilityLabel("Install the screensaver with the \(screensaverStyle.title) design")
-                }
-            }
-        }
+    /// Not installed, or macOS is known to show another screensaver: the fix leads the page.
+    private var screensaverNeedsSetup: Bool {
+        if case .other = screensaverSystem.choice { return true }
+        return !screensaverInstalled
     }
 
+    /// Setup in one card: a single line when all is well, a second with the fix when macOS
+    /// shows something else, and the install step before there is anything to show.
+    private var screensaverStatus: some View {
+        VStack(spacing: 0) {
+            if !screensaverInstalled {
+                checklistStep(.todo(1), title: "Not installed",
+                              detail: "Installs with \(screensaverStyle.title). Takes a few seconds.") {
+                    LanternButton(title: "Install", primary: true) { install() }
+                        .accessibilityLabel("Install the screensaver with the \(screensaverStyle.title) design")
+                }
+            } else if screensaverActive {
+                checklistStep(.done, title: "LobsterOne is your screensaver", detail: installedDetail) {
+                    LanternActions {
+                        settingsButton
+                        removeButton
+                    }
+                }
+            } else {
+                checklistStep(.done, title: "Installed", detail: installedDetail) {
+                    LanternActions { removeButton }
+                }
+                rowDivider
+                chosenStep
+            }
+            if let screensaverError {
+                rowDivider
+                Text(screensaverError)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.criticalText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .lanternGroup()
+    }
+
+    /// "Version 2026.11.18 · Starts after 5 minutes idle", with the fix when it never starts.
+    private var installedDetail: String {
+        let idle = screensaverSystem.idleSeconds
+        var parts: [String] = []
+        if let screensaverVersion { parts.append("Version \(screensaverVersion)") }
+        parts.append(ScreensaverSystemState.timingTitle(idle))
+        let line = parts.joined(separator: " \u{00B7} ")
+        return idle == 0 ? line + ". Set a time in System Settings, Lock Screen." : line
+    }
+
+    private var settingsButton: some View {
+        LanternButton(title: "Open System Settings") { ScreensaverInstaller.openScreenSaverSettings() }
+            .accessibilityLabel("Open Screen Saver in System Settings")
+    }
+
+    private var removeButton: some View {
+        LanternButton(title: "Remove") { run { try ScreensaverInstaller.remove() } }
+            .accessibilityLabel("Remove the screensaver")
+    }
+
+    /// Installed, but macOS shows another screensaver (or can't say which).
     private var chosenStep: some View {
         let mark: StepMark
         let title: String
-        let detail: String?
+        let detail: String
         let pickIt = "Pick LobsterOne at the bottom of the list, under Other."
         switch screensaverSystem.choice {
-        case .lobsterOne where screensaverInstalled:
-            (mark, title, detail) = (.done, "LobsterOne is your screensaver", nil)
-        case .unknown:
-            (mark, title, detail) = (.neutral, "Check that LobsterOne is chosen in System Settings", pickIt)
         case .other(let name):
             (mark, title, detail) = (.todo(2), "Not your screensaver yet", "macOS is using \(name ?? "another screensaver"). \(pickIt)")
-        case .lobsterOne:
-            // Still chosen in macOS after a remove: it has nothing to show until it's back.
-            (mark, title, detail) = (.todo(2), "Not your screensaver yet", "Install it, then \(pickIt.prefix(1).lowercased() + pickIt.dropFirst())")
+        default:
+            (mark, title, detail) = (.neutral, "Check that LobsterOne is chosen in System Settings", pickIt)
         }
-        return checklistStep(mark, title: title, detail: detail, dimmed: !screensaverInstalled) {
-            if !screensaverActive {
-                PillButton(title: "Open System Settings", prominent: screensaverInstalled) {
-                    ScreensaverInstaller.openScreenSaverSettings()
-                }
-                .disabled(!screensaverInstalled)
+        return checklistStep(mark, title: title, detail: detail) {
+            LanternButton(title: "Open System Settings", primary: true) { ScreensaverInstaller.openScreenSaverSettings() }
                 .accessibilityLabel("Open Screen Saver in System Settings")
-            }
-        }
-    }
-
-    private var timingStep: some View {
-        let idle = screensaverSystem.idleSeconds
-        let timeSet = (idle ?? 0) > 0
-        return checklistStep(timeSet && screensaverActive ? .done : .neutral,
-                             title: ScreensaverSystemState.timingTitle(idle),
-                             detail: idle == 0 ? "Set a time in System Settings, Lock Screen." : "Set in System Settings, Lock Screen.",
-                             dimmed: !screensaverInstalled) {
-            PillButton(title: "Preview now", prominent: false) { ScreensaverInstaller.startNow() }
-                .disabled(!screensaverInstalled)
-                .accessibilityLabel("Start the screensaver now")
         }
     }
 
@@ -752,67 +805,6 @@ struct SettingsView: View {
         .accessibilityHidden(true)
     }
 
-    /// One design: a radio, a still of it, one sentence, and either "Showing" or a way to show it.
-    private func designRow(_ style: ScreensaverStyle) -> some View {
-        let chosen = style == screensaverStyle
-        let showing = chosen && screensaverInstalled
-        return HStack(spacing: 14) {
-            ZStack {
-                if chosen {
-                    Circle().strokeBorder(PopoverPalette.brand, lineWidth: 5)
-                } else {
-                    Circle().fill(PopoverPalette.background)
-                    Circle().strokeBorder(PopoverPalette.lineStrong, lineWidth: 1.5)
-                }
-            }
-            .frame(width: 18, height: 18)
-            .accessibilityHidden(true)
-
-            Group {
-                if let image = ScreensaverInstaller.previewImage(style) {
-                    Image(nsImage: image).resizable().aspectRatio(16 / 9, contentMode: .fill)
-                } else {
-                    Rectangle().fill(PopoverPalette.background)
-                }
-            }
-            .frame(width: 128, height: 72)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11)
-                    .strokeBorder(chosen ? PopoverPalette.brand : .clear, lineWidth: 2)
-                    .padding(-4))
-            .padding(.vertical, 4)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(style.title)
-                        .font(BrandFonts.sans(14.5, weight: .semibold))
-                    if showing { Chip(text: "Showing") }
-                }
-                Text(style.summary)
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(style.title)\(showing ? ", showing" : ""). \(style.summary)")
-            .accessibilityAddTraits(chosen ? .isSelected : [])
-
-            // Before install, picking a row only chooses the design; the Install step above
-            // installs with it, so the rows don't repeat four identical install buttons.
-            if screensaverInstalled && !chosen {
-                PillButton(title: "Show this design", prominent: false) { choose(style, install: false) }
-                    .accessibilityLabel("Show \(style.title)")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .contentShape(Rectangle())
-        .onTapGesture { if !chosen { choose(style, install: false) } }
-    }
-
     private func choose(_ style: ScreensaverStyle, install: Bool) {
         screensaverStyle = style
         onScreensaverStyleChanged(style)
@@ -842,6 +834,7 @@ struct SettingsView: View {
             screensaverInstalled = override.installed
             screensaverSystem = override.system
             screensaverVersion = override.version
+            if let browsing = Self.screensaverBrowsingOverride { screensaverBrowsing = browsing }
             return
         }
         #endif
@@ -879,7 +872,7 @@ struct SettingsView: View {
                 }
             }
             .padding(16)
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
 
             section("This Mac") {
                 VStack(spacing: 0) {
@@ -941,64 +934,115 @@ struct SettingsView: View {
     // MARK: About
 
     private var aboutTab: some View {
-        VStack(spacing: 20) {
+        VStack(alignment: .leading, spacing: 22) {
+            // The app's own icon stands in for the page title, with the build beside it.
+            HStack(alignment: .center, spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 88, height: 88)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("LobsterOne")
+                        .font(BrandFonts.sans(34, weight: .heavy))
+                        .tracking(-0.03 * 34)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(versionText)
+                        .font(BrandFonts.mono(12.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+
             VStack(spacing: 0) {
-                GarrySprite(walking: router.tab == .about, scale: 1.6) // only while this tab shows
-                    .padding(.top, 6)
-                Rectangle().fill(PopoverPalette.lineStrong).frame(height: 1)
-                    .frame(maxWidth: 240)
+                aboutRow("Updates", "They download and install on their own while you're away from the keyboard.") {
+                    PillButton(title: "Check now", prominent: true) { onCheckForUpdates() }
+                }
+                rowDivider
+                aboutRow("Website", "lobsterone.ai") {
+                    PillButton(title: "Open", prominent: false) {
+                        NSWorkspace.shared.open(URL(string: "https://lobsterone.ai")!)
+                    }
+                }
             }
-            VStack(spacing: 6) {
-                Text("LobsterOne")
-                    .font(BrandFonts.sans(24, weight: .semibold))
-                Text(versionText)
-                    .font(BrandFonts.mono(12))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .textSelection(.enabled)
-                Text("Updates download and install on their own while you're away from the keyboard.")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-            }
+            .lanternGroup()
 
-            HStack(spacing: 8) {
-                PillButton(title: "Check for Updates", prominent: true) { onCheckForUpdates() }
-                PillButton(title: "lobsterone.ai", prominent: false) {
-                    NSWorkspace.shared.open(URL(string: "https://lobsterone.ai")!)
+            section("Something not working?") {
+                VStack(spacing: 0) {
+                    aboutLink("Diagnostics", "Run the checks, and fix what they find.") { router.tab = .diagnostics }
+                    rowDivider
+                    aboutLink("Logs", "What the app has been doing, newest last.") { router.tab = .logs }
                 }
             }
 
-            VStack(spacing: 8) {
-                Text("Something not working?")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                HStack(spacing: 8) {
-                    PillButton(title: "Diagnostics", prominent: false) { router.tab = .diagnostics }
-                    PillButton(title: "Logs", prominent: false) { router.tab = .logs }
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { showCredits.toggle() }
+                } label: {
+                    HStack {
+                        Text("Sound credits").font(BrandFonts.sans(14, weight: .semibold))
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .rotationEffect(.degrees(showCredits ? 90 : 0))
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(showCredits ? "Shown" : "Hidden")
+                if showCredits {
+                    Text("Mission and Mars audio courtesy NASA and NASA/JPL-Caltech; Saturn and Jupiter recordings courtesy NASA and The University of Iowa; the Bloop courtesy NOAA PMEL. Gravitational-wave chirp from LIGO via gwosc.org (CC BY 4.0). Modem handshake by ~peron, Internet Archive (CC BY 4.0). Numbers station and teletype recorded by Oona R\u{E4}is\u{E4}nen (public domain). Freesound CC0 recordings by eZZin, Squidems and SpliceSound; dial tones and boxing bell from Wikimedia Commons (CC0). LobsterOne isn't affiliated with or endorsed by NASA, NOAA or LIGO.")
+                        .font(BrandFonts.sans(12))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 14)
+                        .transition(.opacity)
                 }
             }
+            .background(LanternPalette.cardQuiet, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
 
-            Text("Sounds: mission and Mars audio courtesy NASA and NASA/JPL-Caltech; Saturn and Jupiter recordings courtesy NASA and The University of Iowa; the Bloop courtesy NOAA PMEL. Gravitational-wave chirp from LIGO via gwosc.org (CC BY 4.0). Modem handshake by ~peron, Internet Archive (CC BY 4.0). Numbers station and teletype recorded by Oona R\u{E4}is\u{E4}nen (public domain). Freesound CC0 recordings by eZZin, Squidems and SpliceSound; dial tones and boxing bell from Wikimedia Commons (CC0). LobsterOne isn't affiliated with or endorsed by NASA, NOAA or LIGO.")
-                .font(BrandFonts.sans(11.5))
-                .foregroundStyle(PopoverPalette.tertiary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack {
-                Text("Garry says thanks for keeping him busy.")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.tertiary)
-                Spacer(minLength: 8)
-                DisconnectButton(title: "Quit LobsterOne") { NSApp.terminate(nil) }
-            }
-            .padding(.top, 14)
-            .overlay(alignment: .top) {
-                Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-            }
+            DisconnectButton(title: "Quit LobsterOne") { NSApp.terminate(nil) }
+                .padding(.top, 2)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, embedded ? 22 : 0)
+    }
+
+    /// A row on About: a name, a line under it, and its control.
+    private func aboutRow<Control: View>(_ title: String, _ caption: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(BrandFonts.sans(14, weight: .semibold))
+                Text(caption)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            control()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(minHeight: 62)
+    }
+
+    /// A row on About that opens another page.
+    private func aboutLink(_ title: String, _ caption: String, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            aboutRow(title, caption) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(LanternPalette.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var versionText: String {
@@ -1039,13 +1083,11 @@ struct SettingsView: View {
     /// A sentence-case label over a Sand card, the same pairing the popover uses.
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(BrandFonts.sans(13, weight: .medium))
-                .foregroundStyle(PopoverPalette.secondary)
-                .padding(.leading, 2)
+            if !(embedded && title == Self.embeddedTitle(router.tab)) {
+                LanternGroupTitle(text: title)
+            }
             content()
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
         }
     }
 
@@ -1143,13 +1185,8 @@ struct SettingsView: View {
                 .font(BrandFonts.sans(17, weight: .semibold))
 
             if isDetectingTools {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("Looking for installed tools\u{2026}")
-                        .font(BrandFonts.sans(13.5))
-                        .foregroundStyle(PopoverPalette.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 60)
+                LanternLoader(label: "Looking for installed tools")
+                    .frame(maxWidth: .infinity, minHeight: 60)
             } else {
                 Text("Pick an installed tool to connect.")
                     .font(BrandFonts.sans(13.5))
@@ -1182,8 +1219,7 @@ struct SettingsView: View {
                         if source.type != unconfiguredSources.last?.type { rowDivider }
                     }
                 }
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
             }
 
             HStack {
@@ -1590,15 +1626,14 @@ private struct PillButton: View {
         Button(action: action) {
             Text(title)
                 .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(prominent ? PopoverPalette.onBrand : PopoverPalette.text)
+                .foregroundStyle(prominent ? LanternPalette.onInk : LanternPalette.text)
                 .padding(.horizontal, 14)
                 .frame(height: 34)
-                .background(prominent ? (hovering ? PopoverPalette.primaryHover : PopoverPalette.brand)
-                                      : (hovering ? PopoverPalette.hover : PopoverPalette.background), in: Capsule())
-                .overlay(Capsule().strokeBorder(prominent ? Color.clear : PopoverPalette.lineStrong))
+                .background(prominent ? (hovering ? LanternPalette.ink.opacity(0.85) : LanternPalette.ink)
+                                      : (hovering ? LanternPalette.actions : LanternPalette.ground), in: Capsule())
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LanternPress())
         .onHover { hovering = $0 }
     }
 }
@@ -1818,6 +1853,13 @@ private struct SoundsPane: View {
     @State private var detected: Set<SoundTool> = []
     /// The "Review…" popover for moments the person's own hooks already sound at.
     @State private var reviewingOwnSounds = false
+    /// The pack clicked in the gallery, shown in the scene; nil shows the one in use.
+    @State private var browsing: String?
+    /// The first tile showing in the gallery, so the arrows know where to go from.
+    @State private var leading: String?
+    /// The page's width, so the picture in the scene grows when the sidebar folds away.
+    @State private var pageWidth: CGFloat = 680
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let installer = SoundCueInstaller()
     private let systemSounds = SoundCueInstaller.systemSoundNames()
 
@@ -1833,128 +1875,71 @@ private struct SoundsPane: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            card {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Play sounds in")
-                                .font(BrandFonts.sans(14.5, weight: .semibold))
-                            HStack(spacing: 6) {
-                                ForEach(visibleTools) { tool in toolChip(tool) }
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                scene(showing)
+                    .id(showing.id)
+                    .transition(.opacity)
+            }
+            .background(LanternPalette.ground)
+
+            // Every pack in one row; a click shows it in the scene, and the scene's button uses it.
+            HStack(spacing: 6) {
+                LanternSectionHeader(title: "Packs")
+                pager
+            }
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, 20)
+            gallery
+                .padding(.top, 6)
+
+            VStack(alignment: .leading, spacing: 18) {
+                // With no tool chosen nothing plays, so where to play them comes first.
+                if !settings.enabled { toolsCard }
+
+                if !doubledMoments.isEmpty {
+                    ownSoundsNotice(doubledMoments)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("Moments")
+                    card {
+                        VStack(spacing: 0) {
+                            ForEach(Array(SoundCue.allCases.enumerated()), id: \.element) { index, cue in
+                                if index > 0 { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
+                                row(cue)
                             }
                         }
-                        Spacer(minLength: 8)
-                        HStack(spacing: 8) {
-                            Image(systemName: "speaker.fill").font(.system(size: 11)).foregroundStyle(PopoverPalette.tertiary)
-                            Slider(value: $settings.volume, in: 0.1...1) { editing in
-                                if !editing { save() }
-                            }
-                            .tint(PopoverPalette.brand)
-                            .controlSize(.small)
-                            .frame(width: 130)
-                            .accessibilityLabel("Volume")
-                            Image(systemName: "speaker.wave.3.fill").font(.system(size: 11)).foregroundStyle(PopoverPalette.tertiary)
-                        }
-                        .disabled(!settings.enabled)
-                        .opacity(settings.enabled ? 1 : 0.5)
-                        .help("Volume")
-                    }
-                    ForEach(visibleTools) { tool in
-                        if settings.plays(in: tool), let note = note(for: tool) {
-                            smallLine(note, color: PopoverPalette.secondary)
-                        }
-                        if let message = toolErrors[tool] {
-                            smallLine(message, color: PopoverPalette.criticalText)
-                        }
-                    }
-                    smallLine("LobsterOne adds small hooks to each tool's settings, so sounds play even when this app is closed. Your own hooks stay as they are.",
-                              color: PopoverPalette.tertiary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-            }
-
-            if !doubledMoments.isEmpty {
-                ownSoundsNotice(doubledMoments)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("Pack")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(SoundPack.all) { pack in
-                            SoundPackCover(pack: pack, selected: settings.pack?.id == pack.id) { use(pack) }
-                        }
-                    }
-                    // Room for the selected cover's outline.
-                    .padding(4)
-                }
-                .padding(.horizontal, -4)
-            }
-            .disabled(!settings.enabled)
-            .opacity(settings.enabled ? 1 : 0.55)
-
-            VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("Moments")
-                card {
-                    VStack(spacing: 0) {
-                        ForEach(Array(SoundCue.allCases.enumerated()), id: \.element) { index, cue in
-                            if index > 0 { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
-                            row(cue)
-                        }
                     }
                 }
-            }
-            .disabled(!settings.enabled)
-            .opacity(settings.enabled ? 1 : 0.55)
+                .disabled(!settings.enabled)
+                .opacity(settings.enabled ? 1 : 0.55)
 
-            card {
-                VStack(spacing: 0) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "moon.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(PopoverPalette.tertiary)
-                            .accessibilityHidden(true)
-                        Text("Quiet times")
-                            .font(BrandFonts.sans(13.5, weight: .semibold))
-                        if settings.quietTimes.isEmpty {
-                            Text("None")
-                                .font(BrandFonts.sans(12.5))
-                                .foregroundStyle(PopoverPalette.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        PillButton(title: "Add", prominent: false) {
-                            settings.quietTimes.append(QuietTime())
-                            save()
-                        }
-                        .help("Add a quiet time: no sounds during those hours, every day")
-                        .accessibilityLabel("Add a quiet time")
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    ForEach($settings.quietTimes) { $quiet in
-                        Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-                        quietRow($quiet)
-                    }
+                if settings.enabled { toolsCard }
+
+                quietTimesCard
+                    .disabled(!settings.enabled)
+                    .opacity(settings.enabled ? 1 : 0.55)
+
+                if let error {
+                    Text(error)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.criticalText)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("New sessions pick up changes; a session that's already open keeps the sounds it started with.")
+                        .font(BrandFonts.sans(12))
+                        .foregroundStyle(PopoverPalette.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 2)
                 }
             }
-            .disabled(!settings.enabled)
-            .opacity(settings.enabled ? 1 : 0.55)
-
-            if let error {
-                Text(error)
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.criticalText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("New sessions pick up changes; a session that's already open keeps the sounds it started with.")
-                    .font(BrandFonts.sans(12))
-                    .foregroundStyle(PopoverPalette.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 2)
-            }
+            .padding(.horizontal, LanternPage.side)
+            .padding(.top, 22)
+            .padding(.bottom, 26)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .onAppear {
             detected = Set([CodexSoundCueInstaller.isDetected() ? SoundTool.codex : nil,
                             VibeSoundCueInstaller.isDetected() ? SoundTool.vibe : nil].compactMap { $0 })
@@ -1962,14 +1947,192 @@ private struct SoundsPane: View {
             customSounds = installer.customSounds()
             let imported = Set(customSounds.map(\.label))
             macSounds = installer.soundsOnThisMac().filter { !imported.contains($0.deletingPathExtension().lastPathComponent) }
+            #if DEBUG
+            if let id = SettingsView.soundsBrowsingOverride { browsing = id }
+            #endif
+            // A pack far along the row is brought into view, with a neighbour before it.
+            let ids = SoundPack.all.map(\.id)
+            if leading == nil, let at = ids.firstIndex(of: showing.id), at > 2 { leading = ids[at - 1] }
+        }
+    }
+
+    // MARK: Packs
+
+    /// The pack the scene shows: the one last clicked in the gallery, else the one in use, else
+    /// the first (when the moments are a mix of the person's own).
+    private var showing: SoundPack {
+        SoundPack.all.first { $0.id == browsing } ?? settings.pack ?? SoundPack.all[0]
+    }
+
+    /// The pack shown large on the horizon, named by one of its own sounds, with the button that
+    /// plays that sound and, while it isn't in use, the one that uses it.
+    private func scene(_ pack: SoundPack) -> some View {
+        let cue = SoundPackHeadline.cue(for: pack)
+        let inUse = settings.pack?.id == pack.id
+        return LanternScene(top: pack.name + ".", accent: SoundPackHeadline.line(pack.sound(for: cue))) {
+            // 246 points at the narrowest page, so the second line of the headline keeps clear of it.
+            SoundPackArt(pack: pack, width: min(300, max(246, (pageWidth * 0.38).rounded())))
+        } actions: {
+            LanternActions {
+                if inUse {
+                    LanternButton(title: "Play a sample", primary: true) { playSample(pack) }
+                        .accessibilityLabel("Play a sample of the \(pack.name) pack")
+                    SoundPackInUse(title: settings.enabled ? "In use" : "Chosen")
+                } else {
+                    LanternButton(title: "Use \(pack.name)", primary: true) { use(pack) }
+                        .accessibilityLabel("Use the \(pack.name) pack")
+                    LanternButton(title: "Play a sample") { playSample(pack) }
+                        .accessibilityLabel("Play a sample of the \(pack.name) pack")
+                }
+            }
+        } extra: {
+            Text(pack.detail)
+                .font(BrandFonts.sans(14))
+                .foregroundStyle(LanternPalette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 300, alignment: .leading)
+        }
+    }
+
+    private var gallery: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(SoundPack.all) { pack in
+                    SoundPackTile(pack: pack, showing: pack.id == showing.id, inUse: settings.pack?.id == pack.id,
+                                  inUseTitle: settings.enabled ? "In use" : "Chosen", play: { playSample(pack) }) { show(pack) }
+                        .id(pack.id)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        // Tiles' edges line up with the cards below, at the page margin.
+        .contentMargins(.horizontal, LanternPage.side - 10, for: .scrollContent)
+        .scrollPosition(id: $leading, anchor: .leading)
+    }
+
+    /// Arrows that page the row, for a mouse wheel that only scrolls up and down.
+    private var pager: some View {
+        let ids = SoundPack.all.map(\.id)
+        let at = leading.flatMap { ids.firstIndex(of: $0) } ?? 0
+        let page = 3
+        return HStack(spacing: 4) {
+            pagerButton(left: true, enabled: at > 0) { move(to: ids[max(0, at - page)]) }
+            pagerButton(left: false, enabled: at < ids.count - 4) { move(to: ids[min(ids.count - 1, at + page)]) }
+        }
+    }
+
+    private func pagerButton(left: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            LineGlyph(data: HorizonGlyphs.chevronDown, size: 14, lineWidth: 2.2)
+                .rotationEffect(.degrees(left ? 90 : -90))
+                .frame(width: 26, height: 26)
+                .background(LanternPalette.ground, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(LanternPress())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(left ? "Earlier packs" : "More packs")
+    }
+
+    private func move(to id: String) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { leading = id }
+    }
+
+    private func show(_ pack: SoundPack) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { browsing = pack.id }
+    }
+
+    /// Plays the sound the scene names the pack by, at the main volume. A numbered set plays
+    /// one of its versions, as the hook would.
+    private func playSample(_ pack: SoundPack) {
+        let sound = pack.sound(for: SoundPackHeadline.cue(for: pack))
+        SoundCueInstaller.preview(SoundCueSettings.Entry(on: true, sound: sound), volume: settings.volume)
+    }
+
+    // MARK: Cards
+
+    /// Where sounds play, and how loud.
+    private var toolsCard: some View {
+        card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Play sounds in")
+                            .font(BrandFonts.sans(14.5, weight: .semibold))
+                        HStack(spacing: 6) {
+                            ForEach(visibleTools) { tool in toolChip(tool) }
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 8) {
+                        Image(systemName: "speaker.fill").font(.system(size: 11)).foregroundStyle(PopoverPalette.tertiary)
+                        Slider(value: $settings.volume, in: 0.1...1) { editing in
+                            if !editing { save() }
+                        }
+                        .tint(PopoverPalette.brand)
+                        .controlSize(.small)
+                        .frame(width: 130)
+                        .accessibilityLabel("Volume")
+                        Image(systemName: "speaker.wave.3.fill").font(.system(size: 11)).foregroundStyle(PopoverPalette.tertiary)
+                    }
+                    .disabled(!settings.enabled)
+                    .opacity(settings.enabled ? 1 : 0.5)
+                    .help("Volume")
+                }
+                ForEach(visibleTools) { tool in
+                    if settings.plays(in: tool), let note = note(for: tool) {
+                        smallLine(note, color: PopoverPalette.secondary)
+                    }
+                    if let message = toolErrors[tool] {
+                        smallLine(message, color: PopoverPalette.criticalText)
+                    }
+                }
+                smallLine(settings.enabled
+                          ? "LobsterOne adds small hooks to each tool's settings, so sounds play even when this app is closed. Your own hooks stay as they are."
+                          : "Sounds are off. Choose a tool and LobsterOne adds small hooks to its settings, so sounds play even when this app is closed. Your own hooks stay as they are.",
+                          color: PopoverPalette.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+    }
+
+    private var quietTimesCard: some View {
+        card {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "moon.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(PopoverPalette.tertiary)
+                        .accessibilityHidden(true)
+                    Text("Quiet times")
+                        .font(BrandFonts.sans(13.5, weight: .semibold))
+                    if settings.quietTimes.isEmpty {
+                        Text("None")
+                            .font(BrandFonts.sans(12.5))
+                            .foregroundStyle(PopoverPalette.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    PillButton(title: "Add", prominent: false) {
+                        settings.quietTimes.append(QuietTime())
+                        save()
+                    }
+                    .help("Add a quiet time: no sounds during those hours, every day")
+                    .accessibilityLabel("Add a quiet time")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                ForEach($settings.quietTimes) { $quiet in
+                    Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+                    quietRow($quiet)
+                }
+            }
         }
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(BrandFonts.sans(13, weight: .medium))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.leading, 2)
+        LanternGroupTitle(text: title)
     }
 
     private func smallLine(_ text: String, color: Color) -> some View {
@@ -2309,10 +2472,10 @@ private struct SoundsPane: View {
         })
     }
 
-    /// Applies a pack and plays its session-start sound as a taste.
+    /// Applies a pack and plays its sample as a taste.
     private func use(_ pack: SoundPack) {
         settings.apply(pack)
-        SoundCueInstaller.preview(settings.entry(.sessionStart), volume: settings.volume(for: .sessionStart))
+        playSample(pack)
         save()
     }
 
@@ -2325,8 +2488,7 @@ private struct SoundsPane: View {
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.card)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
     }
 }
 
@@ -2408,7 +2570,7 @@ struct SoundPackCover: View {
     private static var cache: [String: NSImage] = [:]
 
     /// The pack's cover art, from Resources/Packs.
-    private static func art(_ id: String) -> NSImage? {
+    static func art(_ id: String) -> NSImage? {
         if let image = cache[id] { return image }
         #if SWIFT_PACKAGE
         let image = Bundle.module.url(forResource: "pack-\(id)", withExtension: "jpg", subdirectory: "Packs").flatMap(NSImage.init(contentsOf:))

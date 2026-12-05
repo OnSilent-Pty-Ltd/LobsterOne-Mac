@@ -1,0 +1,337 @@
+import Foundation
+
+/// Today's figures for the Dashboard page, taken from the status poll the app already makes.
+struct DashboardToday: Equatable {
+    var tokens: Int
+    var costUsd: Double
+    var activeSeconds: Double
+    var linesNet: Int
+    var sessions: Int
+    var commits: Int
+    var prs: Int
+
+    static func from(_ realtime: RealtimeResponse) -> DashboardToday {
+        DashboardToday(tokens: realtime.tokens.total, costUsd: realtime.cost_usd,
+                       activeSeconds: realtime.active_seconds.total, linesNet: realtime.lines.net,
+                       sessions: realtime.sessions, commits: realtime.commits, prs: realtime.prs)
+    }
+}
+
+/// Where the person stands on one board.
+struct DashboardRank: Equatable {
+    let metric: String
+    let value: Double
+    let rank: Int
+    let totalUsers: Int
+    /// 0 to 1: the share of people behind you. The today-ranks route sends 0 to 100; it is
+    /// brought to this scale when decoded so the rest of the page needs one rule.
+    let percentile: Double
+
+    /// "Top 4%", worked out the way the web does it so the two never disagree.
+    var topPercent: Int { max(1, Int(((1 - percentile) * 100).rounded())) }
+
+    var title: String { Self.title(metric) }
+
+    /// 0 to 1: how far up the board you stand, for the meter beside a rank. Taken from the
+    /// rounded "top N%" so the meter and the words beside it always agree.
+    var standing: Double { min(1, max(0, 1 - Double(topPercent) / 100)) }
+
+    /// The board's name for the scene's headline, short enough to keep it to two lines.
+    var shortTitle: String {
+        switch metric {
+        case "lines_net": "lines"
+        case "prs": "PRs"
+        case "commits": "commits"
+        case "cost_efficiency": "cost efficiency"
+        case "active_seconds": "active time"
+        case "streak": "streak"
+        default: title.lowercased()
+        }
+    }
+
+    /// The boards' names as the web shows them.
+    static func title(_ metric: String) -> String {
+        switch metric {
+        case "lines_net": "Lines Shipped"
+        case "prs": "PRs Merged"
+        case "commits": "Commits"
+        case "cost_efficiency": "Cost Efficiency"
+        case "active_seconds": "Active Time"
+        case "streak": "Streak"
+        default: metric.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    /// The order the boards are listed in, on the web and here.
+    static let order = ["lines_net", "prs", "commits", "cost_efficiency", "active_seconds", "streak"]
+}
+
+/// Today's Lines Shipped board: its top and, if further down, you.
+struct DashboardRace: Equatable {
+    struct Row: Equatable {
+        let rank: Int
+        let name: String
+        let value: Double
+        let isYou: Bool
+    }
+
+    var yourRank: Int?
+    var rows: [Row]
+
+    /// Each row's bar as a share of the leader's value. Negative days (more lines removed than
+    /// added) draw no bar rather than a backwards one.
+    var fractions: [Double] { DashboardWeek.fractions(rows.map(\.value)) }
+
+    /// True when you are the only one on today's board.
+    var justYou: Bool { rows.count == 1 && rows[0].isYou }
+}
+
+/// The week's seven token buckets, shaped for the small chart and the streak dots.
+enum DashboardWeek {
+    /// Each value as a share of the largest, 0 to 1. All zeros (or nothing) gives all zeros.
+    static func fractions(_ values: [Double]) -> [Double] {
+        let peak = values.max() ?? 0
+        guard peak > 0 else { return values.map { _ in 0 } }
+        return values.map { min(1, max(0, $0 / peak)) }
+    }
+
+    static func fractions(_ values: [Int]) -> [Double] { fractions(values.map(Double.init)) }
+
+    /// The daily average over the days shown, as a share of the busiest day; nil when the week
+    /// is empty, so no line is drawn.
+    static func averageFraction(_ values: [Int]) -> Double? {
+        guard let peak = values.max(), peak > 0 else { return nil }
+        let average = Double(values.reduce(0, +)) / Double(values.count)
+        return average / Double(peak)
+    }
+
+    /// One dot per day: whether any tokens were used that day.
+    static func activeDays(_ burn: SevenDayBurn?) -> [Bool] {
+        (burn?.days ?? []).map { $0.tokens > 0 }
+    }
+}
+
+/// Streak and personal bests.
+struct DashboardPersonal: Equatable {
+    var currentStreak: Int
+    var longestStreak: Int
+    var bestLines: Double
+    var bestPRs: Double
+    var bestCommits: Double
+    var bestActiveSeconds: Double
+}
+
+/// Everything the boards gave back. A part that could not be read is nil or empty; the rest stands.
+struct DashboardBoards: Equatable {
+    var todayRanks: [DashboardRank] = []
+    var race: DashboardRace?
+    var weekRanks: [DashboardRank] = []
+    var personal: DashboardPersonal?
+
+    /// The rank to lead with: the best place on any of today's boards, falling back to the race
+    /// when the today-ranks route had nothing.
+    var best: DashboardRank? {
+        let ranked = todayRanks.filter { $0.rank > 0 }
+        if let best = ranked.min(by: { ($0.rank, -$0.percentile) < ($1.rank, -$1.percentile) }) { return best }
+        guard let race, let rank = race.yourRank, let you = race.rows.first(where: \.isYou) else { return nil }
+        let total = max(rank, race.rows.count)
+        return DashboardRank(metric: "lines_net", value: you.value, rank: rank, totalUsers: total,
+                             percentile: Double(total - rank) / Double(total))
+    }
+}
+
+// MARK: - Decoding
+
+/// The leaderboard responses, read loosely: Postgres numbers can arrive as strings, and a field
+/// missing from an older backend should not cost the whole page.
+enum DashboardDecode {
+    static let raceRows = 5
+
+    static func todayRanks(_ data: Data) throws -> [DashboardRank] {
+        try JSONDecoder().decode(RanksResponse.self, from: data).ranks(percentScale: 100)
+    }
+
+    static func weekRanks(_ data: Data) throws -> [DashboardRank] {
+        try JSONDecoder().decode(RanksResponse.self, from: data).ranks(percentScale: 1)
+            .sorted { (DashboardRank.order.firstIndex(of: $0.metric) ?? 99) < (DashboardRank.order.firstIndex(of: $1.metric) ?? 99) }
+    }
+
+    static func race(_ data: Data) throws -> DashboardRace {
+        let today = try JSONDecoder().decode(DailyResponse.self, from: data).today
+        let all = (today?.entries ?? []).compactMap { entry -> DashboardRace.Row? in
+            guard let rank = entry.rank?.int else { return nil }
+            return .init(rank: rank, name: entry.name ?? "Someone", value: entry.value?.value ?? 0, isYou: entry.is_you ?? false)
+        }
+        var rows = Array(all.prefix(raceRows))
+        if let you = all.first(where: \.isYou), !rows.contains(where: \.isYou) { rows.append(you) }
+        return DashboardRace(yourRank: today?.your_rank?.int ?? all.first(where: \.isYou)?.rank, rows: rows)
+    }
+
+    static func personal(_ data: Data) throws -> DashboardPersonal {
+        let decoded = try JSONDecoder().decode(PersonalResponse.self, from: data)
+        let bests = decoded.personal_bests
+        return DashboardPersonal(
+            currentStreak: decoded.streak?.current?.int ?? 0,
+            longestStreak: decoded.streak?.longest?.int ?? 0,
+            bestLines: bests?.lines?.value?.value ?? 0,
+            bestPRs: bests?.prs?.value?.value ?? 0,
+            bestCommits: bests?.commits?.value?.value ?? 0,
+            bestActiveSeconds: bests?.active_seconds?.value?.value ?? 0)
+    }
+
+    /// A number that may come as a number or a string.
+    struct Loose: Decodable {
+        let value: Double
+        var int: Int { Int(value.rounded()) }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            if let number = try? c.decode(Double.self) {
+                value = number
+            } else if let text = try? c.decode(String.self), let number = Double(text) {
+                value = number
+            } else {
+                throw DecodingError.dataCorruptedError(in: c, debugDescription: "Not a number")
+            }
+        }
+    }
+
+    private struct RanksResponse: Decodable {
+        let metrics: [Metric]?
+
+        struct Metric: Decodable {
+            let metric: String?
+            let value: Loose?
+            let rank: Loose?
+            let total_users: Loose?
+            let percentile: Loose?
+        }
+
+        func ranks(percentScale: Double) -> [DashboardRank] {
+            (metrics ?? []).compactMap { m in
+                guard let metric = m.metric, let rank = m.rank?.int else { return nil }
+                let percentile = min(1, max(0, (m.percentile?.value ?? 0) / percentScale))
+                return DashboardRank(metric: metric, value: m.value?.value ?? 0, rank: rank,
+                                     totalUsers: m.total_users?.int ?? 0, percentile: percentile)
+            }
+        }
+    }
+
+    private struct DailyResponse: Decodable {
+        let today: Today?
+
+        struct Today: Decodable {
+            let your_rank: Loose?
+            let entries: [Entry]?
+        }
+
+        struct Entry: Decodable {
+            let rank: Loose?
+            let name: String?
+            let value: Loose?
+            let is_you: Bool?
+        }
+    }
+
+    private struct PersonalResponse: Decodable {
+        let streak: Streak?
+        let personal_bests: Bests?
+
+        struct Streak: Decodable {
+            let current: Loose?
+            let longest: Loose?
+        }
+
+        struct Bests: Decodable {
+            let lines: Best?
+            let prs: Best?
+            let commits: Best?
+            let active_seconds: Best?
+        }
+
+        struct Best: Decodable {
+            let value: Loose?
+        }
+    }
+}
+
+// MARK: - Words
+
+enum DashboardWords {
+    /// What the boards say, as the scene's two lines.
+    static func headline(_ state: DashboardState) -> (top: String, accent: String) {
+        switch state {
+        case .loading:
+            return ("Checking the boards.", "One moment.")
+        case .signedOut:
+            return ("Your day so far.", "Ranks are on the web.")
+        case .unavailable:
+            return ("The boards are out of reach.", "Try again soon.")
+        case .ready(let boards):
+            guard let best = boards.best else { return ("No rank yet today.", "Ship something to get on the board.") }
+            return ("#\(best.rank) in \(best.shortTitle).", standing(best))
+        }
+    }
+
+    /// The second line under a rank: first place, a top share, or how many are behind.
+    static func standing(_ rank: DashboardRank) -> String {
+        if rank.rank == 1 { return rank.totalUsers > 1 ? "First of \(rank.totalUsers) today." : "First today." }
+        if rank.topPercent <= 50 { return "Top \(rank.topPercent)% today." }
+        let behind = rank.totalUsers - rank.rank
+        return behind > 0 ? "Ahead of \(behind) today." : "On the board today."
+    }
+
+    static func tokens(_ value: Int) -> String { SevenDayBurn.formatTokens(value) }
+
+    static func cost(_ usd: Double) -> String {
+        usd >= 100 ? String(format: "$%.0f", usd) : String(format: "$%.2f", usd)
+    }
+
+    /// "2 h 14 m", "38 m", "0 m".
+    static func duration(_ seconds: Double) -> String {
+        let minutes = Int(max(0, seconds) / 60)
+        if minutes >= 60 { return "\(minutes / 60) h \(minutes % 60) m" }
+        return "\(minutes) m"
+    }
+
+    /// Whole numbers with thousands separators; large ones shortened.
+    static func count(_ value: Double) -> String {
+        let whole = Int(value.rounded())
+        if abs(whole) >= 100_000 { return SevenDayBurn.formatTokens(abs(whole)).withSign(whole < 0) }
+        return whole.formatted(.number.grouping(.automatic))
+    }
+
+    /// "1h 28m", "38m": tighter, for the big figures where the units are drawn small.
+    static func shortDuration(_ seconds: Double) -> String {
+        duration(seconds).replacingOccurrences(of: " h", with: "h").replacingOccurrences(of: " m", with: "m")
+    }
+
+    /// A figure split into its number runs and its unit runs ("$", "K", "h ", "m"), so the units
+    /// can be drawn smaller than the digits.
+    static func figureRuns(_ value: String) -> [(text: String, isNumber: Bool)] {
+        var runs: [(text: String, isNumber: Bool)] = []
+        for character in value {
+            let number = character.isNumber || ".,-\u{2212}\u{202F}".contains(character)
+            if let last = runs.last, last.isNumber == number {
+                runs[runs.count - 1].text.append(character)
+            } else {
+                runs.append((String(character), number))
+            }
+        }
+        return runs
+    }
+
+    static func plural(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
+}
+
+private extension String {
+    func withSign(_ negative: Bool) -> String { negative ? "-" + self : self }
+}
+
+/// Where the boards stand: still loading, not signed in, out of reach, or read.
+enum DashboardState: Equatable {
+    case loading
+    case signedOut
+    case unavailable
+    case ready(DashboardBoards)
+}

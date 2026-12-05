@@ -9,6 +9,8 @@ The source is public so you can check exactly what the app does with your data. 
 - **Usage in the menu bar.** Tokens for Claude Code, Codex and Mistral Vibe, your Codex rate limits, and your real Claude five-hour and seven-day limits, with a warning when you're on pace to hit them.
 - **Crew.** Hire ready-made Claude Code agents (a reviewer, an upkeep checker and others) and schedule when to send them off.
 - **Sound cues.** Hear when an agent starts, finishes, or is waiting on you. The packs are built from NASA, NOAA and other recordings.
+- **Awake.** Keeps your Mac awake while Claude Code or Codex is working and lets it sleep ten minutes after the last agent is done. Lid open only.
+- **Disk.** See what your agents have left behind (worktrees, build folders, scratch files, old tools) and clear what is safe.
 - **AWS costs.** Your AWS spend next to your AI spend, fetched straight from AWS with your own credentials.
 - **Dictation.** Hold a key, speak, and the words land where your cursor is. Runs on your Mac with Apple's speech model (macOS 26).
 - **Screensaver** showing your numbers, and notifications from your LobsterOne account and team.

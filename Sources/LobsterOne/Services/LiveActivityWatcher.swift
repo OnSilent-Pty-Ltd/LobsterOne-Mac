@@ -20,11 +20,22 @@ final class LiveActivityWatcher {
     private var codexKinds: [String: ActivityEvent.Kind] = [:]
     private let roots: [URL]
     private let post: (ActivityEvent) -> Void
+    /// Every new line of every log, for a reader that wants more than token counts. The date
+    /// is when the log was last written, for lines read from its end at the start; nil for
+    /// lines that have just landed.
+    private let onLines: ((String, [Data], Date?) -> Void)?
+    /// How much of each recent log's end `onLines` is given at the start, so its reader knows
+    /// where things stand without waiting for the next line.
+    private let primeTail: Int
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
-         post: @escaping (ActivityEvent) -> Void = ActivityEvent.broadcast) {
+         post: @escaping (ActivityEvent) -> Void = ActivityEvent.broadcast,
+         onLines: ((String, [Data], Date?) -> Void)? = nil,
+         primeTail: Int = 0) {
         roots = [home.appendingPathComponent(".claude/projects"), home.appendingPathComponent(".codex/sessions")]
         self.post = post
+        self.onLines = onLines
+        self.primeTail = primeTail
     }
 
     func start() {
@@ -72,7 +83,17 @@ final class LiveActivityWatcher {
         for case let url as URL in walker where url.pathExtension == "jsonl" {
             let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
             guard let modified = values?.contentModificationDate, modified > dayAgo else { continue }
-            files[url.path] = LogTail(offset: UInt64(values?.fileSize ?? 0))
+            let size = UInt64(values?.fileSize ?? 0)
+            files[url.path] = LogTail(offset: size)
+            if let onLines, primeTail > 0, size > 0 {
+                // The first line of a cut is most likely half a line: `readNewLines` drops nothing,
+                // so skip it here unless the cut is the whole file.
+                var tail = LogTail(offset: size > UInt64(primeTail) ? size - UInt64(primeTail) : 0)
+                let whole = tail.offset == 0
+                var lines = tail.readNewLines(path: url.path)
+                if !whole, !lines.isEmpty { lines.removeFirst() }
+                if !lines.isEmpty { onLines(url.path, lines, modified) }
+            }
         }
     }
 
@@ -82,6 +103,7 @@ final class LiveActivityWatcher {
             var tail = files[path] ?? LogTail(offset: 0)
             let lines = tail.readNewLines(path: path)
             files[path] = tail
+            if !lines.isEmpty { onLines?(path, lines, nil) }
             for line in lines {
                 if let kind = ActivityEvent.codexCallKind(line: line) {
                     // An edit outranks a plain tool call within one turn.

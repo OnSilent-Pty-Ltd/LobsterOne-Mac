@@ -130,6 +130,13 @@ final class CostMonitor: ObservableObject {
         await fetch(now: now())
     }
 
+    /// Fetches again after a failed login came back. The owner arranges for only that login
+    /// to be asked, so this doesn't count as a refresh: the next full one stays due when it was.
+    func refreshRecovered() async {
+        guard !isRefreshing, isConnected() else { return }
+        await fetch(now: now(), countsAsAttempt: false)
+    }
+
     /// Forgets everything fetched, for a disconnect or sign-out. Alert amounts stay, so
     /// reconnecting the same accounts brings them back.
     func reset() {
@@ -139,13 +146,13 @@ final class CostMonitor: ObservableObject {
         if let cacheURL { try? FileManager.default.removeItem(at: cacheURL) }
     }
 
-    private func fetch(now current: Date) async {
+    private func fetch(now current: Date, countsAsAttempt: Bool = true) async {
         let fetcher: CostFetching
         do { fetcher = try makeFetcher() }
         catch { self.error = CostError.explain(error); return }
 
         isRefreshing = true
-        lastAttempt = current
+        if countsAsAttempt { lastAttempt = current }
         defer { isRefreshing = false }
         do {
             let fresh = try await fetcher.fetch(now: current)

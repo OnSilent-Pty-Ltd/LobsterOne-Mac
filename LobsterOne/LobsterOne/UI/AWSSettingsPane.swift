@@ -68,7 +68,7 @@ struct AWSSettingsPane: View {
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 16)
-        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
     }
 
     // MARK: - Logins
@@ -166,15 +166,17 @@ struct AWSSettingsPane: View {
                 Text("Covered by \(AWSCostService.label(other))")
                     .foregroundStyle(PopoverPalette.tertiary)
                     .help("Removing this login saves a request and changes nothing in the list")
+            } else if let connection, let problem = service.fetchProblems[connection], !Self.failed(check) {
+                // The login signs in, but its costs couldn't be read at the last refresh.
+                Text(Self.fetchReason(problem))
+                    .foregroundStyle(PopoverPalette.warningText)
+                    .help(CostErrorCopy.describe(problem).detail)
             } else {
             switch check {
             case nil:
                 EmptyView()
             case .checking:
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Checking\u{2026}").foregroundStyle(PopoverPalette.secondary)
-                }
+                LanternLoader(label: "Checking", dots: 5)
             case .ready(let who):
                 Text(Self.scopeText(who))
                     .foregroundStyle(who.scope == .oneAccount ? PopoverPalette.tertiary : PopoverPalette.secondary)
@@ -260,6 +262,21 @@ struct AWSSettingsPane: View {
         }
     }
 
+    /// Why a connected login is missing from the total, in a few words.
+    private static func fetchReason(_ error: CostError) -> String {
+        switch error {
+        case .accessDenied: "Not allowed to read costs"
+        case .notEnabled: "Cost Explorer is off"
+        case .other: "Costs couldn't be read"
+        default: shortReason(error)
+        }
+    }
+
+    private static func failed(_ check: AWSCostService.LoginCheck?) -> Bool {
+        if case .failed = check { return true }
+        return false
+    }
+
     private func recheck(_ name: String) {
         Task { await service.check(name) }
     }
@@ -278,7 +295,12 @@ struct AWSSettingsPane: View {
             if connected { Chip(text: "Connected", tone: .success) }
             Spacer(minLength: 8)
             if connected {
-                if let account = service.identities[.accessKeys]?.account {
+                if let problem = service.fetchProblems[.accessKeys] {
+                    Text(Self.fetchReason(problem))
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.warningText)
+                        .help(CostErrorCopy.describe(problem).detail)
+                } else if let account = service.identities[.accessKeys]?.account {
                     Text("Account \(account)")
                         .font(BrandFonts.sans(12.5))
                         .foregroundStyle(PopoverPalette.secondary)
@@ -313,10 +335,7 @@ struct AWSSettingsPane: View {
             HStack(spacing: 10) {
                 Group {
                     if checkingKeys {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Checking\u{2026}").foregroundStyle(PopoverPalette.secondary)
-                        }
+                        LanternLoader(label: "Checking", dots: 5)
                     } else if let keysError {
                         Text(keysError).foregroundStyle(PopoverPalette.criticalText)
                     }
@@ -378,7 +397,11 @@ struct AWSSettingsPane: View {
                     .font(BrandFonts.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
                 Spacer(minLength: 8)
-                if monitor.isRefreshing { ProgressView().controlSize(.small) }
+                if monitor.isRefreshing {
+                    LanternDots(size: 5)
+                        .accessibilityElement()
+                        .accessibilityLabel("Refreshing")
+                }
                 RowButton(title: "Refresh now") {
                     Task { await monitor.refresh(ifOlderThan: AWSCostService.manualRefreshInterval) }
                 }
@@ -580,8 +603,7 @@ struct AWSSettingsPane: View {
                 .foregroundStyle(PopoverPalette.secondary)
                 .padding(.leading, 2)
             content()
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
         }
     }
 

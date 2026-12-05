@@ -44,6 +44,8 @@ To show your real Claude subscription usage, the app calls `api.anthropic.com/ap
 
 Only if you set up AWS costs. The app calls AWS Cost Explorer, Organizations and STS directly, signing the requests with your AWS credentials, which come from `~/.aws/` or keys you paste into the app (kept in your Keychain). The figures stay on your Mac. Nothing about your AWS account is sent to LobsterOne.
 
+For profiles that sign in through AWS SSO, the app can start `aws sso login` for you. It does so only when you click Sign in, never in the background; the AWS CLI then opens your browser and you approve there. While a sign-in is needed, the app watches `~/.aws/sso/cache` for changes, so it can tell when you have signed in and read the missing costs. It only learns that the folder changed: it does not open the token files in it.
+
 ### To check for updates
 
 Once an hour the app fetches `releases.lobsterone.ai/mac/appcast.xml` to look for a new version. It doesn't send a system profile.
@@ -53,7 +55,11 @@ Once an hour the app fetches `releases.lobsterone.ai/mac/appcast.xml` to look fo
 - **Dictation.** Audio and text are handled by Apple's on-device speech model. Nothing is recorded or sent.
 - **Keys and tokens.** Your LobsterOne API key, sign-in tokens and any pasted AWS keys are kept in your login Keychain under `com.lobsterone.mac`.
 - **AWS cost figures**, as above.
-- **The debug log** lives in memory only, holds the last 50 lines, and disappears when the app quits.
+- **The debug log** keeps its last 300 lines in memory for Settings → About → Diagnostics, and writes every line to `~/Library/Logs/LobsterOne/debug.log` (up to about 6 MB across three rotating files) so older problems can still be traced. It records what the app fetched and whether it worked, never whole tokens or keys: anything that looks like one is replaced with `[redacted]` before it is written. Nothing in it is sent anywhere unless you copy it out yourself.
+- **Folders macOS guards.** The app does not look in Desktop, Documents, Downloads, iCloud Drive or external disks until you have read why in the Disk window and pressed Continue; macOS then asks you itself, once per folder. Until then, and for any folder you refuse, repositories there are left out. You can change your answer in System Settings → Privacy & Security → Files and Folders.
+- **Worktrees.** To list the checkouts agents left in `.claude/worktrees`, the app takes the folders your Claude Code sessions ran in from `~/.claude/projects/`, then runs `git` there to see whether each worktree has unsaved files and whether its branch is already in the main branch. Nothing is fetched and nothing is sent. Git is run with hooks and `core.fsmonitor` switched off, and not at all in a repository whose own config names a program git would run (a filter, a diff or merge driver).
+- **Disk.** To show what coding agents have left behind, the app reads names, dates and sizes in Claude Code's scratch folders (`/private/tmp/claude-<your user id>/`), its installed versions (`~/.local/share/claude/versions` and `~/Library/Application Support/Claude/claude-code`), Xcode's build folders (`~/Library/Developer/Xcode/DerivedData`, only each folder's record of which project it was for), the tools npx has kept (`~/.npm/_npx`), and the size of `~/.claude/projects`. It reads a session's title from its transcript to name its scratch folder, and the list of running programs and their command lines to see which version or tool is in use. None of it is sent.
+- **Awake.** To know whether an agent is still working, the app reads the session logs of Claude Code (`~/.claude/projects/`) and Codex (`~/.codex/sessions/`) as they are written. It takes from them when a turn starts and ends, when tokens land, which tool is running and the name of the folder the session is in; it does not keep or send prompts, replies or tool output. It also reads which apps have asked macOS not to sleep, the battery level, whether the Mac is on power or running hot, and whether Claude, Claude Code or Codex is running. While a rule you switched on applies, it asks macOS not to sleep when idle; the display still sleeps, and a closed lid still puts the Mac to sleep. A log of when it held the Mac awake and why is kept in `~/Library/Application Support/LobsterOne/awake-log.json`. None of it is sent.
 - **The scan cache** in `~/Library/Caches/LobsterOne/`. It records how far each session file has been read, so lines aren't sent twice.
 
 ## What the app changes on your Mac
@@ -67,6 +73,14 @@ Each file it edits gets a `.lobsterone-backup` copy first, where noted.
 | `~/.codex/hooks.json` (backup), `~/.vibe/hooks.toml` (backup) | Sound-cue hooks that run `afplay` | When you turn on sounds |
 | `~/.lobsterone/config.json` | A copy of the telemetry settings, used to repair them | Setup |
 | `~/.claude/agents/` and `~/.claude/agent-memory/` | Agent files for crew you hire. Only files the app wrote are ever changed or removed | When you hire or let go of crew |
+| `.claude/worktrees/` in your repositories | Removes a worktree folder with `git worktree remove`, never with `--force`, so git refuses one that has unsaved files. An untracked `node_modules`, `.venv` or `venv` in it is deleted first. The branch is kept | When you press Remove or Clear in the Disk window. If you turn on "Remove merged worktrees automatically", also without asking, for worktrees already merged and not used for the days you chose |
+| `/private/tmp/claude-<your user id>/` | Deletes the scratch folder of a session that has not written for a day | Only when you press Clear in the Disk window |
+| `~/.local/share/claude/versions`, `~/Library/Application Support/Claude/claude-code` | Deletes a version of Claude Code that is not the current one, not the newest, and not running | Only when you press Clear in the Disk window |
+| `~/Library/Developer/Xcode/DerivedData` | Deletes a build folder whose project is no longer on disk | Only when you press Clear in the Disk window |
+| `~/.npm/_npx` | Deletes a tool npx fetched that has not been used for 30 days and is not running | Only when you press Clear in the Disk window |
+| A folder in `.claude/worktrees/` that git does not list | Moved to the Trash, not deleted | Only when you press Trash on it in the Disk window |
+| `.claude/settings.local.json` in a repository, and a line in its `.git/info/exclude` if git would otherwise show that file as new | Claude Code's `worktree.symlinkDirectories`, so new worktrees link to the main checkout's `node_modules` or virtual environment | Only when you press Share in the Disk window; Stop takes it out again |
+| Scratch folders, old versions, build folders and npx tools, as above | The same deletions, without asking each time | Only for a kind whose "automatically" switch you have turned on, and only what that page already marks as safe and has not been used for the days you chose. Every switch is off until you turn it on |
 | `~/.zshrc`, `~/.bashrc`, `~/.zprofile`, `~/.bash_profile` | Comments out old telemetry lines | Only when you choose that fix in Diagnostics |
 
 ## Stopping it
@@ -86,4 +100,4 @@ All of this can be confirmed in the source. The places to look:
 - `Services/ConfigService.swift`: the telemetry settings written to each tool
 - `Services/APIClient.swift`, `Services/AuthService.swift`: everything else sent to LobsterOne
 - `Services/AnthropicAPIClient.swift`, `Services/ClaudeCredentialService.swift`: the Anthropic call and the token it uses
-- `AWS/`: the AWS calls
+- `AWS/`: the AWS calls; `AWS/AWSSignInWatcher.swift` and `signInToFailed` in `Services/AWSCostService.swift`: the sign-in

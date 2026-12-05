@@ -68,7 +68,7 @@ struct DiagnosticsView: View {
                 Task { await runDiagnostics() }
             } label: {
                 if isRunning {
-                    ProgressView().controlSize(.small)
+                    LanternDots(size: 5, tint: PopoverPalette.text)
                 } else {
                     LineGlyph(data: HorizonGlyphs.refresh, size: 15)
                 }
@@ -105,7 +105,9 @@ struct DiagnosticsView: View {
             Group {
                 switch check.status {
                 case .running, .fixing:
-                    ProgressView().controlSize(.mini)
+                    LanternDots(size: 4)
+                        .accessibilityElement()
+                        .accessibilityLabel(check.status == .fixing ? "Fixing" : "Checking")
                 default:
                     Image(systemName: check.sfSymbol)
                         .font(.system(size: 14, weight: .semibold))
@@ -163,7 +165,7 @@ struct DiagnosticsView: View {
                     isRescanning = false
                 }
             } label: {
-                if isRescanning { ProgressView().controlSize(.small) }
+                if isRescanning { LanternDots(size: 5, tint: PopoverPalette.text) }
                 Text(isRescanning ? "Rescanning" : "Rescan")
             }
         }
@@ -231,11 +233,20 @@ struct DebugLogView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Recent activity")
                         .font(BrandFonts.sans(17, weight: .semibold))
-                    Text("The last \(DebugLog.capacity) lines since launch. Errors show in red.")
+                    Text("The last \(DebugLog.capacity) lines. Errors show in red. Older lines are in the log file.")
                         .font(BrandFonts.sans(12.5))
                         .foregroundStyle(PopoverPalette.secondary)
                 }
                 Spacer(minLength: 8)
+                if let url = log.fileURL {
+                    PillButton {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    } label: {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Log file")
+                    }
+                }
                 PillButton(disabled: log.entries.isEmpty) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(log.formatted, forType: .string)
@@ -272,8 +283,7 @@ struct DebugLogView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                 }
-                .background(PopoverPalette.card)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .lanternGroup()
                 .onAppear { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: log.entries.last?.id) { _, _ in
                     if atBottom { proxy.scrollTo("end", anchor: .bottom) }
@@ -297,23 +307,19 @@ struct DebugLogView: View {
     /// Lines worth a second look: failures, errors and non-2xx HTTP statuses.
     static func isError(_ message: String) -> Bool {
         let lower = message.lowercased()
-        if ["fail", "error", "denied", "invalid", "unauthorized"].contains(where: lower.contains) { return true }
+        if ["fail", "error", "denied", "invalid", "unauthorized", "expired", "timed out"].contains(where: lower.contains) { return true }
         return lower.range(of: #"http [45]\d\d"#, options: .regularExpression) != nil
     }
 }
 
 // MARK: - Shared pieces
 
-/// A sentence-case label over a Sand card, as in Settings.
+/// A heading over a card of rows, as in Settings.
 @MainActor private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-        Text(title)
-            .font(BrandFonts.sans(13, weight: .medium))
-            .foregroundStyle(PopoverPalette.secondary)
-            .padding(.leading, 2)
+        LanternGroupTitle(text: title)
         content()
-            .background(PopoverPalette.card)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
     }
 }
 

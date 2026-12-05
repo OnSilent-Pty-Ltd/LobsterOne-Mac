@@ -10,7 +10,6 @@ enum HorizonGlyphs {
     // Interface glyphs (24 x 24, plain line).
     static let openExternal = "M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4M13 5h6v6M19 5l-8 8"
     static let refresh = "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4h-4"
-    static let sliders = "M4 7h10M18 7h2M4 17h2M10 17h10M18 7a2 2 0 1 1-4 0a2 2 0 1 1 4 0M10 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0"
     static let more = "M5.8 12a0.8 0.8 0 1 1-1.6 0a0.8 0.8 0 1 1 1.6 0M12.8 12a0.8 0.8 0 1 1-1.6 0a0.8 0.8 0 1 1 1.6 0M19.8 12a0.8 0.8 0 1 1-1.6 0a0.8 0.8 0 1 1 1.6 0"
     static let warning = "M12 4l9 15.5H3L12 4ZM12 10v4.5M12 17v.5"
     static let check = "M5 12.5l4.5 4.5L19 7.5"
