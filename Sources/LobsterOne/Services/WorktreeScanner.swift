@@ -33,7 +33,7 @@ nonisolated struct Worktree: Identifiable, Equatable, Sendable {
     var dependencies: [String] = []
     /// On disk, once measured.
     var bytes: Int?
-    /// The tool that made it and keeps its own record of it ("Paseo", "Orca"); nil for Claude Code's.
+    /// The tool that made it and keeps its own record of it ("Paseo", "Orca", "T3 Code"); nil for Claude Code's.
     var tool: String?
 
     /// Removing it loses nothing: no file outside a commit, and the branch stays.
@@ -84,7 +84,7 @@ nonisolated enum WorktreeScanner {
     /// Where other tools keep the worktrees they make, to the tool's name. These are their defaults;
     /// a tool set up to keep them elsewhere is not followed.
     static func toolFolders(home: String = NSHomeDirectory()) -> [String: String] {
-        [home + "/.paseo/worktrees": "Paseo", home + "/orca/workspaces": "Orca"]
+        [home + "/.paseo/worktrees": "Paseo", home + "/orca/workspaces": "Orca", home + "/.t3/worktrees": "T3 Code"]
     }
     /// Untracked folders by these names are installs, not work.
     static let dependencyFolders: Set<String> = ["node_modules", ".venv", "venv"]

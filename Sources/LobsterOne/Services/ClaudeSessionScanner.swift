@@ -361,6 +361,11 @@ final class ClaudeSessionScanner: ObservableObject {
 
                 case .sessionTitle(let title):
                     state.sessionTitle = title
+
+                case .entrypoint(let entrypoint):
+                    if state.entrypoint == nil {
+                        state.entrypoint = entrypoint
+                    }
                 }
             }
         }
@@ -470,7 +475,8 @@ final class ClaudeSessionScanner: ObservableObject {
             plan_mode_turns: state.planModeTurns,
             execution_turns: state.executionTurns,
             tool_calls: toolCalls,
-            model_usage: modelUsage
+            model_usage: modelUsage,
+            entrypoint: state.entrypoint
         )
     }
 

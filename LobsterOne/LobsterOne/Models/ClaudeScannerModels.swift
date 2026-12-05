@@ -39,6 +39,9 @@ struct ClaudeFileState: Codable {
     /// True for a file in which no line carries the file's own session id, so every line is
     /// counted. Otherwise lines under another id are a copied history and are left out.
     var countsEveryLine: Bool?
+    /// What started the session, as Claude Code writes it on each line: "cli", "claude-desktop",
+    /// "t3-code". nil in files read before this was kept.
+    var entrypoint: String?
 }
 
 struct ToolCallRecord: Codable, Hashable {
@@ -86,6 +89,8 @@ struct SessionImportItem: Encodable {
     let execution_turns: Int
     let tool_calls: [ToolCallImportItem]?
     let model_usage: [ModelUsageImportItem]?
+    /// What started the session ("cli", "t3-code"); left out when the transcript does not say.
+    var entrypoint: String? = nil
 }
 
 struct ToolCallImportItem: Encodable {
@@ -115,6 +120,7 @@ enum ClaudeJSONLParser {
             case humanPrompt(text: String, timestamp: String?)
             case metadata(sessionId: String?, agentId: String?, timestamp: String?, gitBranch: String?, permissionMode: String?)
             case sessionTitle(title: String)
+            case entrypoint(String)
         }
         let kind: Kind
     }
@@ -185,6 +191,10 @@ enum ClaudeJSONLParser {
                     results.append(ParsedLine(kind: .humanPrompt(text: text, timestamp: timestamp)))
                 }
             }
+        }
+
+        if let entrypoint = obj["entrypoint"] as? String, !entrypoint.isEmpty {
+            results.append(ParsedLine(kind: .entrypoint(entrypoint)))
         }
 
         // Metadata from any message type
