@@ -58,8 +58,9 @@ struct CrewView: View {
                 done: { Task { await team.markSeen(member) }; page = .overview })
         case .file(let name, let kind):
             let member = team.snapshot?.members.first { $0.name == name }
-            CrewFileView(name: member?.displayName ?? TeamScanner.title(name), face: member?.persona?.face,
-                         kind: kind, url: member.flatMap { kind.url(for: $0) }, close: { page = .overview })
+            CrewFileView(team: team, member: member, name: member?.displayName ?? TeamScanner.title(name),
+                         face: member?.persona?.face, kind: kind, folders: calendar.file.jobs.flatMap(\.folders),
+                         open: { page = .file(name, $0) }, close: { page = .overview })
                 .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         }
     }

@@ -217,6 +217,7 @@ final class CodexSessionScanner: ObservableObject {
         var lastRateLimits = state.lastRateLimits
         var lastRateLimitsTimestamp = state.lastRateLimitsTimestamp
         var historyMode = state.historyMode
+        var originator = state.originator
 
         // Split by newlines
         var lineStart = data.startIndex
@@ -229,9 +230,10 @@ final class CodexSessionScanner: ObservableObject {
             guard let event = CodexJSONLParser.parseLine(Data(lineData)) else { continue }
 
             switch event {
-            case .sessionMeta(let sessionId, let mode):
+            case .sessionMeta(let sessionId, let mode, let origin):
                 currentSessionId = sessionId
                 historyMode = mode
+                originator = origin
             case .turnContext(let model):
                 currentModel = model
             case .tokenCount(let timestamp, let totals):
@@ -242,7 +244,8 @@ final class CodexSessionScanner: ObservableObject {
                         timestamp: timestamp,
                         model: model,
                         sessionId: sid,
-                        delta: delta
+                        delta: delta,
+                        originator: originator
                     ))
                 }
             case .rateLimits(let timestamp, let limits):
@@ -259,7 +262,8 @@ final class CodexSessionScanner: ObservableObject {
                         model: model,
                         sessionId: sid,
                         added: added,
-                        removed: removed
+                        removed: removed,
+                        originator: originator
                     ))
                 }
             case .fileChangeApplied(let timestamp, let added, let removed):
@@ -269,7 +273,8 @@ final class CodexSessionScanner: ObservableObject {
                         model: model,
                         sessionId: sid,
                         added: added,
-                        removed: removed
+                        removed: removed,
+                        originator: originator
                     ))
                 }
             }
@@ -287,6 +292,7 @@ final class CodexSessionScanner: ObservableObject {
         state.lastRateLimits = lastRateLimits
         state.lastRateLimitsTimestamp = lastRateLimitsTimestamp
         state.historyMode = historyMode
+        state.originator = originator
 
         return CodexParseResult(tokens: events, lines: lineEvents)
     }

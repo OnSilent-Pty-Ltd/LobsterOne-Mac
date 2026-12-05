@@ -19,6 +19,9 @@ struct CodexFileState: Codable {
     /// session_meta.history_mode. "paginated" sessions record applied edits as
     /// item_completed FileChange items; older ("legacy") ones only as apply_patch calls.
     var historyMode: String?
+    /// session_meta.originator: the program that ran Codex ("codex_cli_rs", "T3 Code").
+    /// nil in files read before this was kept.
+    var originator: String?
 }
 
 struct TokenTotals: Codable, Equatable {
@@ -57,7 +60,7 @@ struct CodexRateLimits: Codable, Equatable {
 // MARK: - Parsed JSONL Events
 
 enum CodexJSONLEvent: Equatable {
-    case sessionMeta(sessionId: String, historyMode: String?)
+    case sessionMeta(sessionId: String, historyMode: String?, originator: String? = nil)
     case turnContext(model: String)
     case tokenCount(timestamp: String, totals: TokenTotals)
     case rateLimits(timestamp: String, limits: CodexRateLimits)
@@ -75,6 +78,7 @@ struct TokenEvent {
     let model: String
     let sessionId: String
     let delta: TokenTotals
+    var originator: String? = nil
 }
 
 // MARK: - Line Event (ready to forward)
@@ -87,6 +91,7 @@ struct LineEvent {
     let sessionId: String
     let added: Int
     let removed: Int
+    var originator: String? = nil
 }
 
 /// Result of parsing one session file's new bytes: token deltas + line deltas.
@@ -108,7 +113,8 @@ enum CodexJSONLParser {
         case "session_meta":
             guard let payload = obj["payload"] as? [String: Any],
                   let sessionId = payload["id"] as? String else { return nil }
-            return .sessionMeta(sessionId: sessionId, historyMode: payload["history_mode"] as? String)
+            return .sessionMeta(sessionId: sessionId, historyMode: payload["history_mode"] as? String,
+                                originator: payload["originator"] as? String)
 
         case "turn_context":
             guard let payload = obj["payload"] as? [String: Any],
@@ -303,10 +309,7 @@ enum OTelPayloadBuilder {
 
             return [
                 "resource": [
-                    "attributes": [
-                        otelAttr("service.name", "codex"),
-                        otelAttr("session.id", sessionId),
-                    ]
+                    "attributes": resourceAttributes(sessionId: sessionId, originator: sessionEvents.lazy.compactMap(\.originator).first)
                 ],
                 "scopeMetrics": [[
                     "scope": ["name": "lobsterone.mac"],
@@ -345,10 +348,7 @@ enum OTelPayloadBuilder {
             guard !dataPoints.isEmpty else { continue }
             resourceMetrics.append([
                 "resource": [
-                    "attributes": [
-                        otelAttr("service.name", "codex"),
-                        otelAttr("session.id", sessionId),
-                    ]
+                    "attributes": resourceAttributes(sessionId: sessionId, originator: sessionLines.lazy.compactMap(\.originator).first)
                 ],
                 "scopeMetrics": [[
                     "scope": ["name": "lobsterone.mac"],
@@ -365,6 +365,13 @@ enum OTelPayloadBuilder {
         }
 
         return ["resourceMetrics": resourceMetrics]
+    }
+
+    /// The originator goes only when the session file names one.
+    private static func resourceAttributes(sessionId: String, originator: String?) -> [[String: Any]] {
+        var attributes = [otelAttr("service.name", "codex"), otelAttr("session.id", sessionId)]
+        if let originator { attributes.append(otelAttr("originator", originator)) }
+        return attributes
     }
 
     private static func otelAttr(_ key: String, _ value: String) -> [String: Any] {
