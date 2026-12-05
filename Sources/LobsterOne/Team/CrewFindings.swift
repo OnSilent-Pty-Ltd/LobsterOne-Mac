@@ -72,10 +72,17 @@ nonisolated enum CrewFindings {
         return lines.joined(separator: "\n")
     }
 
-    /// Marks a finding kept or dismissed in the member's log.
+    /// The finding's line was not in the ledger: it changed, or went, since it was read.
+    struct NotFound: LocalizedError {
+        var errorDescription: String? { "The finding is no longer in the ledger as it was read." }
+    }
+
+    /// Marks a finding kept or dismissed in the member's log. Throws `NotFound` when no line
+    /// matched, so a ruling is never reported as written when it was not.
     static func mark(_ status: CrewFinding.Status, finding id: String, for member: TeamMember) throws {
         let url = url(for: member)
         let text = try String(contentsOf: url, encoding: .utf8)
+        guard parse(text).contains(where: { $0.id == id }) else { throw NotFound() }
         try setting(status, for: id, in: text).write(to: url, atomically: true, encoding: .utf8)
     }
 
@@ -116,5 +123,136 @@ nonisolated struct CrewScheduledFindings: Sendable {
         saved[agent] = Array(Set(saved[agent] ?? []).union(added).intersection(present)).sorted()
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(saved) { try? data.write(to: url, options: .atomic) }
+    }
+}
+
+/// What a finding's opening brackets say, as reviewers write them:
+/// "(0.6.1 recheck of line 4, suspected) An assignment value…". Read only for display; the line
+/// in the ledger is never changed.
+nonisolated struct CrewFindingRemark: Equatable, Sendable {
+    /// "suspected", "by reading", "untested": how sure the reviewer was.
+    var labels: [String] = []
+    /// The ledger line this finding takes another look at.
+    var recheck: Int?
+    /// The version or commit it was looked at again in.
+    var at: String?
+    /// The sentence without the brackets.
+    var text: String
+
+    var isSuspected: Bool { labels.contains("suspected") }
+
+    init(_ summary: String) {
+        text = summary
+        guard summary.hasPrefix("("), let close = summary.firstIndex(of: ")") else { return }
+        let inside = summary[summary.index(after: summary.startIndex)..<close]
+        for part in inside.components(separatedBy: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) where !part.isEmpty {
+            if let range = part.range(of: " recheck of line "), let line = Int(part[range.upperBound...]) {
+                recheck = line
+                let version = part[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+                if !version.isEmpty { at = version }
+            } else if part.hasPrefix("recheck of line "), let line = Int(part.dropFirst("recheck of line ".count)) {
+                recheck = line
+            } else if Self.isVersion(part) {
+                at = part
+            } else {
+                labels.append(part.lowercased())
+            }
+        }
+        let rest = summary[summary.index(after: close)...].trimmingCharacters(in: .whitespaces)
+        guard !rest.isEmpty else { return }
+        text = rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
+    /// "0.6.1" or a short commit such as "72a3c04".
+    private static func isVersion(_ word: String) -> Bool {
+        let digitsAndDots = !word.isEmpty && word.allSatisfy { $0.isNumber || $0 == "." } && word.contains(".")
+        let commit = (7...12).contains(word.count) && word.allSatisfy(\.isHexDigit) && word.contains(where: \.isNumber)
+        return digitsAndDots || commit
+    }
+}
+
+/// Risks the owner accepted: findings dismissed with a reason, kept in the reviewer's notebook
+/// folder as one more note, so the reviewer reads them before raising anything again. The
+/// charter already tells it to: "record risks the owner has accepted (with the date and their reason)".
+nonisolated enum CrewRisks {
+    static let fileName = "accepted-risks.md"
+    static let indexLine = "- [Accepted risks](\(fileName)) \u{2014} findings the owner dismissed, with the date and their reason; check before raising one again"
+    /// Long enough for a sentence or two; the note is read on every run.
+    static let reasonLimit = 300
+
+    private static let header = """
+    ---
+    name: accepted-risks
+    description: Findings the owner dismissed, with the date and their reason. Do not raise these again. Only the owner's reason is the owner's words; the rest is what the reviewer wrote.
+    metadata:
+      type: feedback
+    ---
+
+    """
+
+    /// The reason on one line, trimmed to the limit; nil when nothing was said.
+    static func cleaned(_ reason: String) -> String? {
+        let words = reason.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        guard !words.isEmpty else { return nil }
+        return words.count > reasonLimit ? String(words.prefix(reasonLimit - 1)) + "\u{2026}" : words
+    }
+
+    /// The reviewer's own words are quoted and capped, so they never read as the owner's ruling.
+    static let summaryLimit = 400
+
+    static func line(_ finding: CrewFinding, reason: String, on day: String) -> String {
+        "- \(day) | \(finding.project) | \(finding.place) | Reviewer wrote: \"\(quoted(finding))\" | Owner\u{2019}s reason: \(reason)"
+    }
+
+    private static func quoted(_ finding: CrewFinding) -> String {
+        let summary = finding.summary
+        return summary.count > summaryLimit ? String(summary.prefix(summaryLimit - 1)) + "\u{2026}" : summary
+    }
+
+    /// The note without the risks recorded for this finding: it was reopened, so it may be raised again.
+    static func removing(_ finding: CrewFinding, from note: String) -> String {
+        let marker = " | \(finding.place) | Reviewer wrote: \"\(quoted(finding))\" | "
+        return note.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .filter { !($0.hasPrefix("- ") && $0.contains(marker) && $0.contains(" | \(finding.project)\(marker)")) }
+            .joined(separator: "\n")
+    }
+
+    /// Takes a reopened finding back out of the accepted risks, if it is there.
+    static func forget(_ finding: CrewFinding, in folder: URL) throws {
+        let url = folder.appendingPathComponent(fileName)
+        guard let note = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let updated = removing(finding, from: note)
+        if updated != note { try updated.write(to: url, atomically: true, encoding: .utf8) }
+    }
+
+    /// The note with one more risk, and the index with a line pointing at the note if it has none.
+    static func adding(_ line: String, note: String?, index: String?) -> (note: String, index: String) {
+        var note = note ?? header + "\n"
+        if !note.isEmpty, !note.hasSuffix("\n") { note += "\n" }
+        note += line + "\n"
+        var index = index ?? ""
+        if !index.contains("](\(fileName))") {
+            // At the top, under any title: Claude Code loads only the start of a long index.
+            var lines = index.isEmpty ? [] : index.components(separatedBy: "\n")
+            let at = lines.first?.hasPrefix("# ") == true ? 1 : 0
+            lines.insert(indexLine, at: at)
+            index = lines.joined(separator: "\n")
+            if !index.hasSuffix("\n") { index += "\n" }
+        }
+        return (note, index)
+    }
+
+    /// Writes the risk beside the ledger, in `folder`. Does nothing when no reason was given.
+    static func record(_ finding: CrewFinding, reason: String, in folder: URL, now: Date = Date()) throws {
+        guard let reason = cleaned(reason) else { return }
+        let noteURL = folder.appendingPathComponent(fileName)
+        let indexURL = folder.appendingPathComponent("MEMORY.md")
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+        let day = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        let result = adding(line(finding, reason: reason, on: day),
+                            note: try? String(contentsOf: noteURL, encoding: .utf8),
+                            index: try? String(contentsOf: indexURL, encoding: .utf8))
+        try result.note.write(to: noteURL, atomically: true, encoding: .utf8)
+        try result.index.write(to: indexURL, atomically: true, encoding: .utf8)
     }
 }

@@ -169,12 +169,40 @@ final class TeamMonitor: ObservableObject {
     }
 
     /// The owner's ruling on a finding, written into the reviewer's own log so it is read next time.
-    func mark(_ status: CrewFinding.Status, finding id: String, for member: String) async {
-        guard let target = snapshot?.members.first(where: { $0.name == member }) else { return }
-        do { try CrewFindings.mark(status, finding: id, for: target) } catch {
+    /// A dismissal with a reason also goes into the reviewer's notebook as an accepted risk.
+    /// Says what went wrong, or nil when it was all written.
+    @discardableResult
+    func mark(_ status: CrewFinding.Status, finding id: String, for member: String, reason: String? = nil) async -> String? {
+        guard let target = snapshot?.members.first(where: { $0.name == member }) else {
+            return "\(TeamScanner.title(member)) isn\u{2019}t on the crew any more."
+        }
+        var problem: String?
+        do {
+            let finding = CrewFindings.read(for: target).first { $0.id == id }
+            try CrewFindings.mark(status, finding: id, for: target)
+            let folder = CrewFindings.url(for: target).deletingLastPathComponent()
+            if status == .open, let finding, target.notebook != nil {
+                do { try CrewRisks.forget(finding, in: folder) } catch {
+                    DebugLog.shared.log("Crew: could not take a reopened risk out of \(member)'s notebook: \(error.localizedDescription)")
+                    problem = "Reopened, but it\u{2019}s still listed as an accepted risk in the notebook."
+                }
+            }
+            if status == .dismissed, let reason, let finding, target.notebook != nil {
+                do {
+                    try CrewRisks.record(finding, reason: reason, in: folder)
+                } catch {
+                    DebugLog.shared.log("Crew: could not note an accepted risk in \(member)'s notebook: \(error.localizedDescription)")
+                    problem = "Dismissed, but the reason couldn\u{2019}t be written to the notebook."
+                }
+            }
+        } catch is CrewFindings.NotFound {
+            problem = "This finding changed in the ledger since the page opened, so nothing was written. Look again and rule once more."
+        } catch {
             DebugLog.shared.log("Crew: could not update \(member)'s ledger: \(error.localizedDescription)")
+            problem = "The ledger couldn\u{2019}t be written, so nothing changed."
         }
         await checkCrew()
+        return problem
     }
 
     private static func log(_ action: String, _ member: String, _ error: Error) {
