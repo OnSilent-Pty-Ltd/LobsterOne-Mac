@@ -6,6 +6,8 @@ import SwiftUI
 struct AWSSettingsPane: View {
     @ObservedObject var service: AWSCostService
     @ObservedObject var monitor: CostMonitor
+    /// GitHub Actions usage for the same page of the menu; its switch lives here.
+    var actions: ActionsMonitor?
     var openNotifications: () -> Void = {}
 
     @State private var profiles: [AWSCostService.Profile] = []
@@ -39,6 +41,9 @@ struct AWSSettingsPane: View {
             if service.isConnected {
                 menuBarSection
                 alertsSection
+            }
+            if let actions {
+                section("GitHub Actions") { ActionsSettingsRow(monitor: actions) }
             }
             leastAccessSection
         }
@@ -633,5 +638,40 @@ private struct RowButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+/// The switch for GitHub Actions usage on the Infra page, and what stands in its way if anything.
+private struct ActionsSettingsRow: View {
+    @ObservedObject var monitor: ActionsMonitor
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Show GitHub Actions usage")
+                    .font(BrandFonts.sans(14.5, weight: .semibold))
+                Text(detail)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(problem == nil ? PopoverPalette.secondary : PopoverPalette.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Toggle("Show GitHub Actions usage", isOn: $monitor.isEnabled)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+                .tint(PopoverPalette.brand)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var problem: ActionsErrorCopy.Info? {
+        monitor.isEnabled ? monitor.error.map(ActionsErrorCopy.describe) : nil
+    }
+
+    private var detail: String {
+        if let problem { return "\(problem.title). \(problem.detail)" }
+        return "Minutes, the free allowance and what is billed for your organizations, read through the gh command you're signed in to. LobsterOne never sees your GitHub token."
     }
 }

@@ -76,6 +76,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let dictation = DictationController()
     private lazy var dictationHUD = DictationHUD(controller: dictation)
     private let awsCosts = AWSCostService()
+    private let actionsUsage = ActionsMonitor()
     private lazy var screensaverLeaderboard = ScreensaverLeaderboard(keychain: keychainService, auth: authService)
     private var setupWindow: NSWindow?
     private let settingsRouter = SettingsRouter()
@@ -151,6 +152,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Set up status bar immediately so the app has a persistent UI element
         statusBar.costMonitor = awsCosts.monitor
         statusBar.awsConnected = awsCosts.isConnected
+        statusBar.actionsMonitor = actionsUsage
+        statusBar.actionsEnabled = actionsUsage.isEnabled
         statusBar.costInMenuBar = awsCosts.showsTotalInMenuBar
         statusBar.setup()
 
@@ -358,6 +361,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.statusBar.awsLoginCount = connections.count
                 self.statusBar.updateDisplay()
             }
+            .store(in: &cancellables)
+
+        actionsUsage.$isEnabled
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in self?.statusBar.actionsEnabled = enabled }
             .store(in: &cancellables)
 
         awsCosts.$showsTotalInMenuBar
@@ -638,6 +646,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsView.dictation = dictation
         settingsView.account = settingsAccount()
         settingsView.awsCosts = awsCosts
+        settingsView.actionsUsage = actionsUsage
         settingsView.embedded = true
         settingsView.onSignOut = { [weak self] in
             AppShellWindow.shared.close()
@@ -1090,6 +1099,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func stopAWSCosts() {
         awsCosts.monitor.stop()
         awsCosts.disconnectAll()
+        // No GitHub token is held, but the cached figures go with the account too.
+        actionsUsage.reset()
     }
 
     private func fetchSourceStatuses() async -> [SourceStatus] {

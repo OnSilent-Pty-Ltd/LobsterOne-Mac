@@ -47,6 +47,10 @@ Only if you set up AWS costs. The app calls AWS Cost Explorer, Organizations and
 
 For profiles that sign in through AWS SSO, the app can start `aws sso login` for you. It does so only when you click Sign in, never in the background; the AWS CLI then opens your browser and you approve there. While a sign-in is needed, the app watches `~/.aws/sso/cache` for changes, so it can tell when you have signed in and read the missing costs. It only learns that the folder changed: it does not open the token files in it.
 
+### To GitHub
+
+Only if you switch on GitHub Actions usage in Settings. The app runs the GitHub CLI you are already signed in to (`gh api`) to read, for each organization you own or manage billing for: its Actions usage this month and last, its Actions budget, its plan and the names of its public repositories. It only reads; it never sees or stores your GitHub token. The figures stay on your Mac, and nothing about your GitHub account is sent to LobsterOne.
+
 ### To check for updates
 
 Once an hour the app fetches `releases.lobsterone.ai/mac/appcast.xml` to look for a new version. It doesn't send a system profile.
@@ -55,7 +59,7 @@ Once an hour the app fetches `releases.lobsterone.ai/mac/appcast.xml` to look fo
 
 - **Dictation.** Audio and text are handled by Apple's on-device speech model. Nothing is recorded or sent.
 - **Keys and tokens.** Your LobsterOne API key, sign-in tokens and any pasted AWS keys are kept in your login Keychain under `com.lobsterone.mac`.
-- **AWS cost figures**, as above.
+- **AWS cost figures** and **GitHub Actions figures**, as above.
 - **The debug log** keeps its last 300 lines in memory for Settings → About → Diagnostics, and writes every line to `~/Library/Logs/LobsterOne/debug.log` (up to about 6 MB across three rotating files) so older problems can still be traced. It records what the app fetched and whether it worked, never whole tokens or keys: anything that looks like one is replaced with `[redacted]` before it is written. Nothing in it is sent anywhere unless you copy it out yourself.
 - **Folders macOS guards.** The app does not look in Desktop, Documents, Downloads, iCloud Drive or external disks until you have read why in the Disk window and pressed Continue; macOS then asks you itself, once per folder. Until then, and for any folder you refuse, repositories there are left out. You can change your answer in System Settings → Privacy & Security → Files and Folders.
 - **Worktrees.** To list the checkouts agents left in `.claude/worktrees`, the app takes the folders your Claude Code sessions ran in from `~/.claude/projects/`, then runs `git` there to see whether each worktree has unsaved files and whether its branch is already in the main branch. It lists the same for worktrees of those repositories that Paseo, Orca or T3 Code keep in their own folders (`~/.paseo/worktrees`, `~/orca/workspaces`, `~/.t3/worktrees`); a tool set up to keep them elsewhere is not followed. Nothing is fetched and nothing is sent. Git is run with hooks and `core.fsmonitor` switched off, and not at all in a repository whose own config names a program git would run (a filter, a diff or merge driver).
@@ -103,3 +107,4 @@ All of this can be confirmed in the source. The places to look:
 - `Services/APIClient.swift`, `Services/AuthService.swift`: everything else sent to LobsterOne
 - `Services/AnthropicAPIClient.swift`, `Services/ClaudeCredentialService.swift`: the Anthropic call and the token it uses
 - `AWS/`: the AWS calls; `AWS/AWSSignInWatcher.swift` and `signInToFailed` in `Services/AWSCostService.swift`: the sign-in
+- `Costs/ActionsFetcher.swift`: the GitHub reads
