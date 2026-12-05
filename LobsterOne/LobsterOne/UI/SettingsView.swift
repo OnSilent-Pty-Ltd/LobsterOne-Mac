@@ -863,9 +863,7 @@ struct SettingsView: View {
         }
     }
 
-    private enum StepMark: Equatable {
-        case done, todo(Int), neutral, warning
-    }
+    private typealias StepMark = SettingsStepMark.Mark
 
     /// One line of the checklist: a tick, a step number or a quiet dot; what's true; and the
     /// action that fixes it, if any.
@@ -896,28 +894,7 @@ struct SettingsView: View {
     }
 
     private func stepMark(_ mark: StepMark) -> some View {
-        ZStack {
-            switch mark {
-            case .done:
-                Circle().fill(PopoverPalette.seagrass)
-                LineGlyph(data: HorizonGlyphs.check, size: 13, lineWidth: 2.4)
-                    .foregroundStyle(PopoverPalette.onBrand)
-            case .todo(let number):
-                Circle().strokeBorder(PopoverPalette.lineStrong, lineWidth: 1.5)
-                Text("\(number)")
-                    .font(BrandFonts.sans(12, weight: .bold))
-                    .foregroundStyle(PopoverPalette.tertiary)
-            case .neutral:
-                Circle().strokeBorder(PopoverPalette.lineStrong, lineWidth: 1.5)
-                Circle().fill(PopoverPalette.tertiary).frame(width: 6, height: 6)
-            case .warning:
-                Circle().fill(PopoverPalette.warningBackground)
-                LineGlyph(data: HorizonGlyphs.warning, size: 13, lineWidth: 2.2)
-                    .foregroundStyle(PopoverPalette.warningText)
-            }
-        }
-        .frame(width: 22, height: 22)
-        .accessibilityHidden(true)
+        SettingsStepMark(mark: mark)
     }
 
     private func choose(_ style: ScreensaverStyle, install: Bool) {
@@ -1760,6 +1737,41 @@ struct SettingsPill: View {
     let action: () -> Void
 
     var body: some View { PillButton(title: title, prominent: prominent, action: action) }
+}
+
+/// The tick, step number, quiet dot or warning that starts a checklist row; shared with panes
+/// kept in their own files.
+struct SettingsStepMark: View {
+    enum Mark: Equatable {
+        case done, todo(Int), neutral, warning
+    }
+
+    let mark: Mark
+
+    var body: some View {
+        ZStack {
+            switch mark {
+            case .done:
+                Circle().fill(PopoverPalette.seagrass)
+                LineGlyph(data: HorizonGlyphs.check, size: 13, lineWidth: 2.4)
+                    .foregroundStyle(PopoverPalette.onBrand)
+            case .todo(let number):
+                Circle().strokeBorder(PopoverPalette.lineStrong, lineWidth: 1.5)
+                Text("\(number)")
+                    .font(BrandFonts.sans(12, weight: .bold))
+                    .foregroundStyle(PopoverPalette.tertiary)
+            case .neutral:
+                Circle().strokeBorder(PopoverPalette.lineStrong, lineWidth: 1.5)
+                Circle().fill(PopoverPalette.tertiary).frame(width: 6, height: 6)
+            case .warning:
+                Circle().fill(PopoverPalette.warningBackground)
+                LineGlyph(data: HorizonGlyphs.warning, size: 13, lineWidth: 2.2)
+                    .foregroundStyle(PopoverPalette.warningText)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityHidden(true)
+    }
 }
 
 /// Quiet until hovered, then red: for actions that stop something (disconnect, sign out, quit).
