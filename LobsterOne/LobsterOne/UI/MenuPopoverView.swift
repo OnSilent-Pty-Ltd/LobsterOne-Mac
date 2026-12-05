@@ -120,7 +120,10 @@ struct MenuPopoverView: View {
 
                 if let monitor = awsMonitor, page == .aws {
                     AWSCostsView(monitor: monitor, now: now, perform: controller.perform,
-                                 note: controller.awsNote)
+                                 note: controller.awsNote, actions: actionsMonitor)
+                } else if let actions = actionsMonitor, page == .aws {
+                    // GitHub Actions is on without AWS: it is the whole page.
+                    ActionsUsageSection(monitor: actions, now: now, perform: controller.perform, showsEmpty: true)
                 } else if showsTeam {
                     TeamView(monitor: controller.teamMonitor, calendar: controller.calendarMonitor, weekTokens: controller.sevenDayBurn?.totalTokens,
                              now: now, perform: controller.perform)
@@ -137,13 +140,15 @@ struct MenuPopoverView: View {
                 Task { await monitor.menuOpened() }
                 controller.onAWSPageOpened?()
             }
+            if page == .aws, let actions = actionsMonitor { Task { await actions.menuOpened() } }
             if page == .team, teamEnabled { Task { await controller.teamMonitor.menuOpened() } }
         }
     }
 
-    /// Code always; Agents while its hidden switch is on; Infra once AWS is connected.
+    /// Code always; Agents while its hidden switch is on; Infra once AWS is connected or
+    /// GitHub Actions is switched on.
     private var pages: [PopoverPage] {
-        [.claude] + (teamEnabled ? [.team] : []) + (awsMonitor != nil ? [.aws] : [])
+        [.claude] + (teamEnabled ? [.team] : []) + (awsMonitor != nil || actionsMonitor != nil ? [.aws] : [])
     }
 
     private var showsTeam: Bool { teamEnabled && page == .team }
@@ -157,7 +162,11 @@ struct MenuPopoverView: View {
         controller.awsConnected ? controller.costMonitor : nil
     }
 
-    private var showsAWS: Bool { awsMonitor != nil && page == .aws }
+    private var actionsMonitor: ActionsMonitor? {
+        controller.actionsEnabled ? controller.actionsMonitor : nil
+    }
+
+    private var showsAWS: Bool { (awsMonitor != nil || actionsMonitor != nil) && page == .aws }
 
     // MARK: - Code
 

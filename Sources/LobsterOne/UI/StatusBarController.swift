@@ -24,6 +24,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// AWS costs, once connected: the popover gains its AWS page.
     @Published var awsConnected = false
     var costMonitor: CostMonitor?
+    /// GitHub Actions usage, once switched on: the Infra page gains its card.
+    @Published var actionsEnabled = false
+    var actionsMonitor: ActionsMonitor?
     /// Today's figures and the boards, for the app window's Dashboard and the popover's tile.
     let dashboard: DashboardService
     /// The crew, for the popover's Agents page and its Crew tile.
@@ -231,6 +234,10 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             Task { await monitor.menuOpened() }
             onAWSPageOpened?()
         }
+        if actionsEnabled, let actions = actionsMonitor,
+           UserDefaults.standard.string(forKey: "popoverPage") == PopoverPage.aws.rawValue {
+            Task { await actions.menuOpened() }
+        }
         if TeamMonitor.isEnabled() {
             // A dot in the menu bar leads to the Team page; opening it is the look that clears the dot.
             if !teamMonitor.unnoticed.isEmpty {
@@ -356,6 +363,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case .refreshCosts:
             if let monitor = costMonitor {
                 Task { await monitor.refresh(ifOlderThan: AWSCostService.manualRefreshInterval) }
+            }
+            if let actions = actionsMonitor {
+                Task { await actions.refresh(ifOlderThan: ActionsMonitor.manualRefreshInterval) }
             }
         case .refreshTeam: Task { await teamMonitor.refresh() }
         case .hireCrew:

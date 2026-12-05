@@ -12,6 +12,7 @@ The source is public so you can check exactly what the app does with your data. 
 - **Awake.** Keeps your Mac awake while Claude Code or Codex is working and lets it sleep ten minutes after the last agent is done. Lid open only.
 - **Disk.** See what your agents have left behind (worktrees, build folders, scratch files, old tools) and clear what is safe.
 - **AWS costs.** Your AWS spend next to your AI spend, fetched straight from AWS with your own credentials.
+- **GitHub Actions usage.** What your organization's CI has used of its free allowance and what is billed, read through your own `gh` login.
 - **Dictation.** Hold a key, speak, and the words land where your cursor is. Runs on your Mac with Apple's speech model (macOS 26).
 - **Screensaver** showing your numbers, and notifications from your LobsterOne account and team.
 - **Updates itself** through Sparkle, with signed releases.
@@ -48,7 +49,7 @@ Sources/LobsterOne/
   UI/         menu bar, popover, settings, setup
   Team/       crew roles, the installer that writes agent files, the calendar
   AWS/        a small signed client for Cost Explorer, Organizations and STS
-  Costs/      AWS cost figures
+  Costs/      AWS cost figures and GitHub Actions usage
 Tests/LobsterOneTests/
 ScreenSaver/
 scripts/      release, icon and sound-building scripts

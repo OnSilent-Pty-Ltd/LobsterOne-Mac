@@ -146,6 +146,8 @@ struct SettingsView: View {
     var onCheckForUpdates: () -> Void = {}
     /// The AWS tab's connection and cost monitor.
     var awsCosts: AWSCostService?
+    /// GitHub Actions usage, switched on from the AWS tab.
+    var actionsUsage: ActionsMonitor?
     /// The Diagnostics tab's content; it needs the app's check and fix hooks.
     var diagnostics: DiagnosticsView?
     /// Hold-to-talk dictation, owned by the app. Nil leaves the Dictation section out.
@@ -260,7 +262,7 @@ struct SettingsView: View {
         case .aws:
             if let awsCosts {
                 scrolling {
-                    AWSSettingsPane(service: awsCosts, monitor: awsCosts.monitor) { router.tab = .notifications }
+                    AWSSettingsPane(service: awsCosts, monitor: awsCosts.monitor, actions: actionsUsage) { router.tab = .notifications }
                 }
             }
         case .diagnostics:

@@ -69,6 +69,10 @@ struct AWSCostsView: View {
     /// Set when the list may not be the whole bill: a login couldn't be read, or the one
     /// connected login sees a single account.
     var note: AWSCostService.PageNote?
+    /// GitHub Actions usage, shown under the accounts once it is switched on in Settings.
+    var actions: ActionsMonitor?
+    /// How tall that part stands, so the account list can give way to it.
+    @State private var actionsHeight: CGFloat = 0
     /// How many logins a refresh reads through; each is one billed request.
     @State private var expandedID: String?
     @State private var copiedCommand = false
@@ -77,8 +81,9 @@ struct AWSCostsView: View {
     private let hPad: CGFloat = 14
 
     init(monitor: CostMonitor, now: Date, perform: @escaping (StatusBarController.PopoverAction) -> Void,
-         expandedID: String? = nil, note: AWSCostService.PageNote? = nil) {
+         expandedID: String? = nil, note: AWSCostService.PageNote? = nil, actions: ActionsMonitor? = nil) {
         self.note = note
+        self.actions = actions
         self.monitor = monitor
         self.now = now
         self.perform = perform
@@ -99,8 +104,12 @@ struct AWSCostsView: View {
             } else if monitor.error == nil {
                 emptyLine
             }
+            if let actions, actions.isEnabled {
+                ActionsUsageSection(monitor: actions, now: now, perform: perform)
+            }
             caption
         }
+        .onPreferenceChange(ActionsSectionHeight.self) { actionsHeight = $0 }
     }
 
     // MARK: - Months
@@ -304,10 +313,12 @@ struct AWSCostsView: View {
 
     // MARK: - Accounts
 
-    /// Tall enough for about six rows and one open, shorter on small displays.
+    /// Tall enough for about six rows and one open, shorter on small displays and when the
+    /// GitHub Actions card stands below.
     private var listMaxHeight: CGFloat {
         let screen = NSScreen.main?.visibleFrame.height ?? 900
-        return min(440, max(220, screen - 420))
+        let below = actionsHeight > 0 ? actionsHeight + 12 : 0
+        return min(440, max(below > 0 ? 150 : 220, screen - 420 - below))
     }
 
     private func accountList(_ accounts: [AccountCost]) -> some View {
