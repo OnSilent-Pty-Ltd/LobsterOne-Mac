@@ -15,6 +15,16 @@ final class DashboardService: ObservableObject {
     /// not missing. Set from outside, with the figures.
     @Published var awaitingFirstPoll = false
     @Published private(set) var state: DashboardState = .loading
+    /// The board the Leaderboard's race shows. Lines comes with the boards; the others are read
+    /// when picked, and kept until the boards are next read.
+    @Published private(set) var raceMetric = "lines_net"
+    @Published private(set) var otherRaces: [String: RaceLoad] = [:]
+
+    enum RaceLoad: Equatable {
+        case loading
+        case ready(DashboardRace)
+        case failed
+    }
 
     private let keychain: KeychainService
     private let auth: AuthService
@@ -31,7 +41,8 @@ final class DashboardService: ObservableObject {
     }
 
     /// For previews and the render test: a page with figures already in place.
-    init(today: DashboardToday?, burn: SevenDayBurn?, state: DashboardState, awaitingFirstPoll: Bool = false) {
+    init(today: DashboardToday?, burn: SevenDayBurn?, state: DashboardState, awaitingFirstPoll: Bool = false,
+         raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:]) {
         self.keychain = KeychainService()
         self.auth = AuthService()
         self.session = .shared
@@ -39,7 +50,45 @@ final class DashboardService: ObservableObject {
         self.burn = burn
         self.state = state
         self.awaitingFirstPoll = awaitingFirstPoll
+        self.raceMetric = raceMetric
+        self.otherRaces = otherRaces.mapValues { .ready($0) }
         self.lastFetch = .distantFuture
+    }
+
+    /// The race on `metric`: lines from the boards, the others as read so far. Nil while the
+    /// boards themselves are not in hand.
+    func race(_ metric: String) -> RaceLoad? {
+        guard case .ready(let boards) = state else { return nil }
+        if metric == "lines_net" { return boards.race.map { .ready($0) } ?? .failed }
+        return otherRaces[metric] ?? .loading
+    }
+
+    /// Switches the race to `metric`, reading that board if it has not been read since the boards.
+    func showRace(_ metric: String) async {
+        raceMetric = metric
+        guard metric != "lines_net", case .ready = state else { return }
+        if case .ready = otherRaces[metric] { return }
+        if racesInFlight.contains(metric) { return }
+        await readRace(metric)
+    }
+
+    private var racesInFlight: Set<String> = []
+
+    private func readRace(_ metric: String) async {
+        guard let tokens = try? keychain.getTokens() else { return }
+        racesInFlight.insert(metric)
+        defer { racesInFlight.remove(metric) }
+        otherRaces[metric] = .loading
+        let path = "/v1/leaderboard/daily?metric=\(metric)"
+        do {
+            otherRaces[metric] = .ready(try DashboardDecode.race(try await get(path, idToken: tokens.idToken)))
+        } catch Failure.unauthorized where !fetching {
+            // The boards' own refresh renews the session and reads this board again after it.
+            await refresh(force: true)
+        } catch {
+            DebugLog.shared.log("Dashboard: race on \(metric) could not be read: \(error.localizedDescription)")
+            otherRaces[metric] = .failed
+        }
     }
 
     /// Reads the boards unless they were read in the last few minutes.
@@ -56,12 +105,14 @@ final class DashboardService: ObservableObject {
 
         do {
             state = .ready(try await boards(idToken: tokens.idToken))
+            await rereadRace()
         } catch Failure.unauthorized {
             // Session tokens last an hour; refresh once and retry.
             do {
                 let refreshed = try await auth.refreshTokens(refreshToken: tokens.refreshToken)
                 try? keychain.saveTokens(idToken: refreshed.id_token, refreshToken: tokens.refreshToken)
                 state = .ready(try await boards(idToken: refreshed.id_token))
+                await rereadRace()
             } catch {
                 DebugLog.shared.log("Dashboard: session refresh failed: \(error.localizedDescription)")
                 state = .signedOut
@@ -72,6 +123,12 @@ final class DashboardService: ObservableObject {
             if case .ready = state { return }
             state = .unavailable
         }
+    }
+
+    /// After the boards are read, the other races are stale: forget them, and read again the one on show.
+    private func rereadRace() async {
+        otherRaces = [:]
+        if raceMetric != "lines_net" { await readRace(raceMetric) }
     }
 
     /// The four boards, side by side. One that fails alone leaves its tile quiet; a refused

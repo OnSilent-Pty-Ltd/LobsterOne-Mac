@@ -15,6 +15,59 @@ struct DashboardToday: Equatable {
                        activeSeconds: realtime.active_seconds.total, linesNet: realtime.lines.net,
                        sessions: realtime.sessions, commits: realtime.commits, prs: realtime.prs)
     }
+
+    /// What a thousand tokens cost today, or nil before any tokens.
+    var costPerThousandTokens: Double? {
+        tokens > 0 && costUsd > 0 ? costUsd / Double(tokens) * 1000 : nil
+    }
+}
+
+/// The boards the race can show, in the order of their switch.
+enum DashboardRaceBoard {
+    static let metrics = ["lines_net", "prs", "commits", "active_seconds"]
+
+    /// The switch's short name for a board.
+    static func label(_ metric: String) -> String {
+        switch metric {
+        case "lines_net": "Lines"
+        case "prs": "PRs"
+        case "commits": "Commits"
+        case "active_seconds": "Time"
+        default: DashboardRank.title(metric)
+        }
+    }
+
+    /// A value on that board as the race prints it: time as hours and minutes, the rest counted.
+    static func value(_ metric: String, _ value: Double) -> String {
+        metric == "active_seconds" ? DashboardWords.shortDuration(value) : DashboardWords.count(value)
+    }
+
+    /// The same, with its unit, for sentences and VoiceOver: "486 lines", "1 PR", "2h 5m".
+    static func amount(_ metric: String, _ value: Double) -> String {
+        let n = Int(value.rounded())
+        switch metric {
+        case "lines_net": return "\(DashboardWords.count(value)) \(n == 1 ? "line" : "lines")"
+        case "prs": return "\(DashboardWords.count(value)) \(n == 1 ? "PR" : "PRs")"
+        case "commits": return "\(DashboardWords.count(value)) \(n == 1 ? "commit" : "commits")"
+        default: return Self.value(metric, value)
+        }
+    }
+
+    /// The line under the race: how far ahead or behind you are, or who is on the board.
+    static func note(_ race: DashboardRace, metric: String) -> String {
+        guard !race.rows.isEmpty else { return "Nobody on this board yet today." }
+        if race.justYou { return "Just you on this board so far." }
+        guard let you = race.rows.first(where: \.isYou) else { return "You\u{2019}re not on this board yet today." }
+        if you.rank == 1, let second = race.rows.first(where: { $0.rank == 2 }) {
+            let gap = you.value - second.value
+            return gap > 0 ? "\(amount(metric, gap)) ahead of second place." : "Level with second place."
+        }
+        if let above = race.rows.last(where: { $0.rank < you.rank }) {
+            let gap = above.value - you.value
+            return gap > 0 ? "\(amount(metric, gap)) behind #\(above.rank)." : "Level with #\(above.rank)."
+        }
+        return "#\(you.rank) on this board today."
+    }
 }
 
 /// Where the person stands on one board.
@@ -271,6 +324,53 @@ enum DashboardWords {
             guard let best = boards.best else { return ("No rank yet today.", "Ship something to get on the board.") }
             return ("#\(best.rank) in \(best.shortTitle).", standing(best))
         }
+    }
+
+    /// The Dashboard's scene: today's lines on top, the streak under them.
+    static func day(_ today: DashboardToday?, personal: DashboardPersonal?, state: DashboardState) -> (top: String, accent: String) {
+        let top: String
+        if let today, today.linesNet != 0 {
+            top = "\(count(Double(today.linesNet))) \(abs(today.linesNet) == 1 ? "line" : "lines") today."
+        } else if let today, today.tokens > 0 {
+            top = "\(tokens(today.tokens)) tokens today."
+        } else if today != nil {
+            top = "A quiet day so far."
+        } else {
+            top = "Your day so far."
+        }
+        let accent: String
+        if let streak = personal?.currentStreak, streak > 0 {
+            accent = streak == 1 ? "Day one of a streak." : "Day \(streak) in a row."
+        } else {
+            switch state {
+            case .loading: accent = "One moment."
+            case .signedOut: accent = "Your streak is on the web."
+            case .unavailable: accent = "Your streak is out of reach."
+            case .ready: accent = "Ship today to start a streak."
+            }
+        }
+        return (top, accent)
+    }
+
+    /// The line under the streak: how far to the record, or that this is it.
+    static func streakNote(current: Int, longest: Int) -> String {
+        if current <= 0 { return "Ship today to start one." }
+        if current >= longest { return current == 1 ? "Day one. Come back tomorrow." : "Your longest streak yet." }
+        let left = longest - current + 1
+        return "\(left) more \(left == 1 ? "day" : "days") to beat your record."
+    }
+
+    /// Today as a share of the best day, 0 to 1; nil when there is no best day yet.
+    static func shareOfBest(_ today: Double, best: Double) -> Double? {
+        guard best > 0 else { return nil }
+        return min(1, max(0, today / best))
+    }
+
+    /// "$0.10 per 1K tokens"; nil before any tokens.
+    static func costPerThousand(_ today: DashboardToday) -> String? {
+        guard let value = today.costPerThousandTokens else { return nil }
+        // Two decimals read well down to a dime; below that the third digit is the one that moves.
+        return String(format: value >= 0.1 ? "$%.2f per 1K tokens" : "$%.3f per 1K tokens", value)
     }
 
     /// The second line under a rank: first place, a top share, or how many are behind.

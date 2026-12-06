@@ -187,3 +187,82 @@ private func daily(entries: Int, you: Int?) -> Data {
     #expect(DashboardWords.shortDuration(88 * 60) == "1h 28m")
     #expect(DashboardWords.shortDuration(38 * 60) == "38m")
 }
+
+// MARK: Dashboard and Leaderboard, split
+
+private let today = DashboardToday(tokens: 1_400_000, costUsd: 142, activeSeconds: 11_220, linesNet: 2216,
+                                   sessions: 6, commits: 19, prs: 15)
+private let personal = DashboardPersonal(currentStreak: 29, longestStreak: 38, bestLines: 36_783, bestPRs: 40,
+                                         bestCommits: 90, bestActiveSeconds: 50_520)
+
+@Test func dayHeadlineLeadsWithLinesThenTheStreak() {
+    let words = DashboardWords.day(today, personal: personal, state: .ready(DashboardBoards()))
+    #expect(words.top.hasSuffix(" lines today."))
+    #expect(words.accent == "Day 29 in a row.")
+    var one = personal; one.currentStreak = 1
+    #expect(DashboardWords.day(today, personal: one, state: .loading).accent == "Day one of a streak.")
+}
+
+@Test func dayHeadlineWithoutLinesOrFigures() {
+    var tokensOnly = today; tokensOnly.linesNet = 0
+    #expect(DashboardWords.day(tokensOnly, personal: nil, state: .loading).top == "1.4M tokens today.")
+    #expect(DashboardWords.day(tokensOnly, personal: nil, state: .loading).accent == "One moment.")
+    var nothing = tokensOnly; nothing.tokens = 0
+    #expect(DashboardWords.day(nothing, personal: nil, state: .signedOut).top == "A quiet day so far.")
+    #expect(DashboardWords.day(nil, personal: nil, state: .ready(DashboardBoards())).top == "Your day so far.")
+    #expect(DashboardWords.day(nil, personal: nil, state: .ready(DashboardBoards())).accent == "Ship today to start a streak.")
+}
+
+@Test func streakNoteCountsTheDaysToBeatTheRecord() {
+    #expect(DashboardWords.streakNote(current: 29, longest: 38) == "10 more days to beat your record.")
+    #expect(DashboardWords.streakNote(current: 37, longest: 38) == "2 more days to beat your record.")
+    #expect(DashboardWords.streakNote(current: 38, longest: 38) == "Your longest streak yet.")
+    #expect(DashboardWords.streakNote(current: 1, longest: 1) == "Day one. Come back tomorrow.")
+    #expect(DashboardWords.streakNote(current: 0, longest: 12) == "Ship today to start one.")
+}
+
+@Test func bestDayShareAndCostPerThousand() {
+    #expect(DashboardWords.shareOfBest(15, best: 40) == 0.375)
+    #expect(DashboardWords.shareOfBest(50, best: 40) == 1)
+    #expect(DashboardWords.shareOfBest(5, best: 0) == nil)
+    #expect(DashboardWords.costPerThousand(today) == "$0.10 per 1K tokens")
+    var cheap = today; cheap.costUsd = 12
+    #expect(DashboardWords.costPerThousand(cheap) == "$0.009 per 1K tokens")
+    var none = today; none.tokens = 0
+    #expect(DashboardWords.costPerThousand(none) == nil)
+}
+
+@Test func raceValuesFollowTheBoard() {
+    #expect(DashboardRaceBoard.value("active_seconds", 7500) == "2h 5m")
+    #expect(DashboardRaceBoard.amount("prs", 1) == "1 PR")
+    #expect(DashboardRaceBoard.amount("commits", 3) == "3 commits")
+    #expect(DashboardRaceBoard.label("active_seconds") == "Time")
+}
+
+@Test func raceNoteSaysHowFarAheadOrBehind() {
+    func row(_ rank: Int, _ value: Double, you: Bool = false) -> DashboardRace.Row {
+        .init(rank: rank, name: "user\(rank)", value: value, isYou: you)
+    }
+    let ahead = DashboardRace(yourRank: 1, rows: [row(1, 2216, you: true), row(2, 1730)])
+    #expect(DashboardRaceBoard.note(ahead, metric: "lines_net") == "486 lines ahead of second place.")
+    let behind = DashboardRace(yourRank: 3, rows: [row(1, 9), row(2, 6), row(3, 5, you: true)])
+    #expect(DashboardRaceBoard.note(behind, metric: "prs") == "1 PR behind #2.")
+    let level = DashboardRace(yourRank: 2, rows: [row(1, 600), row(2, 600, you: true)])
+    #expect(DashboardRaceBoard.note(level, metric: "active_seconds") == "Level with #1.")
+    #expect(DashboardRaceBoard.note(DashboardRace(yourRank: 1, rows: [row(1, 10, you: true)]), metric: "lines_net") == "Just you on this board so far.")
+    #expect(DashboardRaceBoard.note(DashboardRace(yourRank: nil, rows: [row(1, 10)]), metric: "lines_net") == "You\u{2019}re not on this board yet today.")
+    #expect(DashboardRaceBoard.note(DashboardRace(yourRank: nil, rows: []), metric: "lines_net") == "Nobody on this board yet today.")
+}
+
+@MainActor
+@Test func serviceKeepsLinesWithTheBoardsAndOthersAsRead() {
+    let lines = DashboardRace(yourRank: 1, rows: [.init(rank: 1, name: "you", value: 10, isYou: true)])
+    let prs = DashboardRace(yourRank: 2, rows: [.init(rank: 1, name: "a", value: 4, isYou: false)])
+    let service = DashboardService(today: nil, burn: nil, state: .ready(DashboardBoards(race: lines)),
+                                   raceMetric: "prs", otherRaces: ["prs": prs])
+    #expect(service.race("lines_net") == .ready(lines))
+    #expect(service.race("prs") == .ready(prs))
+    #expect(service.race("commits") == .loading)
+    let signedOut = DashboardService(today: nil, burn: nil, state: .signedOut)
+    #expect(signedOut.race("lines_net") == nil)
+}
