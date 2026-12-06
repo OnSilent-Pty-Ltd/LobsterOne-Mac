@@ -1,39 +1,38 @@
 import AppKit
 import SwiftUI
 
-/// The Dashboard in the app window: the best rank today as a scene, then five tiles, each opening
-/// its fuller page on the web.
+/// The Dashboard in the app window: your own day. The week's tokens stand on the scene's horizon,
+/// then today's figures, your streak, and today against your best day. Each tile opens its fuller
+/// page on the web; where you stand against others is on the Leaderboard.
 struct DashboardView: View {
     @ObservedObject var service: DashboardService
+    /// Moves the window to another page: the scene's second button goes to the Leaderboard.
+    var go: (ShellPlace) -> Void = { _ in }
 
     var body: some View {
-        let words = DashboardWords.headline(service.state)
+        let words = DashboardWords.day(service.today, personal: boards?.personal, state: service.state)
         VStack(alignment: .leading, spacing: 0) {
             LanternScene(top: words.top, accent: words.accent) {
-                DashboardPodium(rank: rank)
+                DashboardWeekArt(burn: service.burn)
             } actions: {
                 LanternActions {
                     LanternButton(title: "Open the web dashboard", primary: true) { Self.open("/dashboard") }
-                    LanternButton(title: "All boards") { Self.open("/leaderboard") }
+                    LanternButton(title: "Leaderboard") { go(.leaderboard) }
                 }
             }
 
             VStack(alignment: .leading, spacing: 14) {
                 LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
-                // Three columns; today's numbers span two, so the tiles line up in both rows
-                // whether the sidebar is open or folded.
+                // Today's numbers across the top, streak and best day side by side under them. Each
+                // row keeps the height it has with figures in it, so the page doesn't jump when they arrive.
                 Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-                    // Each row keeps at least the height its tiles have with figures in them, so the page
-                    // doesn't jump when the numbers and boards arrive after the loaders.
                     GridRow {
                         numbersTile.gridCellColumns(2)
-                        tokensTile
                     }
                     .frame(minHeight: Self.topRowHeight)
                     GridRow {
-                        raceTile
-                        ranksTile
                         streakTile
+                        bestTile
                     }
                     .frame(minHeight: Self.bottomRowHeight)
                 }
@@ -47,8 +46,8 @@ struct DashboardView: View {
         .task { await service.refresh() }
     }
 
-    static let topRowHeight: CGFloat = 162
-    static let bottomRowHeight: CGFloat = 196
+    static let topRowHeight: CGFloat = 112
+    static let bottomRowHeight: CGFloat = 132
 
     private var boards: DashboardBoards? {
         if case .ready(let boards) = service.state { boards } else { nil }
@@ -59,9 +58,6 @@ struct DashboardView: View {
         if case .loading = service.state { "loading" } else { nil }
     }
 
-    /// The person's place on the podium: their best rank today, if they have one.
-    private var rank: Int? { boards?.best?.rank }
-
     static func open(_ path: String) {
         guard let url = URL(string: Constants.appURL + path) else { return }
         NSWorkspace.shared.open(url)
@@ -69,11 +65,12 @@ struct DashboardView: View {
 
     // MARK: Today's numbers
 
+    /// Lines are the scene's headline, so the figures here are the rest of the day.
     private var numbersTile: some View {
         let today = service.today
         return DashboardTile(title: "Today\u{2019}s numbers", path: "/dashboard", summary: today.map { Self.numbersSummary($0) } ?? (service.awaitingFirstPoll ? "loading" : nil)) {
             if let today {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     // Four equal columns with hairlines between; a figure too wide for its column
                     // shrinks rather than running into the next.
                     HStack(alignment: .top, spacing: 0) {
@@ -83,14 +80,18 @@ struct DashboardView: View {
                         divider
                         DashboardFigure(value: DashboardWords.shortDuration(today.activeSeconds), label: "active")
                         divider
-                        DashboardFigure(value: DashboardWords.count(Double(today.linesNet)), label: "lines")
+                        DashboardFigure(value: DashboardWords.count(Double(today.prs)), label: today.prs == 1 ? "PR merged" : "PRs merged")
                     }
                     Rectangle().fill(LanternPalette.cardLine).frame(height: 1)
                     HStack(spacing: 14) {
                         tally(today.sessions, "session", "sessions")
                         tally(today.commits, "commit", "commits")
-                        tally(today.prs, "PR", "PRs")
                         Spacer(minLength: 0)
+                        if let rate = DashboardWords.costPerThousand(today) {
+                            Text(rate)
+                                .font(BrandFonts.sans(13))
+                                .foregroundStyle(LanternPalette.secondary)
+                        }
                     }
                     .lineLimit(1)
                 }
@@ -105,9 +106,9 @@ struct DashboardView: View {
     /// Today's numbers in outline while the first check-in is on its way: the same columns and
     /// labels, a soft bar where each figure will stand, so the tile does not change shape.
     private var numbersWaiting: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 0) {
-                ForEach(Array(["tokens", "cost", "active", "lines"].enumerated()), id: \.offset) { index, label in
+                ForEach(Array(["tokens", "cost", "active", "PRs merged"].enumerated()), id: \.offset) { index, label in
                     if index > 0 { divider }
                     VStack(alignment: .leading, spacing: 3) {
                         LanternSkeleton(width: 58, height: 22)
@@ -138,210 +139,183 @@ struct DashboardView: View {
 
     static func numbersSummary(_ today: DashboardToday) -> String {
         [DashboardWords.tokens(today.tokens) + " tokens", DashboardWords.cost(today.costUsd) + " cost",
-         DashboardWords.duration(today.activeSeconds) + " active", DashboardWords.count(Double(today.linesNet)) + " lines",
+         DashboardWords.duration(today.activeSeconds) + " active", DashboardWords.plural(today.prs, "PR merged", "PRs merged"),
          DashboardWords.plural(today.sessions, "session", "sessions"), DashboardWords.plural(today.commits, "commit", "commits"),
-         DashboardWords.plural(today.prs, "PR", "PRs")].joined(separator: ", ")
+         DashboardWords.costPerThousand(today)].compactMap { $0 }.joined(separator: ", ")
     }
 
-    // MARK: Tokens this week
-
-    private var tokensTile: some View {
-        let burn = service.burn.flatMap { $0.days.isEmpty ? nil : $0 }
-        return DashboardTile(title: "Tokens this week", path: "/tokens",
-                             summary: burn.map { "\($0.formattedTotalTokens) tokens in seven days" } ?? (service.awaitingFirstPoll ? "loading" : nil)) {
-            if let burn {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(burn.formattedTotalTokens) in seven days")
-                        .font(BrandFonts.sans(12.5))
-                        .foregroundStyle(LanternPalette.secondary)
-                        .padding(.top, -6)
-                    DashboardWeekChart(burn: burn)
-                }
-            } else if service.awaitingFirstPoll {
-                LanternLoader(label: "Reading your week")
-            } else {
-                quiet("The week fills in as you work.")
-            }
-        }
-    }
-
-    // MARK: The race
-
-    private var raceTile: some View {
-        DashboardTile(title: "The race", tag: "LINES", path: "/leaderboard/geographic", summary: raceSummary ?? boardsLoading) {
-            switch service.state {
-            case .ready(let boards):
-                if let race = boards.race, !race.rows.isEmpty {
-                    let fractions = race.fractions
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(race.rows.enumerated()), id: \.offset) { index, row in
-                            // A gap before your row when you are further down than the top shown.
-                            DashboardRaceRow(row: row, fraction: fractions[index])
-                                .padding(.top, index > 0 && row.rank > race.rows[index - 1].rank + 1 ? 8 : 0)
-                        }
-                        if race.justYou {
-                            Text("Just you on today\u{2019}s board so far.")
-                                .font(BrandFonts.sans(12.5))
-                                .foregroundStyle(LanternPalette.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.top, 8)
-                        }
-                    }
-                } else {
-                    quiet("Nobody has shipped yet today.")
-                }
-            default:
-                boardsQuiet("See today\u{2019}s race on the web.")
-            }
-        }
-    }
-
-    private var raceSummary: String? {
-        guard let race = boards?.race, !race.rows.isEmpty else { return nil }
-        return race.rows.map { "\($0.rank), \($0.isYou ? "you" : $0.name), \(DashboardWords.count($0.value)) lines" }.joined(separator: "; ")
-    }
-
-    // MARK: Your ranks
-
-    private var ranksTile: some View {
-        DashboardTile(title: "Your ranks", tag: "7 DAYS", path: "/leaderboard", summary: ranksSummary ?? boardsLoading) {
-            switch service.state {
-            case .ready(let boards):
-                if boards.weekRanks.isEmpty {
-                    quiet("Ranks for the week come in after a day on the boards.")
-                } else {
-                    VStack(spacing: 4) {
-                        ForEach(boards.weekRanks.prefix(6), id: \.metric) { DashboardRankRow(rank: $0) }
-                    }
-                }
-            default:
-                boardsQuiet("Your ranks are on the web.")
-            }
-        }
-    }
-
-    private var ranksSummary: String? {
-        guard let ranks = boards?.weekRanks, !ranks.isEmpty else { return nil }
-        return ranks.prefix(6).map { "\($0.title) number \($0.rank), top \($0.topPercent) percent" }.joined(separator: "; ")
-    }
-
-    // MARK: Streak and bests
+    // MARK: Streak
 
     private var streakTile: some View {
-        DashboardTile(title: "Streak & bests", path: "/achievements", summary: streakSummary ?? boardsLoading) {
+        let personal = boards?.personal
+        return DashboardTile(title: "Streak", note: personal.flatMap { $0.longestStreak > 0 ? "record \($0.longestStreak)" : nil },
+                             path: "/achievements", summary: streakSummary ?? boardsLoading) {
             switch service.state {
-            case .ready(let boards):
-                if let personal = boards.personal, personal.longestStreak > 0 || personal.bestLines > 0 {
+            case .ready:
+                if let personal {
                     VStack(alignment: .leading, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("\(Text("\(personal.currentStreak)").font(BrandFonts.sans(28, weight: .heavy)).tracking(-0.6)) \(personal.currentStreak == 1 ? "day" : "days")")
-                                .font(BrandFonts.sans(15, weight: .bold))
-                                .lineLimit(1)
-                            HStack(spacing: 8) {
-                                DashboardWeekDots(burn: service.burn)
-                                Spacer(minLength: 2)
-                                Text("longest \(personal.longestStreak)")
-                                    .font(BrandFonts.sans(12))
-                                    .foregroundStyle(LanternPalette.secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                        }
-                        VStack(spacing: 5) {
-                            best("lines", DashboardWords.count(personal.bestLines))
-                            best("PRs", DashboardWords.count(personal.bestPRs))
-                            best("active time", DashboardWords.duration(personal.bestActiveSeconds))
-                        }
-                        .padding(.top, 9)
-                        .overlay(alignment: .top) { Rectangle().fill(LanternPalette.cardLine).frame(height: 1) }
+                        Text("\(Text("\(personal.currentStreak)").font(BrandFonts.sans(30, weight: .heavy)).tracking(-0.6)) \(personal.currentStreak == 1 ? "day" : "days")")
+                            .font(BrandFonts.sans(15, weight: .bold))
+                            .lineLimit(1)
+                        DashboardStreakBar(current: personal.currentStreak, longest: personal.longestStreak)
+                        Text(DashboardWords.streakNote(current: personal.currentStreak, longest: personal.longestStreak))
+                            .font(BrandFonts.sans(12.5))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
-                } else if boards.personal == nil {
-                    quiet("Your streak could not be read just now.")
                 } else {
-                    quiet("A day on the board starts your streak.")
+                    quiet("Your streak could not be read just now.")
                 }
             default:
-                boardsQuiet("Your streak and bests are on the web.")
+                boardsQuiet("Your streak is on the web.")
             }
         }
     }
 
     private var streakSummary: String? {
-        guard let personal = boards?.personal, personal.longestStreak > 0 || personal.bestLines > 0 else { return nil }
-        let active = DashboardWeek.activeDays(service.burn)
-        return ["\(DashboardWords.plural(personal.currentStreak, "day", "days")) streak, longest \(personal.longestStreak)",
-                active.isEmpty ? nil : "active on \(active.filter { $0 }.count) of the last \(active.count) days",
-                "best lines \(DashboardWords.count(personal.bestLines))", "best PRs \(DashboardWords.count(personal.bestPRs))",
-                "best active time \(DashboardWords.duration(personal.bestActiveSeconds))"].compactMap { $0 }.joined(separator: ", ")
+        guard let personal = boards?.personal else { return nil }
+        return "\(DashboardWords.plural(personal.currentStreak, "day", "days")), record \(personal.longestStreak). "
+            + DashboardWords.streakNote(current: personal.currentStreak, longest: personal.longestStreak)
     }
 
-    private func best(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Best \(label)").font(BrandFonts.sans(12.5)).foregroundStyle(LanternPalette.secondary).lineLimit(1)
-            Spacer(minLength: 4)
-            Text(value).font(BrandFonts.mono(12, weight: .semibold)).lineLimit(1).fixedSize()
+    // MARK: Against your best day
+
+    private var bests: [(label: String, today: Double, best: Double, metric: String)] {
+        guard let personal = boards?.personal else { return [] }
+        let today = service.today
+        return [("Lines", Double(today?.linesNet ?? 0), personal.bestLines, "lines_net"),
+                ("PRs", Double(today?.prs ?? 0), personal.bestPRs, "prs"),
+                ("Active time", today?.activeSeconds ?? 0, personal.bestActiveSeconds, "active_seconds")]
+            .filter { $0.2 > 0 }
+    }
+
+    private var bestTile: some View {
+        DashboardTile(title: "Against your best day", path: "/achievements", summary: bestSummary ?? boardsLoading) {
+            switch service.state {
+            case .ready:
+                if bests.isEmpty {
+                    quiet("Your best day shows here once you\u{2019}ve had one.")
+                } else {
+                    VStack(spacing: 9) {
+                        ForEach(bests, id: \.label) { best in
+                            DashboardBestRow(label: best.label,
+                                             today: DashboardRaceBoard.value(best.metric, best.today),
+                                             best: DashboardRaceBoard.value(best.metric, best.best),
+                                             share: DashboardWords.shareOfBest(best.today, best: best.best) ?? 0,
+                                             beaten: best.today > best.best)
+                        }
+                    }
+                }
+            default:
+                boardsQuiet("Your best days are on the web.")
+            }
         }
+    }
+
+    private var bestSummary: String? {
+        guard !bests.isEmpty else { return nil }
+        return bests.map { "\($0.label) \(DashboardRaceBoard.value($0.metric, $0.today)) of \(DashboardRaceBoard.value($0.metric, $0.best))" }
+            .joined(separator: ", ")
     }
 
     // MARK: Quiet states
 
     private func quiet(_ text: String) -> some View {
+        DashboardQuiet(text: text)
+    }
+
+    /// What a board tile says while the boards are not in hand.
+    @ViewBuilder
+    private func boardsQuiet(_ signedOut: String) -> some View {
+        DashboardBoardsQuiet(state: service.state, signedOut: signedOut)
+    }
+}
+
+/// A tile's line when there is nothing to show.
+struct DashboardQuiet: View {
+    let text: String
+
+    var body: some View {
         Text(text)
             .font(BrandFonts.sans(13))
             .foregroundStyle(LanternPalette.secondary)
             .lineSpacing(2)
             .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    /// What a board tile says while the boards are not in hand.
-    @ViewBuilder
-    private func boardsQuiet(_ signedOut: String) -> some View {
-        switch service.state {
+/// What a board tile says while the boards are not in hand.
+struct DashboardBoardsQuiet: View {
+    let state: DashboardState
+    let signedOut: String
+
+    var body: some View {
+        switch state {
         case .loading: LanternLoader(label: "Reading the board")
-        case .unavailable: quiet("The board is out of reach just now. Open it on the web.")
-        default: quiet(signedOut)
+        case .unavailable: DashboardQuiet(text: "The board is out of reach just now. Open it on the web.")
+        default: DashboardQuiet(text: signedOut)
         }
     }
 }
 
-/// A tile on the Dashboard: a white card whose whole face opens its page on the web. `summary`,
-/// when given, is what VoiceOver reads for the tile in place of its parts.
+/// A tile on the Dashboard or the Leaderboard: a white card whose whole face opens its page on
+/// the web. `summary`, when given, is what VoiceOver reads for the tile in place of its parts.
+/// `accessory` sits in the top corner outside the card's button, so a switch there works on its own.
 struct DashboardTile<Content: View>: View {
     let title: String
     var tag: String?
+    var note: String?
+    var accessory: AnyView?
     let path: String
     var summary: String?
     @ViewBuilder var content: Content
     @State private var hovering = false
 
     var body: some View {
-        Button { DashboardView.open(path) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(title)
-                        .font(BrandFonts.sans(15, weight: .bold))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let tag { LanternTag(text: tag) }
+        ZStack(alignment: .topTrailing) {
+            Button { DashboardView.open(path) } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(title)
+                            .font(BrandFonts.sans(15, weight: .bold))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let tag { LanternTag(text: tag) }
+                        if let note {
+                            Text(note)
+                                .font(BrandFonts.sans(12))
+                                .foregroundStyle(LanternPalette.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    // The switch's height, so the content starts at the same place with or without one.
+                    .frame(minHeight: accessory == nil ? nil : 24, alignment: .leading)
+                    content
+                    Spacer(minLength: 0)
                 }
-                content
-                Spacer(minLength: 0)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                // A small ideal width, so no tile's contents can widen the grid past the window.
+                .frame(minWidth: 0, idealWidth: 120, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(LanternPalette.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(hovering ? LanternPalette.cardLineHover : LanternPalette.cardLine))
+                .shadow(color: .black.opacity(hovering ? 0.06 : 0), radius: 9, y: 6)
+                .contentShape(RoundedRectangle(cornerRadius: 14))
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            // A small ideal width, so no tile's contents can widen the grid past the window.
-            .frame(minWidth: 0, idealWidth: 120, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(LanternPalette.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(hovering ? LanternPalette.cardLineHover : LanternPalette.cardLine))
-            .shadow(color: .black.opacity(hovering ? 0.06 : 0), radius: 9, y: 6)
-            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .buttonStyle(LanternPress(depth: 0.985))
+            .onHover { hovering = $0 }
+            .help("Open on the web")
+            .accessibilityLabel(summary.map { "\(title): \($0)" } ?? title)
+            .accessibilityHint("Opens its page on the web")
+
+            if let accessory {
+                accessory
+                    .padding(.top, 12)
+                    .padding(.trailing, 14)
+            }
         }
-        .buttonStyle(LanternPress(depth: 0.985))
         .foregroundStyle(LanternPalette.text)
-        .onHover { hovering = $0 }
-        .help("Open on the web")
-        .accessibilityLabel(summary.map { "\(title): \($0)" } ?? title)
-        .accessibilityHint("Opens its page on the web")
     }
 }
 
@@ -377,169 +351,186 @@ struct DashboardFigure: View {
     private static var units: Font { BrandFonts.sans(16, weight: .bold) }
 }
 
-/// Seven days of tokens as a small bar chart: rounded-top bars on a baseline, today's in the
-/// brand colour with its figure above it, a dashed line at the daily average. Pointing at a day
-/// prints that day's figure instead. The bars grow in when the page opens, unless Reduce Motion
-/// is on.
-struct DashboardWeekChart: View {
-    let burn: SevenDayBurn
+/// The week's tokens as the Dashboard scene's drawing: seven blocks in thin ink standing on the
+/// horizon, today's the one orange fill, the week's total over them and the daily average dashed
+/// across. The day letters sit under the horizon. Pointing at a day prints its figure. The blocks
+/// grow in when the page opens, unless Reduce Motion is on.
+struct DashboardWeekArt: View {
+    let burn: SevenDayBurn?
     @State private var grown = false
     @State private var hovered: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The tallest bar; the space above it holds the printed figure.
-    private static let barHeight: CGFloat = 46
-    private static let headroom: CGFloat = 14
+    static let barWidth: CGFloat = 28
+    static let gap: CGFloat = 8
+    /// The tallest block; the space above it holds its printed figure.
+    static let tallest: CGFloat = 104
+    static var width: CGFloat { 7 * barWidth + 6 * gap }
+    private static let headroom: CGFloat = 16
 
     var body: some View {
+        if let burn, !burn.days.isEmpty {
+            chart(burn)
+        }
+    }
+
+    private func chart(_ burn: SevenDayBurn) -> some View {
         let days = burn.days
-        let fractions = DashboardWeek.fractions(days.map(\.tokens))
+        let values = days.map(\.tokens)
+        let fractions = DashboardWeek.fractions(values)
         let todayIndex = days.lastIndex { $0.isToday() }
-        let labelled = hovered ?? todayIndex
-        VStack(spacing: 5) {
+        let peakIndex = values.max().flatMap { peak in peak > 0 ? values.lastIndex(of: peak) : nil }
+        let labelled = Set([hovered ?? todayIndex, peakIndex].compactMap { $0 })
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("\(burn.formattedTotalTokens) tokens this week")
+                .font(BrandFonts.mono(10.5))
+                .foregroundStyle(LanternPalette.secondary)
+                .lineLimit(1)
+                .fixedSize()
             ZStack(alignment: .bottomLeading) {
-                if let average = DashboardWeek.averageFraction(days.map(\.tokens)) {
-                    averageLine(average)
-                }
-                HStack(alignment: .bottom, spacing: 6) {
+                HStack(alignment: .bottom, spacing: Self.gap) {
                     ForEach(days.indices, id: \.self) { i in
-                        bar(fractions[i], today: i == todayIndex, hovered: i == hovered, labelled: i == labelled, tokens: days[i].tokens)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: Self.barHeight + Self.headroom, alignment: .bottom)
+                        block(fractions[i], today: i == todayIndex, labelled: labelled.contains(i), tokens: days[i].tokens)
+                            .frame(width: Self.barWidth, height: Self.tallest + Self.headroom, alignment: .bottom)
                             .contentShape(Rectangle())
                             .onHover { inside in
                                 if inside { hovered = i } else if hovered == i { hovered = nil }
                             }
+                            .help("\(days[i].longLabel): \(SevenDayBurn.formatTokens(days[i].tokens)) tokens")
                             .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.86).delay(Double(i) * 0.035), value: grown)
                     }
                 }
+                if let average = DashboardWeek.averageFraction(values) {
+                    averageLine(average)
+                }
             }
-            .overlay(alignment: .bottom) { Rectangle().fill(LanternPalette.cardLineHover).frame(height: 1) }
-            HStack(spacing: 6) {
+            // A path takes all the width it is offered; the week is exactly seven blocks wide.
+            .frame(width: Self.width)
+        }
+        .overlay(alignment: .bottomLeading) {
+            // Under the horizon, in the band the scene leaves below it.
+            HStack(spacing: Self.gap) {
                 ForEach(days.indices, id: \.self) { i in
                     Text(days[i].weekdayInitial)
                         .font(BrandFonts.mono(10.5, weight: i == todayIndex || i == hovered ? .bold : .regular))
                         .foregroundStyle(i == todayIndex ? PopoverPalette.brandText : LanternPalette.secondary)
-                        .frame(maxWidth: .infinity)
+                        .frame(width: Self.barWidth)
                 }
             }
+            .offset(y: 20)
         }
         .onAppear { grown = true }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Tokens per day, last seven days")
+        .accessibilityLabel("Tokens per day, last seven days, \(burn.formattedTotalTokens) in all")
         .accessibilityValue(days.map { "\($0.longLabel) \(SevenDayBurn.formatTokens($0.tokens))" }.joined(separator: ", "))
     }
 
-    private func bar(_ fraction: Double, today: Bool, hovered: Bool, labelled: Bool, tokens: Int) -> some View {
-        let height = grown ? max(fraction > 0 ? 3 : 1.5, Self.barHeight * fraction) : 1.5
-        let fill: Color = today ? PopoverPalette.brand : (hovered ? PopoverPalette.brand.opacity(0.55) : PopoverPalette.bar)
-        return UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3)
-            .fill(fill)
+    private func block(_ fraction: Double, today: Bool, labelled: Bool, tokens: Int) -> some View {
+        let height = grown ? max(fraction > 0 ? 4 : 1.5, Self.tallest * fraction) : 1.5
+        return Rectangle()
+            .fill(today ? PopoverPalette.brand : LanternPalette.card)
+            .overlay(Rectangle().strokeBorder(LanternPalette.ink, lineWidth: 1.5))
             .frame(height: height)
             .overlay(alignment: .top) {
-                if labelled {
+                if labelled && tokens > 0 {
                     Text(SevenDayBurn.formatTokens(tokens))
                         .font(BrandFonts.mono(10, weight: .bold))
-                        .foregroundStyle(today ? PopoverPalette.brandText : LanternPalette.text)
+                        .foregroundStyle(today ? PopoverPalette.brandText : LanternPalette.secondary)
                         .fixedSize()
-                        .offset(y: -14)
+                        .offset(y: -15)
                         .transition(.opacity)
                 }
             }
     }
 
-    /// The dashed average, with a small "avg" tag at its left end.
+    /// The dashed daily average, with a small "avg" over its left end.
     private func averageLine(_ fraction: Double) -> some View {
-        let y = Self.barHeight * fraction
+        let y = Self.tallest * fraction
         return ZStack(alignment: .bottomLeading) {
-            Line()
-                .stroke(LanternPalette.secondary.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5]))
-                .frame(height: 1)
-                .padding(.bottom, y)
+            Path { path in
+                path.move(to: .zero)
+                path.addLine(to: CGPoint(x: Self.width, y: 0))
+            }
+            .stroke(LanternPalette.ink.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            .frame(height: 1)
+            .padding(.bottom, y)
             Text("avg")
-                .font(BrandFonts.mono(8.5, weight: .medium))
+                .font(BrandFonts.mono(9, weight: .medium))
                 .foregroundStyle(LanternPalette.secondary)
-                .padding(.horizontal, 2)
-                .background(LanternPalette.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 2))
-                .padding(.bottom, y + 2)
-                .offset(x: -2)
+                .padding(.bottom, y + 3)
+                .offset(x: 1)
         }
-        .frame(height: Self.barHeight + Self.headroom, alignment: .bottom)
+        .frame(height: Self.tallest + Self.headroom, alignment: .bottom)
         .opacity(grown ? 1 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.3).delay(0.25), value: grown)
-        .zIndex(1)
-    }
-
-    private struct Line: Shape {
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-            return path
-        }
+        .allowsHitTesting(false)
     }
 }
 
-/// A row in the race: the rank, a bar as long as the day's lines against the leader's with the
+/// A row in the race: the rank, a bar as long as the day's figure against the leader's with the
 /// name on it, and the figure to the right where the bar never runs under it. Your bar is
 /// orange; the others a warm grey.
 struct DashboardRaceRow: View {
     let row: DashboardRace.Row
     let fraction: Double
+    var metric = "lines_net"
 
     var body: some View {
         HStack(spacing: 6) {
             Text("\(row.rank)")
                 .font(BrandFonts.mono(11, weight: row.isYou ? .bold : .regular))
                 .foregroundStyle(row.isYou ? PopoverPalette.brandText : LanternPalette.secondary)
-                .frame(width: 14, alignment: .trailing)
+                .frame(width: 16, alignment: .trailing)
             Text(row.isYou ? "You" : row.name)
-                .font(BrandFonts.sans(12.5, weight: row.isYou ? .bold : .medium))
+                .font(BrandFonts.sans(13, weight: row.isYou ? .bold : .medium))
                 .lineLimit(1)
-                .padding(.leading, 7)
-                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                .padding(.leading, 8)
+                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                 .background(alignment: .leading) {
                     GeometryReader { geo in
-                        RoundedRectangle(cornerRadius: 4)
+                        RoundedRectangle(cornerRadius: 5)
                             .fill(row.isYou ? PopoverPalette.brand.opacity(0.24) : PopoverPalette.track.opacity(0.75))
                             .frame(width: max(6, geo.size.width * fraction))
                     }
                 }
-            Text(DashboardWords.count(row.value))
+            Text(DashboardRaceBoard.value(metric, row.value))
                 .font(BrandFonts.mono(11.5, weight: row.isYou ? .bold : .regular))
                 .foregroundStyle(row.isYou ? PopoverPalette.brandText : LanternPalette.text)
                 .lineLimit(1)
                 .fixedSize()
-                .frame(minWidth: 38, alignment: .trailing)
+                .frame(minWidth: 46, alignment: .trailing)
         }
+        .frame(height: 28)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.rank), \(row.isYou ? "you" : row.name), \(DashboardWords.count(row.value)) lines")
+        .accessibilityLabel("\(row.rank), \(row.isYou ? "you" : row.name), \(DashboardRaceBoard.amount(metric, row.value))")
     }
 }
 
-/// A board in "Your ranks": its name, the rank and top share, and a thin meter under them filled
-/// as far up the board as you stand.
+/// A board in "Your ranks": its name, the rank and a detail ("of 5", "top 13%"), and a thin
+/// meter under them filled as far up the board as you stand. First place is in the brand colour.
 struct DashboardRankRow: View {
     let rank: DashboardRank
+    let detail: String
 
     var body: some View {
-        VStack(spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
+        VStack(spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(rank.title)
-                    .font(BrandFonts.sans(12.5))
+                    .font(BrandFonts.sans(13))
                     .lineLimit(1)
                     .layoutPriority(1)
                 Spacer(minLength: 2)
                 Text("#\(rank.rank)")
-                    .font(BrandFonts.mono(11.5, weight: .bold))
+                    .font(BrandFonts.mono(12, weight: .bold))
+                    .foregroundStyle(rank.rank == 1 ? PopoverPalette.brandText : LanternPalette.text)
                     .lineLimit(1)
                     .fixedSize()
-                Text("top \(rank.topPercent)%")
-                    .font(BrandFonts.mono(10))
+                Text(detail)
+                    .font(BrandFonts.mono(10.5))
                     .foregroundStyle(LanternPalette.secondary)
                     .lineLimit(1)
                     .fixedSize()
-                    .frame(width: 46, alignment: .trailing)
+                    .frame(width: 54, alignment: .trailing)
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -550,31 +541,118 @@ struct DashboardRankRow: View {
             .frame(height: 3)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(rank.title): number \(rank.rank), top \(rank.topPercent) percent")
+        .accessibilityLabel("\(rank.title): number \(rank.rank), \(detail)")
     }
 }
 
-/// The last seven days as dots: filled on days with any tokens, today's ringed.
-struct DashboardWeekDots: View {
-    let burn: SevenDayBurn?
+/// The streak as a row of ticks counting toward the record: one per day while that fits, today's
+/// run in orange, the record's own tick outlined in ink at the end. Past the record, every tick is lit.
+struct DashboardStreakBar: View {
+    let current: Int
+    let longest: Int
+
+    /// More ticks than this and they blur together; the bar then counts in proportion.
+    static let mostTicks = 45
 
     var body: some View {
-        let days = burn?.days ?? []
-        let active = DashboardWeek.activeDays(burn)
+        let length = max(current, longest, 1)
+        let ticks = min(length, Self.mostTicks)
+        let lit = Int((Double(min(current, length)) / Double(length) * Double(ticks)).rounded())
+        let record = current < longest ? ticks - 1 : nil
         HStack(spacing: 2) {
-            ForEach(days.indices, id: \.self) { i in
-                Circle()
-                    .fill(active[i] ? PopoverPalette.brand : PopoverPalette.track)
-                    .frame(width: 7, height: 7)
-                    .padding(2)
+            ForEach(0..<ticks, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(i == record ? Color.clear : (i < lit ? PopoverPalette.brand : PopoverPalette.track))
                     .overlay {
-                        if days[i].isToday() { Circle().strokeBorder(PopoverPalette.brand, lineWidth: 1.25) }
+                        if i == record { RoundedRectangle(cornerRadius: 1.5).strokeBorder(LanternPalette.ink, lineWidth: 1.5) }
                     }
-                    .help("\(days[i].longLabel): \(active[i] ? "active" : "no activity")")
             }
         }
+        .frame(height: 15)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One line of "Against your best day": the name, today's figure and the best, and a meter
+/// filled as far as today has come, with the record as an ink tick at its end.
+struct DashboardBestRow: View {
+    let label: String
+    let today: String
+    let best: String
+    let share: Double
+    let beaten: Bool
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(label)
+                    .font(BrandFonts.sans(13))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(today)
+                    .font(BrandFonts.mono(12, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize()
+                Text(beaten ? "new best" : "of \(best)")
+                    .font(BrandFonts.mono(10.5, weight: beaten ? .bold : .regular))
+                    .foregroundStyle(beaten ? PopoverPalette.brandText : LanternPalette.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(PopoverPalette.track)
+                    Capsule().fill(PopoverPalette.brand).frame(width: max(4, geo.size.width * share))
+                    Rectangle().fill(LanternPalette.ink).frame(width: 1.5, height: 11)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            .frame(height: 5)
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Active on \(active.filter { $0 }.count) of the last \(active.count) days")
+        .accessibilityLabel(beaten ? "\(label): \(today), a new best" : "\(label): \(today) of your best \(best)")
+    }
+}
+
+/// A small switch of a few words in a capsule, the chosen one on a white knob that slides to it.
+struct LanternSwitch<Value: Hashable>: View {
+    let options: [(value: Value, label: String)]
+    let selection: Value
+    let choose: (Value) -> Void
+    @Namespace private var knob
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let option = options[i]
+                let on = option.value == selection
+                Button { choose(option.value) } label: {
+                    Text(option.label)
+                        .font(BrandFonts.sans(11.5, weight: .semibold))
+                        .foregroundStyle(on ? LanternPalette.text : LanternPalette.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
+                        .background {
+                            if on {
+                                Capsule()
+                                    .fill(LanternPalette.card)
+                                    .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
+                                    .matchedGeometryEffect(id: "knob", in: knob)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(LanternPalette.ground, in: Capsule())
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9), value: selection)
     }
 }
 
