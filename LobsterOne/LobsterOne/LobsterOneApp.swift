@@ -316,6 +316,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        pollingService.$messagesUnread
+            .receive(on: RunLoop.main)
+            .removeDuplicates()
+            .sink { [weak self] count in
+                guard let self else { return }
+                self.statusBar.messagesUnread = count
+                self.statusBar.updateDisplay()
+            }
+            .store(in: &cancellables)
+
         pollingService.$townInvites
             .receive(on: RunLoop.main)
             .compactMap { $0 }
@@ -665,12 +675,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsView.onTownInvitesChanged = { [weak self] enabled in
             guard let self else { return }
-            if enabled, let key = self.keychainService.readAPIKeyOrConfig() {
-                self.pushRegistration.start(apiKey: key)
+            // Pushes stay registered either way: direct messages use them too. Off only hides
+            // town invites here; the backend applies the town's own "who can invite me".
+            if enabled {
                 self.pollingService.refreshNotificationCount()
-            } else if !enabled {
+            } else {
                 self.townNotifier.removeAll()
-                Task { await self.pushRegistration.unregister() }
             }
         }
         settingsView.onScreensaverChanged = { [weak self] installed in
@@ -1089,6 +1099,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         screensaverSnapshot.remove()
         townNotifier.removeAll()
         statusBar.townInvites = []
+        statusBar.messagesUnread = 0
         configWatcher?.stop()
         configWatcher = nil
         stopAWSCosts()
@@ -1280,6 +1291,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         screensaverSnapshot.remove()
         townNotifier.removeAll()
         statusBar.townInvites = []
+        statusBar.messagesUnread = 0
         stopAWSCosts()
 
         let alert = NSAlert()
@@ -1297,7 +1309,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-// MARK: - Apple push (town invites)
+// MARK: - Apple push (town invites, direct messages)
 extension AppDelegate {
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         pushRegistration.didRegister(deviceToken: deviceToken)
@@ -1307,8 +1319,8 @@ extension AppDelegate {
         pushRegistration.didFail(error)
     }
 
-    /// Alert pushes (an invite) and background pushes (`town_clear`) both land here while the
-    /// app runs. Either way the count call then refreshes the popover row and the bell badge.
+    /// Alert pushes (an invite, a message) and background pushes (`town_clear`) all land here while
+    /// the app runs. Each way the count call then refreshes the popover rows and the badges.
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
         if let cleared = PushRegistration.clearedInviteIds(userInfo) {
             townNotifier.remove(inviteIds: cleared)

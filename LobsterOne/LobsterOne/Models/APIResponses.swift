@@ -243,15 +243,19 @@ struct NotificationCountResponse: Decodable {
     /// Open invites into the harbour town. Nil from backends that predate them, so the app
     /// leaves town banners alone; an invite that fails to decode is skipped, not fatal.
     let townInvites: [TownInvite]?
+    /// Unread direct messages. Nil from backends that predate chat.
+    let messagesUnread: Int?
 
     enum CodingKeys: String, CodingKey {
         case unread
         case townInvites = "town_invites"
+        case messagesUnread = "messages_unread"
     }
 
-    init(unread: Int, townInvites: [TownInvite]? = nil) {
+    init(unread: Int, townInvites: [TownInvite]? = nil, messagesUnread: Int? = nil) {
         self.unread = unread
         self.townInvites = townInvites
+        self.messagesUnread = messagesUnread
     }
 
     init(from decoder: Decoder) throws {
@@ -262,6 +266,7 @@ struct NotificationCountResponse: Decodable {
         } else {
             townInvites = nil
         }
+        messagesUnread = (try? c.decodeIfPresent(Int.self, forKey: .messagesUnread)).flatMap { $0 }
     }
 
     private struct Lossy<T: Decodable>: Decodable {

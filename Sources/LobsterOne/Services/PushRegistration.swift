@@ -2,7 +2,9 @@ import AppKit
 import Security
 import UserNotifications
 
-/// Apple push for town invites. Off unless the build is signed with the
+/// Apple push for town invites and direct messages. Registered whenever someone is signed in;
+/// which pushes are sent is the backend's call (the town's own setting, `dm_push`), and the app
+/// still hides town invites while the Town invites switch is off. Off unless the build is signed with the
 /// `com.apple.developer.aps-environment` entitlement (which needs a provisioning profile from the
 /// owner's developer account); without it nothing is registered and nothing is logged as an error,
 /// and the 5 to 15 minute poll stays the only path.
@@ -30,13 +32,13 @@ final class PushRegistration {
         return value as? String
     }
 
-    /// Register this Mac for town invite pushes. Safe to call repeatedly.
+    /// Register this Mac for pushes. Safe to call repeatedly.
     func start(apiKey: String) {
         self.apiKey = apiKey
-        guard TownInviteNotifier.isEnabled, Bundle.main.bundleIdentifier != nil else { return }
+        guard Bundle.main.bundleIdentifier != nil else { return }
         guard Self.apsEnvironment() != nil else {
             if !loggedMissingEntitlement {
-                DebugLog.shared.log("Push not set up in this build; town invites arrive by poll")
+                DebugLog.shared.log("Push not set up in this build; invites and messages arrive by poll")
                 loggedMissingEntitlement = true
             }
             return
@@ -58,7 +60,7 @@ final class PushRegistration {
     /// PUT the token with the current zone. Runs on every registration (each app start) and
     /// whenever the system time zone changes.
     private func sendToken() {
-        guard TownInviteNotifier.isEnabled, let token, let apiKey, let device = device(token) else { return }
+        guard let token, let apiKey, let device = device(token) else { return }
         Task {
             // An older backend answers 404; the poll still works, so this is only logged.
             try? await APIClient(apiKey: apiKey).sendAPNsDevice(device, method: "PUT")
@@ -69,7 +71,7 @@ final class PushRegistration {
         DebugLog.shared.log("Push registration failed: \(error.localizedDescription)")
     }
 
-    /// Stop pushes to this Mac: the switch went off or the person signed out.
+    /// Stop pushes to this Mac: the person signed out.
     /// `apiKey` is passed in on sign-out, where the keychain is about to be wiped.
     func unregister(apiKey key: String? = nil) async {
         guard let token, let key = key ?? apiKey, let device = device(token) else { return }

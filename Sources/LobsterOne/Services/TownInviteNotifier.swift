@@ -3,8 +3,9 @@ import UserNotifications
 
 /// Banners for invites into the harbour town, from the poll and from Apple push alike.
 /// Both use the identifier `town-<invite_id>` (the push sets it as apns-collapse-id), so one
-/// invite is one banner whichever path saw it first. Owns the notification centre delegate and
-/// hands everything that isn't a town invite to `PaceNotifier`, which keeps today's behaviour.
+/// invite is one banner whichever path saw it first. Owns the notification centre delegate:
+/// direct message pushes show as sent and open their thread in the browser, and everything else
+/// that isn't a town invite goes to `PaceNotifier`, which keeps today's behaviour.
 @MainActor
 final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
     static let enabledKey = "townInvitesEnabled"
@@ -125,6 +126,11 @@ final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // The backend already applied the person's choice, quiet hours and the per-thread limit.
+        if DirectMessageAlert.isDirectMessage(notification.request.content.userInfo) {
+            completionHandler([.banner, .list, .sound])
+            return
+        }
         guard let inviteId = Self.inviteId(of: notification) else {
             pace.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
             return
@@ -143,6 +149,15 @@ final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         if CrewJobNotifier.handle(response) {
+            completionHandler()
+            return
+        }
+        let userInfo = response.notification.request.content.userInfo
+        if DirectMessageAlert.isDirectMessage(userInfo) {
+            let url = DirectMessageAlert.openURL(userInfo)
+            Task { @MainActor in
+                if let url { self.onOpen(url) } else { DebugLog.shared.log("Message alert had no usable link; nothing opened") }
+            }
             completionHandler()
             return
         }
