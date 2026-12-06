@@ -243,15 +243,19 @@ struct NotificationCountResponse: Decodable {
     /// Open invites into the harbour town. Nil from backends that predate them, so the app
     /// leaves town banners alone; an invite that fails to decode is skipped, not fatal.
     let townInvites: [TownInvite]?
+    /// Unread direct messages. Nil from backends that predate chat.
+    let messagesUnread: Int?
 
     enum CodingKeys: String, CodingKey {
         case unread
         case townInvites = "town_invites"
+        case messagesUnread = "messages_unread"
     }
 
-    init(unread: Int, townInvites: [TownInvite]? = nil) {
+    init(unread: Int, townInvites: [TownInvite]? = nil, messagesUnread: Int? = nil) {
         self.unread = unread
         self.townInvites = townInvites
+        self.messagesUnread = messagesUnread
     }
 
     init(from decoder: Decoder) throws {
@@ -262,6 +266,7 @@ struct NotificationCountResponse: Decodable {
         } else {
             townInvites = nil
         }
+        messagesUnread = (try? c.decodeIfPresent(Int.self, forKey: .messagesUnread)).flatMap { $0 }
     }
 
     private struct Lossy<T: Decodable>: Decodable {
@@ -276,10 +281,14 @@ struct APNsDeviceRequest: Encodable {
     let environment: String  // "development" | "production"
     /// IANA zone, so the backend can skip alert pushes in local quiet hours.
     let timeZone: String
+    /// The Town invites switch: false asks the backend not to send town pushes to this Mac.
+    /// Direct message pushes don't depend on it.
+    let townAlerts: Bool
 
     enum CodingKeys: String, CodingKey {
         case token, environment
         case timeZone = "time_zone"
+        case townAlerts = "town_alerts"
     }
 }
 

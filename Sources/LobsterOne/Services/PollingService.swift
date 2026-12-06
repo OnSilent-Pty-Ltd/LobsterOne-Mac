@@ -12,6 +12,8 @@ final class PollingService: ObservableObject {
     @Published var unreadNotificationCount: Int = 0
     /// Open town invites from the last count call; nil until a backend that sends them answers.
     @Published var townInvites: [TownInvite]?
+    /// Unread direct messages from the same call; stays 0 with a backend that doesn't send them.
+    @Published var messagesUnread = 0
     @Published var sevenDayBurn: SevenDayBurn?
     /// Today's figures from the same poll, for the app window's Dashboard.
     @Published var today: DashboardToday?
@@ -110,6 +112,7 @@ final class PollingService: ObservableObject {
             let response = try await apiClient.fetchNotificationCount()
             unreadNotificationCount = response.unread
             if let invites = response.townInvites { townInvites = invites }
+            if let messages = response.messagesUnread, messages != messagesUnread { messagesUnread = max(0, messages) }
         } catch {
             DebugLog.shared.log("Notification count fetch failed: \(error)")
         }

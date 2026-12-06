@@ -18,6 +18,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     @Published var awaitingFirstPoll = false
     /// Open invites into the harbour town, one popover row each.
     @Published var townInvites: [TownInvite] = []
+    /// Unread direct messages. Not cleared when the popover opens: it goes when they are read on the web.
+    @Published var messagesUnread: Int = 0
     /// Unread count captured when the popover opened. The live count is cleared on open (the
     /// menu bar badge goes away) but the banner should stay visible while the popover is up.
     @Published private(set) var bannerUnreadCount: Int = 0
@@ -171,6 +173,16 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             attributedString.append(NSAttributedString(string: badgeText, attributes: font))
         }
 
+        if messagesUnread > 0 {
+            let messagesAttachment = NSTextAttachment()
+            messagesAttachment.image = NSImage(systemSymbolName: "bubble.left.fill", accessibilityDescription: "Unread messages")
+            messagesAttachment.image?.isTemplate = true
+            let messagesText = messagesUnread > 99 ? "99+" : "\(messagesUnread)"
+            attributedString.append(NSAttributedString(string: " · ", attributes: font))
+            attributedString.append(NSAttributedString(attachment: messagesAttachment))
+            attributedString.append(NSAttributedString(string: messagesText, attributes: font))
+        }
+
         if let dot = crewGlyph() {
             let attachment = NSTextAttachment()
             attachment.image = dot
@@ -310,6 +322,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         /// Opens the app window at a page.
         case open(ShellPlace)
         case joinTown(inviteId: String)
+        /// The unread messages row: opens Messages on the web.
+        case openMessages
         /// Refresh on the AWS page. Each request is billed, so a press within five minutes
         /// of the last does nothing.
         case refreshCosts
@@ -360,6 +374,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case .signOut: onSignOut?()
         case .quit: onQuit?()
         case .joinTown(let inviteId): onJoinTown?(inviteId)
+        case .openMessages:
+            if let url = DirectMessageAlert.inboxURL { NSWorkspace.shared.open(url) }
         case .refreshCosts:
             if let monitor = costMonitor {
                 Task { await monitor.refresh(ifOlderThan: AWSCostService.manualRefreshInterval) }

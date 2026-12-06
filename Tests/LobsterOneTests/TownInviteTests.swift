@@ -190,8 +190,19 @@ private func invite(_ id: String, expires: Date? = nil) -> TownInvite {
 
 // MARK: - Device registration
 
-@Test func apnsDeviceBodyCarriesTimeZone() throws {
-    let body = APNsDeviceRequest(token: "ab12", environment: "production", timeZone: "Australia/Sydney")
-    let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: String]
-    #expect(json == ["token": "ab12", "environment": "production", "time_zone": "Australia/Sydney"])
+@Test func apnsDeviceBodyCarriesTimeZoneAndTownSwitch() throws {
+    let body = APNsDeviceRequest(token: "ab12", environment: "production", timeZone: "Australia/Sydney", townAlerts: true)
+    let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any])
+    #expect(Set(json.keys) == ["token", "environment", "time_zone", "town_alerts"])
+    #expect(json["token"] as? String == "ab12")
+    #expect(json["environment"] as? String == "production")
+    #expect(json["time_zone"] as? String == "Australia/Sydney")
+    #expect(json["town_alerts"] as? Bool == true)
+}
+
+@Test func apnsDeviceBodySendsTownSwitchOffAsFalse() throws {
+    let body = APNsDeviceRequest(token: "ab12", environment: "development", timeZone: "UTC", townAlerts: false)
+    let text = try #require(String(data: JSONEncoder().encode(body), encoding: .utf8))
+    // A JSON boolean, not 0 or "false", so the backend's optional boolean reads it.
+    #expect(text.contains(#""town_alerts":false"#))
 }

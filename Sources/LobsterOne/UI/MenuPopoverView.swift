@@ -481,11 +481,19 @@ struct MenuPopoverView: View {
 
     // MARK: - Footer
 
-    /// The update or notifications note, when there is one, then the way into the window.
+    /// The update or notifications note and the unread messages note, when there are any, then
+    /// the way into the window.
     private var footer: some View {
         VStack(spacing: 8) {
             if let text = controller.bannerText {
-                noteRow(text)
+                noteRow(text, action: controller.clientPolicy.level == .soft ? "Update" : "View") {
+                    controller.perform(.banner)
+                }
+            }
+            if controller.messagesUnread > 0 {
+                noteRow(DirectMessageAlert.unreadText(controller.messagesUnread), action: "Read") {
+                    controller.perform(.openMessages)
+                }
             }
             HStack(spacing: 6) {
                 LauncherOpenButton { controller.perform(.openApp) }
@@ -500,10 +508,9 @@ struct MenuPopoverView: View {
         .padding(.bottom, 14)
     }
 
-    /// The soft update nudge, or new notifications: one slim row, the action at its end.
-    private func noteRow(_ text: String) -> some View {
-        let update = controller.clientPolicy.level == .soft
-        return Button { controller.perform(.banner) } label: {
+    /// The soft update nudge, new notifications or unread messages: one slim row, the action at its end.
+    private func noteRow(_ text: String, action: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
             HStack(spacing: 10) {
                 Circle().fill(PopoverPalette.brand).frame(width: 7, height: 7)
                 Text(text)
@@ -511,7 +518,7 @@ struct MenuPopoverView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
-                Text(update ? "Update" : "View")
+                Text(action)
                     .font(BrandFonts.sans(12.5, weight: .bold))
                     .foregroundStyle(PopoverPalette.brandText)
             }
