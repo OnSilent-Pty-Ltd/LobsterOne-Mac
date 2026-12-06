@@ -13,7 +13,7 @@ enum ShellFeature: Hashable, CaseIterable {
         case .awake: "Awake"
         case .cleanUp: "Clean up"
         case .crew: "Crew"
-        case .aws: "AWS costs"
+        case .aws: "Infra costs"
         case .screensaver: "Screensaver"
         case .sounds: "Sounds"
         case .settings: "Settings"
@@ -34,7 +34,7 @@ enum ShellFeature: Hashable, CaseIterable {
     }
 }
 
-/// A page of the window: a feature and one of its pages. Screensaver, Sounds and AWS costs are
+/// A page of the window: a feature and one of its pages. Screensaver, Sounds and Infra costs are
 /// Settings tabs of their own, shown as features.
 enum ShellPlace: Hashable {
     /// One page: today's figures and the boards, each tile opening its page on the web.

@@ -231,7 +231,7 @@ struct SettingsView: View {
     static func embeddedTitle(_ tab: SettingsTab) -> String? {
         switch tab {
         case .preferences: "General"
-        case .aws: "AWS costs"
+        case .aws: "Infra costs"
         case .about, .diagnostics, .logs: nil
         // Sounds is a feature of its own in the sidebar, so it opens on a scene instead.
         case .sounds: nil
