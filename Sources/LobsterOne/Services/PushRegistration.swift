@@ -57,8 +57,14 @@ final class PushRegistration {
         sendToken()
     }
 
-    /// PUT the token with the current zone. Runs on every registration (each app start) and
-    /// whenever the system time zone changes.
+    /// The Town invites switch changed: tell the backend, so town pushes stop (or start) even
+    /// while the app isn't running to hide them.
+    func townAlertsChanged() {
+        sendToken()
+    }
+
+    /// PUT the token with the current zone and the Town invites switch. Runs on every
+    /// registration (each app start), whenever the system time zone changes and when the switch does.
     private func sendToken() {
         guard let token, let apiKey, let device = device(token) else { return }
         Task {
@@ -81,7 +87,8 @@ final class PushRegistration {
     private func device(_ token: String) -> APNsDeviceRequest? {
         guard let environment = Self.apsEnvironment() else { return nil }
         NSTimeZone.resetSystemTimeZone()
-        return APNsDeviceRequest(token: token, environment: environment, timeZone: TimeZone.current.identifier)
+        return APNsDeviceRequest(token: token, environment: environment, timeZone: TimeZone.current.identifier,
+                                 townAlerts: TownInviteNotifier.isEnabled)
     }
 
     /// Ids in a background `{ "town_clear": [...] }` push.

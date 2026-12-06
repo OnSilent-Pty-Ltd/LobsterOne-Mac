@@ -281,10 +281,14 @@ struct APNsDeviceRequest: Encodable {
     let environment: String  // "development" | "production"
     /// IANA zone, so the backend can skip alert pushes in local quiet hours.
     let timeZone: String
+    /// The Town invites switch: false asks the backend not to send town pushes to this Mac.
+    /// Direct message pushes don't depend on it.
+    let townAlerts: Bool
 
     enum CodingKeys: String, CodingKey {
         case token, environment
         case timeZone = "time_zone"
+        case townAlerts = "town_alerts"
     }
 }
 

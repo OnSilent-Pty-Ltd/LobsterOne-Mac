@@ -675,8 +675,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsView.onTownInvitesChanged = { [weak self] enabled in
             guard let self else { return }
-            // Pushes stay registered either way: direct messages use them too. Off only hides
-            // town invites here; the backend applies the town's own "who can invite me".
+            // Pushes stay registered either way: direct messages use them too. The switch goes to
+            // the backend with the token, so it stops town pushes to this Mac; here it also hides
+            // any invite already showing.
+            self.pushRegistration.townAlertsChanged()
             if enabled {
                 self.pollingService.refreshNotificationCount()
             } else {
