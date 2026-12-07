@@ -969,9 +969,11 @@ private enum CalendarButtons {
     }
 }
 
-/// One run's report, as the member wrote it.
-private struct CrewReportSheet: View {
+/// One run's report, as the member wrote it. A sheet over the calendar, or, with `close`, a page
+/// of its own for a job that never was on the calendar.
+struct CrewReportSheet: View {
     let report: CrewCalendarView.Report
+    var close: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1005,13 +1007,14 @@ private struct CrewReportSheet: View {
             Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             HStack {
                 Spacer()
-                CalendarButtons.primary("Done") { dismiss() }
+                CalendarButtons.primary("Done") { if let close { close() } else { dismiss() } }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 14)
         }
-        .frame(width: 600, height: 520)
+        .frame(width: close == nil ? 600 : nil, height: close == nil ? 520 : nil)
+        .frame(maxWidth: close == nil ? nil : .infinity, maxHeight: close == nil ? nil : .infinity)
         .background(PopoverPalette.background)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))

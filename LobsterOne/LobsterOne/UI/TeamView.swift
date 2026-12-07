@@ -143,7 +143,7 @@ struct TeamView: View {
                     TeamMemberRow(member: member, note: monitor.report.notes[member.name],
                                   attention: monitor.report.attention.first { $0.member == member.name },
                                   isWorking: monitor.working.contains(member.name),
-                                  desk: calendar.map { CrewDesk(agent: member.name, file: $0.file, now: now, calendar: $0.calendar) } ?? CrewDesk(),
+                                  desk: calendar.map { CrewDesk(agent: member.name, file: $0.file, direct: $0.direct, now: now, calendar: $0.calendar) } ?? CrewDesk(),
                                   calendar: calendar?.calendar ?? .current,
                                   now: now,
                                   isExpanded: expandedID == member.id,
@@ -155,8 +155,14 @@ struct TeamView: View {
                                   seeChanges: { perform(.crewChanges(member.name)) },
                                   rule: { id, status in Task { await monitor.mark(status, finding: id, for: member.name) } },
                                   give: calendar.map { calendar in { calendar.save($0) } },
+                                  startNow: calendar.map { calendar in { calendar.runNow(agent: member.name, task: $0, folder: $1) } },
                                   giveMore: { perform(.open(.crew(.assign(member.name, $0)))) },
-                                  openRun: { job, run in perform(.open(.crew(.run(job.id, run.due)))) },
+                                  openLast: { last in
+                                      switch last.source {
+                                      case .calendar(let job, let due): perform(.open(.crew(.run(job, due))))
+                                      case .direct(let id): perform(.open(.crew(.report(member.name, id))))
+                                      }
+                                  },
                                   remove: member.persona == nil ? nil : { perform(.removeCrew(member.name)) })
                     divider
                 }
@@ -560,10 +566,12 @@ struct TeamMemberRow: View {
     var rule: (String, CrewFinding.Status) -> Void = { _, _ in }
     /// Puts a new job on the calendar. Nil where there is no calendar to put it on.
     var give: ((CrewJob) -> Void)?
+    /// Starts a job at once, outside the calendar: the words and the folder.
+    var startNow: ((String, String) -> Void)?
     /// Opens the calendar's job editor for this member, with what was typed so far.
     var giveMore: (String) -> Void = { _ in }
     /// Opens one finished run in the calendar, where its report is.
-    var openRun: (CrewJob, CrewRun) -> Void = { _, _ in }
+    var openLast: (CrewDesk.Last) -> Void = { _ in }
     /// Set for members the app hired; nil for agents the person wrote themselves.
     var remove: (() -> Void)?
     @State private var hovering = false
@@ -727,7 +735,7 @@ struct TeamMemberRow: View {
             if !pending.isEmpty { triage(pending) }
             if let give {
                 CrewAssignBox(name: title, agent: member.name, folders: desk.folders, crewFolders: desk.crewFolders, calendar: calendar,
-                              give: give, more: giveMore, typing: $typing)
+                              give: give, startNow: startNow, more: giveMore, typing: $typing)
             }
             plate
             if desk.last != nil || hasTaskList || hasMenu { links }
@@ -758,8 +766,8 @@ struct TeamMemberRow: View {
     private var links: some View {
         HStack(spacing: 14) {
             if let last = desk.last {
-                Button(last.run.state == .failed ? "Why the last run failed" : "Last report") { openRun(last.job, last.run) }
-                    .help("\(TeamFormat.short(last.job.task, 60)), \(TeamFormat.when(last.run.finished ?? last.run.due, now: now, calendar: calendar))")
+                Button(last.failed ? "Why the last run failed" : "Last report") { openLast(last) }
+                    .help("\(TeamFormat.short(last.task, 60)), \(TeamFormat.when(last.finished, now: now, calendar: calendar))")
             }
             if hasTaskList {
                 let toFix = note?.findings.filter { $0.status == .kept }.count ?? 0
@@ -807,7 +815,10 @@ struct CrewAssignBox: View {
     /// The rest of the crew's folders: offered, never chosen for them.
     var crewFolders: [String] = []
     let calendar: Calendar
+    /// Puts a scheduled job on the calendar.
     let give: (CrewJob) -> Void
+    /// Starts a job now, outside the calendar. Nil where nothing can run it.
+    var startNow: ((String, String) -> Void)?
     let more: (String) -> Void
     /// True while the composer has the keyboard, so the one-key rulings above stay out of the way.
     @Binding var typing: Bool
@@ -822,7 +833,8 @@ struct CrewAssignBox: View {
 
     /// `composing` and `task` start it open with words in it; the rows never do, the screenshots do.
     init(name: String, agent: String, folders: [String], crewFolders: [String] = [], calendar: Calendar,
-         give: @escaping (CrewJob) -> Void, more: @escaping (String) -> Void, typing: Binding<Bool>,
+         give: @escaping (CrewJob) -> Void, startNow: ((String, String) -> Void)? = nil,
+         more: @escaping (String) -> Void, typing: Binding<Bool>,
          composing: Bool = false, task: String = "") {
         self.name = name
         self.agent = agent
@@ -830,6 +842,7 @@ struct CrewAssignBox: View {
         self.crewFolders = crewFolders
         self.calendar = calendar
         self.give = give
+        self.startNow = startNow
         self.more = more
         self._typing = typing
         self._composing = State(initialValue: composing)
@@ -994,7 +1007,12 @@ struct CrewAssignBox: View {
 
     private func submit() {
         guard canGive, let place else { return }
-        give(when.job(agent: agent, task: trimmed, folder: place, now: Date(), calendar: calendar))
+        // Now is not scheduled, so it never goes on the calendar.
+        if when == .now, let startNow {
+            startNow(trimmed, place)
+        } else {
+            give(when.job(agent: agent, task: trimmed, folder: place, now: Date(), calendar: calendar))
+        }
         given = when.confirmation
         task = ""
         when = .now

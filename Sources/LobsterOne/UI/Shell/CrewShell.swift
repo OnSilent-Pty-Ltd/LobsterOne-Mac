@@ -10,6 +10,8 @@ enum CrewPage: Hashable {
     case file(String, CrewFileKind)
     case assign(String, String)
     case run(UUID, Date)
+    /// The report of a job asked for now, outside the calendar: the member, the run.
+    case report(String, UUID)
 }
 
 struct CrewSidebarPages: View {
@@ -51,6 +53,15 @@ struct CrewView: View {
         case .run(let job, let due):
             CrewCalendarView(calendar: calendar, team: team, mode: .week, pick: .init(job: job, due: due),
                              close: { page = .overview })
+        case .report(let agent, let id):
+            let run = calendar.direct.first { $0.id == id }
+            let who = team.snapshot?.members.first { $0.name == agent }?.displayName ?? TeamScanner.title(agent)
+            CrewReportSheet(report: .init(
+                id: id.uuidString, title: "\(who)\u{2019}s report",
+                subtitle: [run.map { TeamFormat.short($0.task, 80) }, run.map { URL(fileURLWithPath: $0.folder).lastPathComponent },
+                           run.flatMap { $0.finished }.map { TeamFormat.when($0, now: Date()) }].compactMap { $0 }.joined(separator: " \u{00B7} "),
+                text: calendar.report(direct: id) ?? run?.note ?? "There is no report for this run."),
+                close: { page = .overview })
         case .digest:
             CrewDigestView(monitor: team, close: { page = .overview })
                 // Whom the digest covers is read against the crew, so read it here too.
@@ -73,9 +84,8 @@ struct CrewView: View {
                          open: { page = .file(name, $0) }, close: { page = .overview },
                          recheck: { folder in
                              let project = URL(fileURLWithPath: folder).lastPathComponent
-                             calendar.save(CrewQuickStart.now.job(
-                                 agent: name, task: "Look again at what you raised in \(project) that I marked [kept], and mark what is fixed.",
-                                 folder: folder, now: Date(), calendar: calendar.calendar))
+                             calendar.runNow(agent: name, task: "Look again at what you raised in \(project) that I marked [kept], and mark what is fixed.",
+                                             folder: folder)
                          })
                 .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         }

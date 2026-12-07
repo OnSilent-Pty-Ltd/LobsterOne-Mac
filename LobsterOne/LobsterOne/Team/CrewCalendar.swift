@@ -246,6 +246,25 @@ nonisolated enum CrewCalendar {
     }
 }
 
+/// A job asked for now, from a crew row or a task, and what came of it. Not on the calendar.
+nonisolated struct CrewDirectRun: Identifiable, Codable, Equatable, Sendable {
+    var id: UUID
+    var agent: String
+    var task: String
+    var folder: String
+    var started: Date
+    var finished: Date?
+    var state: CrewRun.State
+    var findings: Int?
+    var fixed: Int?
+    var note: String?
+
+    /// The same as a scheduled run, for the notification that says how it went.
+    var run: CrewRun {
+        CrewRun(job: id, due: started, state: state, started: started, finished: finished, findings: findings, note: note, fixed: fixed)
+    }
+}
+
 /// Reads and writes the calendar file, and keeps each run's report.
 nonisolated struct CrewCalendarStore: Sendable {
     let directory: URL
@@ -277,6 +296,36 @@ nonisolated struct CrewCalendarStore: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(trimmed).write(to: fileURL, options: .atomic)
     }
+
+    private var directURL: URL { directory.appendingPathComponent("direct.json") }
+
+    /// Runs asked for now, outside the calendar. Only the latest are kept.
+    func loadDirect() -> [CrewDirectRun] {
+        guard let data = try? Data(contentsOf: directURL) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return (try? decoder.decode([CrewDirectRun].self, from: data)) ?? []
+    }
+
+    func saveDirect(_ runs: [CrewDirectRun]) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? encoder.encode(Array(runs.suffix(200))).write(to: directURL, options: .atomic)
+    }
+
+    private func reportURL(direct id: UUID) -> URL {
+        directory.appendingPathComponent("Reports").appendingPathComponent("now-\(id.uuidString).md")
+    }
+
+    func saveReport(_ text: String, direct id: UUID) {
+        let url = reportURL(direct: id)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    func report(direct id: UUID) -> String? { try? String(contentsOf: reportURL(direct: id), encoding: .utf8) }
 
     func saveReport(_ text: String, for run: CrewRun) {
         let url = reportURL(for: run)

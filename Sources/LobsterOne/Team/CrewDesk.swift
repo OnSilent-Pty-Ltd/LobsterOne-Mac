@@ -1,15 +1,29 @@
 import Foundation
 
-/// What one crew member has on the calendar, as their row on the Team page shows it: the jobs on
-/// their plate, when the next one is due, and the run that last finished.
+/// What one crew member has on, as their row on the Team page shows it: the jobs on their
+/// plate, when the next one is due, and the run that last finished, scheduled or asked for now.
 nonisolated struct CrewDesk: Equatable, Sendable {
-    /// Their jobs still to come, soonest first. Paused jobs and one-off jobs already run are left out.
+    /// The last run to finish, and where its report is.
+    struct Last: Equatable, Sendable {
+        enum Source: Equatable, Sendable {
+            /// One time a calendar job was due.
+            case calendar(job: UUID, due: Date)
+            /// A job asked for now, outside the calendar.
+            case direct(UUID)
+        }
+
+        let task: String
+        let finished: Date
+        let failed: Bool
+        let source: Source
+    }
+
+    /// Their scheduled jobs still to come, soonest first. Paused jobs and one-off jobs already run are left out.
     var plate: [(job: CrewJob, next: Date)] = []
     /// True while one of their jobs is running.
     var running = false
-    /// The latest of their runs to finish, done or failed, with its job.
-    var last: (job: CrewJob, run: CrewRun)?
-    /// The folders their own jobs run in. Only these are chosen for a new job without asking.
+    var last: Last?
+    /// The folders they have worked in. Only these are chosen for a new job without asking.
     var folders: [String] = []
     /// Folders the rest of the crew works in, offered but never picked for them.
     var crewFolders: [String] = []
@@ -19,28 +33,37 @@ nonisolated struct CrewDesk: Equatable, Sendable {
     static func == (a: CrewDesk, b: CrewDesk) -> Bool {
         let jobs: Bool = a.plate.map { $0.job } == b.plate.map { $0.job }
         let times: Bool = a.plate.map { $0.next } == b.plate.map { $0.next }
-        let last: Bool = a.last?.run == b.last?.run
-        return jobs && times && last && a.running == b.running && a.folders == b.folders && a.crewFolders == b.crewFolders
+        return jobs && times && a.last == b.last && a.running == b.running && a.folders == b.folders && a.crewFolders == b.crewFolders
     }
 
     init() {}
 
-    init(agent: String, file: CrewCalendarFile, now: Date, calendar: Calendar) {
+    init(agent: String, file: CrewCalendarFile, direct: [CrewDirectRun] = [], now: Date, calendar: Calendar) {
         let mine = file.jobs.filter { $0.agent == agent }
+        let asked = direct.filter { $0.agent == agent }
         plate = mine.filter { !$0.paused }
             .compactMap { job in job.next(after: now, calendar: calendar).map { (job, $0) } }
             .sorted { $0.next < $1.next }
         let ids = Set(mine.map(\.id))
         let runs = file.runs.filter { ids.contains($0.job) }
-        running = runs.contains { $0.state == .running }
-        let finished: [CrewRun] = runs.filter { $0.state == .done || $0.state == .failed }
-        if let run = finished.max(by: { ($0.finished ?? $0.due) < ($1.finished ?? $1.due) }),
-           let job = mine.first(where: { $0.id == run.job }) {
-            last = (job, run)
+        running = runs.contains { $0.state == .running } || asked.contains { $0.state == .running }
+
+        var ended: [Last] = []
+        for run in runs where run.state == .done || run.state == .failed {
+            guard let job = mine.first(where: { $0.id == run.job }) else { continue }
+            ended.append(Last(task: job.task, finished: run.finished ?? run.due, failed: run.state == .failed,
+                              source: .calendar(job: job.id, due: run.due)))
         }
+        for run in asked where run.state == .done || run.state == .failed {
+            ended.append(Last(task: run.task, finished: run.finished ?? run.started, failed: run.state == .failed, source: .direct(run.id)))
+        }
+        last = ended.max { $0.finished < $1.finished }
+
         var seen = Set<String>()
-        folders = mine.flatMap(\.folders).filter { seen.insert($0).inserted }
-        crewFolders = file.jobs.filter { $0.agent != agent }.flatMap(\.folders).filter { seen.insert($0).inserted }
+        let theirs: [String] = mine.flatMap(\.folders) + asked.reversed().map(\.folder)
+        folders = theirs.filter { seen.insert($0).inserted }
+        crewFolders = (file.jobs.filter { $0.agent != agent }.flatMap(\.folders) + direct.filter { $0.agent != agent }.map(\.folder))
+            .filter { seen.insert($0).inserted }
     }
 }
 
@@ -65,7 +88,8 @@ nonisolated enum CrewQuickStart: String, CaseIterable, Sendable {
         return calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now) < Self.tonightHour * 60 - 30
     }
 
-    /// A job for one member in one folder. "Now" is due this minute, so the calendar starts it at once.
+    /// A scheduled job for one member in one folder. "Now" is not one: it runs at once, outside the
+    /// calendar (`CrewCalendarMonitor.runNow`); asked for here, it is due this minute.
     func job(agent: String, task: String, folder: String, now: Date, calendar: Calendar) -> CrewJob {
         let minute = calendar.dateInterval(of: .minute, for: now)?.start ?? now
         let day = calendar.startOfDay(for: now)

@@ -414,19 +414,39 @@ struct CrewJobNotifierTests {
 
 @MainActor
 struct CrewDeskTests {
-    @Test func nowStartsAtOnceEvenMidMinute() async {
+    @Test func nowRunsAtOnceAndStaysOffTheCalendar() async {
         let time = Clock.at(20, 17, 12).addingTimeInterval(40)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cal-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let monitor = CrewCalendarMonitor(store: CrewCalendarStore(supportDirectory: dir), calendar: Clock.calendar, now: { time },
-                                          run: { _ in .init(state: .done, findings: 1, report: "One thing.") })
+        let store = CrewCalendarStore(supportDirectory: dir)
+        var told: [CrewRun] = []
+        let monitor = CrewCalendarMonitor(store: store, calendar: Clock.calendar, now: { time },
+                                          run: { _ in .init(state: .done, findings: 1, report: "One thing.", fixed: 2) })
+        monitor.onFinished = { _, run in told.append(run) }
         monitor.start()
-        let job = CrewQuickStart.now.job(agent: "upkeep-reviewer", task: "Unused dependencies", folder: "/tmp/app", now: time, calendar: Clock.calendar)
-        monitor.save(job)
+        monitor.runNow(agent: "upkeep-reviewer", task: "Unused dependencies", folder: "/tmp/app")
+        #expect(CrewDesk(agent: "upkeep-reviewer", file: monitor.file, direct: monitor.direct, now: time, calendar: Clock.calendar).running)
         await monitor.selfStarted?.value
-        #expect(monitor.file.runs.map(\.state) == [.done])
-        // Run once, so nothing is left on the plate.
-        #expect(CrewDesk(agent: "upkeep-reviewer", file: monitor.file, now: time, calendar: Clock.calendar).plate.isEmpty)
+        // Nothing on the calendar: it holds only what is scheduled.
+        #expect(monitor.file.jobs.isEmpty && monitor.file.runs.isEmpty && store.load().jobs.isEmpty)
+        let run = try? #require(monitor.direct.first)
+        #expect(run?.state == .done && run?.findings == 1 && run?.fixed == 2)
+        #expect(store.loadDirect() == monitor.direct)
+        #expect(monitor.report(direct: run?.id ?? UUID()) == "One thing.")
+        #expect(told.map(\.fixed) == [2])
+        let desk = CrewDesk(agent: "upkeep-reviewer", file: monitor.file, direct: monitor.direct, now: time, calendar: Clock.calendar)
+        #expect(!desk.running && desk.plate.isEmpty && desk.folders == ["/tmp/app"])
+        #expect(desk.last?.source == .direct(run?.id ?? UUID()))
+    }
+
+    @Test func aRunStillGoingWhenTheAppQuitIsMarkedFailedOnStart() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = CrewCalendarStore(supportDirectory: dir)
+        store.saveDirect([CrewDirectRun(id: UUID(), agent: "a", task: "t", folder: "/f", started: Clock.at(20, 9), state: .running)])
+        let monitor = CrewCalendarMonitor(store: store, calendar: Clock.calendar, now: { Clock.at(20, 10) })
+        monitor.start()
+        #expect(monitor.direct.map(\.state) == [.failed])
     }
 
     @Test func tonightAndWeekdaysLandWhereTheySay() {
@@ -455,7 +475,7 @@ struct CrewDeskTests {
                             now: now, calendar: Clock.calendar)
         #expect(desk.plate.map(\.job.task) == ["Upload check", "Sign-in review"])
         #expect(desk.next == Clock.at(20, 22, 0))
-        #expect(desk.last?.run.state == .failed)
+        #expect(desk.last?.failed == true && desk.last?.source == .calendar(job: morning.id, due: Clock.at(20, 9, 0)))
         #expect(!desk.running)
         #expect(desk.folders == ["/w/app", "/w/api", "/w/old"])
         #expect(desk.crewFolders == ["/w/site"])
