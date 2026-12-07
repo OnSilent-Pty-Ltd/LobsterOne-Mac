@@ -12,7 +12,6 @@ struct TeamView: View {
     let now: Date
     let perform: (StatusBarController.PopoverAction) -> Void
     @State private var expandedID: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The × on the Claude Code nudge hides it for good; Settings, Tools still offers the band.
     @AppStorage("claudeCodeBandNudgeDismissed") private var bandNudgeDismissed = false
 
@@ -192,10 +191,11 @@ struct TeamView: View {
         calendar?.file.jobs.flatMap(\.folders) ?? []
     }
 
+    /// Opens and closes in one step. The popover takes its size from its content, so a height that
+    /// grows over several frames resizes the window on each and the rows jump; the contents fade
+    /// in instead (`FadeIn`), which changes no size.
     private func toggle(_ id: String) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-            expandedID = expandedID == id ? nil : id
-        }
+        expandedID = expandedID == id ? nil : id
     }
 
     // MARK: - Aurelia
@@ -253,18 +253,26 @@ struct TeamView: View {
                         .font(BrandFonts.sans(13))
                         .fixedSize(horizontal: false, vertical: true)
                     if !monitor.isPreparingDigest {
+                        // With decisions waiting there is one question: read them, or let them go.
+                        // A new digest is asked for only once nothing is waiting.
                         HStack(spacing: 8) {
-                            if monitor.digest != nil {
-                                RowAction(title: "Read the digest", glyph: HorizonGlyphs.openExternal) { perform(.crewDigest) }
-                            }
-                            RowAction(title: monitor.digest == nil ? "Prepare a digest" : "Write a new one", glyph: HorizonGlyphs.refresh) {
-                                Task { await monitor.prepareDigest() }
+                            if decisions > 0 {
+                                TriageButton(title: "Read", key: "", prominent: true) { perform(.crewDigest) }
+                                    .help("Opens the digest, with its decisions to tick off")
+                                TriageButton(title: "Ignore", key: "", prominent: false) { ignoreDecisions() }
+                                    .help(decisions == 1 ? "Clears the waiting decision. The digest stays there to read."
+                                                         : "Clears the \(decisions) waiting decisions. The digest stays there to read.")
+                            } else {
+                                if monitor.digest != nil {
+                                    RowAction(title: "Read the digest", glyph: HorizonGlyphs.openExternal) { perform(.crewDigest) }
+                                }
+                                RowAction(title: monitor.digest == nil ? "Prepare a digest" : "Write a new one", glyph: HorizonGlyphs.refresh) {
+                                    Task { await monitor.prepareDigest() }
+                                }
+                                .help("Runs Claude Code once, on your plan.")
                             }
                         }
                     }
-                    Text("Runs Claude Code once, on your plan.")
-                        .font(BrandFonts.sans(11.5))
-                        .foregroundStyle(PopoverPalette.tertiary)
                     if let problem = monitor.digestProblem {
                         Text(problem)
                             .font(BrandFonts.sans(12.5))
@@ -275,10 +283,19 @@ struct TeamView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 2)
                 .padding(.bottom, 14)
-                .transition(.opacity)
+                .modifier(FadeIn())
             }
         }
-        .background(isExpanded ? PopoverPalette.cardHover : .clear)
+        // A shape, not a plain colour: on the macOS 26 SDK a colour background takes the rounded
+        // shape of the card around it, and every open row came out rounded. The card's own clip
+        // rounds the first row's top and the last row's bottom.
+        .background { Rectangle().fill(isExpanded ? PopoverPalette.cardHover : .clear) }
+    }
+
+    /// Ignore on Aurelia's row: every waiting decision is ticked off, so nothing is left to decide.
+    private func ignoreDecisions() {
+        let ids = monitor.digest?.openDecisions.map(\.id) ?? []
+        Task { for id in ids { await monitor.setDecision(id, done: true) } }
     }
 
     // MARK: - Add
@@ -582,6 +599,8 @@ struct TeamMemberRow: View {
     @State private var skipped: [String] = []
     /// True while the person types a job, so the one-key rulings stay out of the way.
     @State private var typing = false
+    /// Set by the row's +: the composer opens, with the cursor in it, as soon as it is drawn.
+    @State private var composeAsked = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String { member.displayName }
@@ -595,10 +614,10 @@ struct TeamMemberRow: View {
         VStack(alignment: .leading, spacing: 0) {
             summary
             if isExpanded {
-                details.transition(.opacity)
+                details.modifier(FadeIn())
             }
         }
-        .background(hovering || isExpanded ? PopoverPalette.cardHover : .clear)
+        .background { Rectangle().fill(hovering || isExpanded ? PopoverPalette.cardHover : .clear) }
         .onHover { hovering = $0 }
     }
 
@@ -656,17 +675,9 @@ struct TeamMemberRow: View {
                             .help("Changed since you last looked")
                             .accessibilityLabel("Changed since you last looked")
                     }
-                    if member.persona?.title == nil { profileButton }
                 }
-                if let role = member.persona?.title {
-                    HStack(spacing: 5) {
-                        Text(role)
-                            .font(BrandFonts.sans(12))
-                            .foregroundStyle(PopoverPalette.secondary)
-                            .lineLimit(1)
-                        profileButton
-                    }
-                }
+                // An agent the person wrote has no role; its line just says where the profile is.
+                profileLink(member.persona?.title ?? "Profile")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -681,6 +692,10 @@ struct TeamMemberRow: View {
             .lineLimit(1)
             .fixedSize()
             .accessibilityHidden(true)
+            // The rarer ways in, on the row itself once it is open.
+            if isExpanded, hasMenu { moreMenu }
+            // The one way to add: a job for this member. Opens the row on the composer.
+            if give != nil { addButton }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -708,8 +723,18 @@ struct TeamMemberRow: View {
         }
     }
 
-    private var profileButton: some View {
-        ProfileButton { read(.charter) }
+    private var addButton: some View {
+        CrewAddButton {
+            composeAsked = true
+            if !isExpanded { toggle() }
+        }
+        .help("Give \(title) a job")
+        .accessibilityLabel("Give \(title) a job")
+    }
+
+    /// The role, as the link to the profile: underlined under the pointer.
+    private func profileLink(_ role: String) -> some View {
+        ProfileLink(role: role) { read(.charter) }
             .help("\(title)\u{2019}s profile")
             .accessibilityLabel("\(title)\u{2019}s profile")
     }
@@ -725,7 +750,7 @@ struct TeamMemberRow: View {
         FileManager.default.fileExists(atPath: CrewFindings.url(for: member).path)
     }
 
-    private var hasMenu: Bool { note?.hasHistory == true || remove != nil }
+    private var hasMenu: Bool { desk.last != nil || hasTaskList || note?.hasHistory == true || remove != nil }
 
     /// What needs fixing, then what they handed you, then the way to give them more.
     private var details: some View {
@@ -735,10 +760,9 @@ struct TeamMemberRow: View {
             if !pending.isEmpty { triage(pending) }
             if let give {
                 CrewAssignBox(name: title, agent: member.name, folders: desk.folders, crewFolders: desk.crewFolders, calendar: calendar,
-                              give: give, startNow: startNow, more: giveMore, typing: $typing)
+                              give: give, startNow: startNow, more: giveMore, typing: $typing, asked: $composeAsked)
             }
             plate
-            if desk.last != nil || hasTaskList || hasMenu { links }
             if confirmingRemoval, let remove { removal(remove) }
         }
         .padding(.horizontal, 14)
@@ -762,41 +786,34 @@ struct TeamMemberRow: View {
         }
     }
 
-    /// The last report, every task, and the rarer actions in a menu: a quiet line at the foot.
-    private var links: some View {
-        HStack(spacing: 14) {
+    /// The last report, every task, and the rarer actions. A menu on the open row, so the row
+    /// itself stays about what is waiting and what to give them next.
+    private var moreMenu: some View {
+        let toFix = note?.findings.filter { $0.status == .kept }.count ?? 0
+        return Menu {
             if let last = desk.last {
                 Button(last.failed ? "Why the last run failed" : "Last report") { openLast(last) }
-                    .help("\(TeamFormat.short(last.task, 60)), \(TeamFormat.when(last.finished, now: now, calendar: calendar))")
             }
             if hasTaskList {
-                let toFix = note?.findings.filter { $0.status == .kept }.count ?? 0
-                Button(toFix > 0 ? "\(toFix) to fix" : "All tasks") { read(.ledger) }
-                    .help(toFix > 0 ? "What you ruled real, waiting to be fixed" : "Everything \(title) found, and what you ruled")
+                Button(toFix > 0 ? "All tasks (\(toFix) to fix)" : "All tasks") { read(.ledger) }
             }
-            Spacer(minLength: 0)
-            if hasMenu {
-                Menu {
-                    if note?.hasHistory == true {
-                        Button("See what changed", action: seeChanges)
-                    }
-                    if remove != nil {
-                        Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
-                    }
-                } label: {
-                    Image(nsImage: Self.moreImage)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("See what changed, let go")
-                .accessibilityLabel("More")
+            if note?.hasHistory == true || remove != nil {
+                Divider()
             }
+            if note?.hasHistory == true {
+                Button("See what changed", action: seeChanges)
+            }
+            if remove != nil {
+                Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
+            }
+        } label: {
+            Image(nsImage: Self.moreImage)
         }
-        .buttonStyle(.plain)
-        .font(BrandFonts.sans(12, weight: .semibold))
-        .foregroundStyle(PopoverPalette.brandText)
-        .padding(.horizontal, 2)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Last report, all tasks, and more")
+        .accessibilityLabel("More")
     }
 
     /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
@@ -822,6 +839,8 @@ struct CrewAssignBox: View {
     let more: (String) -> Void
     /// True while the composer has the keyboard, so the one-key rulings above stay out of the way.
     @Binding var typing: Bool
+    /// The row's + asks for the composer; taken back once it is open.
+    @Binding var asked: Bool
     @State private var composing = false
     @State private var task = ""
     @State private var folder: String?
@@ -834,7 +853,7 @@ struct CrewAssignBox: View {
     /// `composing` and `task` start it open with words in it; the rows never do, the screenshots do.
     init(name: String, agent: String, folders: [String], crewFolders: [String] = [], calendar: Calendar,
          give: @escaping (CrewJob) -> Void, startNow: ((String, String) -> Void)? = nil,
-         more: @escaping (String) -> Void, typing: Binding<Bool>,
+         more: @escaping (String) -> Void, typing: Binding<Bool>, asked: Binding<Bool> = .constant(false),
          composing: Bool = false, task: String = "") {
         self.name = name
         self.agent = agent
@@ -845,6 +864,7 @@ struct CrewAssignBox: View {
         self.startNow = startNow
         self.more = more
         self._typing = typing
+        self._asked = asked
         self._composing = State(initialValue: composing)
         self._task = State(initialValue: task)
     }
@@ -865,6 +885,8 @@ struct CrewAssignBox: View {
             }
         }
         .onChange(of: focused) { _, now in typing = now }
+        .onAppear { if asked { asked = false; start() } }
+        .onChange(of: asked) { _, now in if now { asked = false; start() } }
     }
 
     private var opener: some View {
@@ -1022,23 +1044,57 @@ struct CrewAssignBox: View {
 }
 
 /// The small + beside a member's role that opens their profile.
-private struct ProfileButton: View {
+private struct ProfileLink: View {
+    /// "Security reviewer", or "Profile" for an agent with no role.
+    let role: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(role)
+                .font(BrandFonts.sans(12))
+                .foregroundStyle(hovering ? PopoverPalette.text : PopoverPalette.secondary)
+                .underline(hovering)
+                .lineLimit(1)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -2)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The + on a crew row: give this member a job. Only ever that, so it reads as one thing.
+private struct CrewAddButton: View {
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "plus")
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(hovering ? PopoverPalette.onBrand : PopoverPalette.brandText)
-                .frame(width: 15, height: 15)
-                .background(hovering ? PopoverPalette.brand : PopoverPalette.blush, in: Circle())
-                .padding(3)
-                .contentShape(Rectangle())
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(hovering ? PopoverPalette.onBrand : PopoverPalette.secondary)
+                .frame(width: 26, height: 26)
+                .background(hovering ? PopoverPalette.brand : PopoverPalette.track, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .padding(-3)
         .onHover { hovering = $0 }
+    }
+}
+
+/// Fades a view in once it is on screen. Only the opacity moves, so nothing around it changes
+/// size while it does.
+private struct FadeIn: ViewModifier {
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .onAppear { withAnimation(.easeOut(duration: 0.16)) { shown = true } }
     }
 }
 

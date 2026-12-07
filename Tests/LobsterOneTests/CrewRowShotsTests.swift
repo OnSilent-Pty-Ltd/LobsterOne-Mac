@@ -49,7 +49,7 @@ final class CrewRowShotsTests: XCTestCase {
                       isExpanded: expanded, toggle: {}, open: { _ in }, read: { _ in }, give: { _ in }, remove: {})
     }
 
-    func testShots() throws {
+    func testShots() async throws {
         guard let folder = ProcessInfo.processInfo.environment["CREW_SHOTS"] else { throw XCTSkip("CREW_SHOTS not set") }
         _ = BrandFonts.registered
         let wren = Self.member("Wren", face: "wren", title: "Security reviewer", ranAgo: 20 * 3600)
@@ -86,6 +86,15 @@ final class CrewRowShotsTests: XCTestCase {
         .background(PopoverPalette.cardHover)
         shot("04-composer", composer, folder, dark: false, height: 200)
         shot("04-composer-dark", composer, folder, dark: true, height: 200)
+        let crew = [wren, Self.member("Finn", face: "finn", title: "Copy editor", ranAgo: nil),
+                    Self.member("Cora", face: "cora", title: "SEO specialist", ranAgo: nil), ivy]
+        let team = TeamMonitor(scan: { TeamSnapshot(scannedAt: $0, members: crew) }, crew: { crew })
+        await team.refresh()
+        for (name, open) in [("06-page-top", wren.id), ("07-page-middle", "cora"), ("08-page-closed", "")] {
+            shot(name, TeamView(monitor: team, weekTokens: nil, now: Self.now, perform: { _ in }, expandedID: open)
+                .padding(.vertical, 12).background(PopoverPalette.background),
+                 folder, dark: false, height: 620)
+        }
         let wrenFindings = [
             CrewFinding(status: .fixed, date: "2026-12-01", project: "LobsterOne-Mac", place: "Sources/Auth/SignIn.swift:142",
                         summary: "The session token is written to the debug log when sign-in fails."),
