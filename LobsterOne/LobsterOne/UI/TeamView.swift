@@ -12,7 +12,6 @@ struct TeamView: View {
     let now: Date
     let perform: (StatusBarController.PopoverAction) -> Void
     @State private var expandedID: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The × on the Claude Code nudge hides it for good; Settings, Tools still offers the band.
     @AppStorage("claudeCodeBandNudgeDismissed") private var bandNudgeDismissed = false
 
@@ -192,10 +191,11 @@ struct TeamView: View {
         calendar?.file.jobs.flatMap(\.folders) ?? []
     }
 
+    /// Opens and closes in one step. The popover takes its size from its content, so a height that
+    /// grows over several frames resizes the window on each and the rows jump; the contents fade
+    /// in instead (`FadeIn`), which changes no size.
     private func toggle(_ id: String) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-            expandedID = expandedID == id ? nil : id
-        }
+        expandedID = expandedID == id ? nil : id
     }
 
     // MARK: - Aurelia
@@ -275,7 +275,7 @@ struct TeamView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 2)
                 .padding(.bottom, 14)
-                .transition(.opacity)
+                .modifier(FadeIn())
             }
         }
         .background(isExpanded ? PopoverPalette.cardHover : .clear)
@@ -595,7 +595,7 @@ struct TeamMemberRow: View {
         VStack(alignment: .leading, spacing: 0) {
             summary
             if isExpanded {
-                details.transition(.opacity)
+                details.modifier(FadeIn())
             }
         }
         .background(hovering || isExpanded ? PopoverPalette.cardHover : .clear)
@@ -656,17 +656,9 @@ struct TeamMemberRow: View {
                             .help("Changed since you last looked")
                             .accessibilityLabel("Changed since you last looked")
                     }
-                    if member.persona?.title == nil { profileButton }
+                    if member.persona?.title == nil { profileLink(nil) }
                 }
-                if let role = member.persona?.title {
-                    HStack(spacing: 5) {
-                        Text(role)
-                            .font(BrandFonts.sans(12))
-                            .foregroundStyle(PopoverPalette.secondary)
-                            .lineLimit(1)
-                        profileButton
-                    }
-                }
+                if let role = member.persona?.title { profileLink(role) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -681,6 +673,8 @@ struct TeamMemberRow: View {
             .lineLimit(1)
             .fixedSize()
             .accessibilityHidden(true)
+            // The rarer ways in, on the row itself once it is open.
+            if isExpanded, hasMenu { moreMenu }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -708,8 +702,9 @@ struct TeamMemberRow: View {
         }
     }
 
-    private var profileButton: some View {
-        ProfileButton { read(.charter) }
+    /// The role and its +, one link to the profile: hovering either underlines the role and fills the +.
+    private func profileLink(_ role: String?) -> some View {
+        ProfileLink(role: role) { read(.charter) }
             .help("\(title)\u{2019}s profile")
             .accessibilityLabel("\(title)\u{2019}s profile")
     }
@@ -725,7 +720,7 @@ struct TeamMemberRow: View {
         FileManager.default.fileExists(atPath: CrewFindings.url(for: member).path)
     }
 
-    private var hasMenu: Bool { note?.hasHistory == true || remove != nil }
+    private var hasMenu: Bool { desk.last != nil || hasTaskList || note?.hasHistory == true || remove != nil }
 
     /// What needs fixing, then what they handed you, then the way to give them more.
     private var details: some View {
@@ -738,7 +733,6 @@ struct TeamMemberRow: View {
                               give: give, startNow: startNow, more: giveMore, typing: $typing)
             }
             plate
-            if desk.last != nil || hasTaskList || hasMenu { links }
             if confirmingRemoval, let remove { removal(remove) }
         }
         .padding(.horizontal, 14)
@@ -762,41 +756,34 @@ struct TeamMemberRow: View {
         }
     }
 
-    /// The last report, every task, and the rarer actions in a menu: a quiet line at the foot.
-    private var links: some View {
-        HStack(spacing: 14) {
+    /// The last report, every task, and the rarer actions. A menu on the open row, so the row
+    /// itself stays about what is waiting and what to give them next.
+    private var moreMenu: some View {
+        let toFix = note?.findings.filter { $0.status == .kept }.count ?? 0
+        return Menu {
             if let last = desk.last {
                 Button(last.failed ? "Why the last run failed" : "Last report") { openLast(last) }
-                    .help("\(TeamFormat.short(last.task, 60)), \(TeamFormat.when(last.finished, now: now, calendar: calendar))")
             }
             if hasTaskList {
-                let toFix = note?.findings.filter { $0.status == .kept }.count ?? 0
-                Button(toFix > 0 ? "\(toFix) to fix" : "All tasks") { read(.ledger) }
-                    .help(toFix > 0 ? "What you ruled real, waiting to be fixed" : "Everything \(title) found, and what you ruled")
+                Button(toFix > 0 ? "All tasks (\(toFix) to fix)" : "All tasks") { read(.ledger) }
             }
-            Spacer(minLength: 0)
-            if hasMenu {
-                Menu {
-                    if note?.hasHistory == true {
-                        Button("See what changed", action: seeChanges)
-                    }
-                    if remove != nil {
-                        Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
-                    }
-                } label: {
-                    Image(nsImage: Self.moreImage)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("See what changed, let go")
-                .accessibilityLabel("More")
+            if note?.hasHistory == true || remove != nil {
+                Divider()
             }
+            if note?.hasHistory == true {
+                Button("See what changed", action: seeChanges)
+            }
+            if remove != nil {
+                Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
+            }
+        } label: {
+            Image(nsImage: Self.moreImage)
         }
-        .buttonStyle(.plain)
-        .font(BrandFonts.sans(12, weight: .semibold))
-        .foregroundStyle(PopoverPalette.brandText)
-        .padding(.horizontal, 2)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Last report, all tasks, and more")
+        .accessibilityLabel("More")
     }
 
     /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
@@ -1022,23 +1009,47 @@ struct CrewAssignBox: View {
 }
 
 /// The small + beside a member's role that opens their profile.
-private struct ProfileButton: View {
+private struct ProfileLink: View {
+    /// "Security reviewer"; nil for a member with no role, where the + stands alone.
+    let role: String?
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "plus")
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(hovering ? PopoverPalette.onBrand : PopoverPalette.brandText)
-                .frame(width: 15, height: 15)
-                .background(hovering ? PopoverPalette.brand : PopoverPalette.blush, in: Circle())
-                .padding(3)
-                .contentShape(Rectangle())
+            HStack(spacing: 5) {
+                if let role {
+                    Text(role)
+                        .font(BrandFonts.sans(12))
+                        .foregroundStyle(hovering ? PopoverPalette.text : PopoverPalette.secondary)
+                        .underline(hovering)
+                        .lineLimit(1)
+                }
+                Image(systemName: "plus")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(hovering ? PopoverPalette.onBrand : PopoverPalette.brandText)
+                    .frame(width: 15, height: 15)
+                    .background(hovering ? PopoverPalette.brand : PopoverPalette.blush, in: Circle())
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(-3)
+        .padding(.vertical, -2)
         .onHover { hovering = $0 }
+    }
+}
+
+/// Fades a view in once it is on screen. Only the opacity moves, so nothing around it changes
+/// size while it does.
+private struct FadeIn: ViewModifier {
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .onAppear { withAnimation(.easeOut(duration: 0.16)) { shown = true } }
     }
 }
 
