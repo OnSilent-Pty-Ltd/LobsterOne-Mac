@@ -115,7 +115,9 @@ struct CrewCalendarView: View {
     @State private var baseline: Draft?
     @State private var confirmingDelete = false
 
-    init(calendar: CrewCalendarMonitor, team: TeamMonitor, mode: Mode = .week, pick: Pick? = nil, close: @escaping () -> Void) {
+    /// `preset` starts a new job for one member with words already typed, as a crew row hands them over.
+    init(calendar: CrewCalendarMonitor, team: TeamMonitor, mode: Mode = .week, pick: Pick? = nil,
+         preset: (agent: String, task: String)? = nil, close: @escaping () -> Void) {
         self.monitor = calendar
         self.team = team
         self.close = close
@@ -125,7 +127,9 @@ struct CrewCalendarView: View {
         var editing: CrewJob?
         if case .editor(let job) = mode { editing = job }
         // A new job starts on the first member, as it does from the week's own button.
-        let draft = Draft(job: editing, agent: editing == nil ? team.snapshot?.members.first?.name : nil, now: now, calendar: calendar.calendar)
+        var draft = Draft(job: editing, agent: editing == nil ? preset?.agent ?? team.snapshot?.members.first?.name : nil,
+                          now: now, calendar: calendar.calendar)
+        if editing == nil, let preset { draft.task = preset.task }
         _draft = State(initialValue: draft)
         _baseline = State(initialValue: editing == nil ? nil : draft)
         // Open on the job asked for, else what is waiting today, else today's first job.

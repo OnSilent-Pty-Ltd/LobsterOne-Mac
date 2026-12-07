@@ -127,13 +127,25 @@ struct TeamView: View {
     }
 
     /// The members, then Aurelia, then a way to add someone. Whatever needs attention shows on the row it concerns.
+    @ViewBuilder
     private func crewCard(_ snapshot: TeamSnapshot) -> some View {
+        if let calendar {
+            CalendarWatch(calendar: calendar) { crewList(snapshot, calendar: $0) }
+        } else {
+            crewList(snapshot, calendar: nil)
+        }
+    }
+
+    private func crewList(_ snapshot: TeamSnapshot, calendar: CrewCalendarMonitor?) -> some View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(snapshot.members) { member in
                     TeamMemberRow(member: member, note: monitor.report.notes[member.name],
                                   attention: monitor.report.attention.first { $0.member == member.name },
-                                  isWorking: monitor.working.contains(member.name), now: now,
+                                  isWorking: monitor.working.contains(member.name),
+                                  desk: calendar.map { CrewDesk(agent: member.name, file: $0.file, now: now, calendar: $0.calendar) } ?? CrewDesk(),
+                                  calendar: calendar?.calendar ?? .current,
+                                  now: now,
                                   isExpanded: expandedID == member.id,
                                   toggle: { toggle(member.id) },
                                   open: { perform(.openURL($0)) },
@@ -142,6 +154,9 @@ struct TeamView: View {
                                   openSource: { perform(.openSource($0)) },
                                   seeChanges: { perform(.crewChanges(member.name)) },
                                   rule: { id, status in Task { await monitor.mark(status, finding: id, for: member.name) } },
+                                  give: calendar.map { calendar in { calendar.save($0) } },
+                                  giveMore: { perform(.open(.crew(.assign(member.name, $0)))) },
+                                  openRun: { job, run in perform(.open(.crew(.run(job.id, run.due)))) },
                                   remove: member.persona == nil ? nil : { perform(.removeCrew(member.name)) })
                     divider
                 }
@@ -158,6 +173,13 @@ struct TeamView: View {
     }
 
     private var divider: some View { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
+
+    /// Draws the crew again when the calendar changes, so a job given on a row shows on it at once.
+    private struct CalendarWatch<Content: View>: View {
+        @ObservedObject var calendar: CrewCalendarMonitor
+        let content: (CrewCalendarMonitor) -> Content
+        var body: some View { content(calendar) }
+    }
 
     /// The folders the crew's jobs run in, where a finding's file is looked for.
     private var projectFolders: [String] {
@@ -392,20 +414,37 @@ struct ComingUpCard: View {
 
 /// A small label on a crew row saying what needs attention there.
 struct TeamPill: View {
-    enum Tone { case brand, warning, critical }
+    enum Tone { case brand, warning, critical, success }
     let text: String
     let tone: Tone
 
     var body: some View {
         Text(text)
             .font(BrandFonts.sans(11.5, weight: .semibold))
-            .foregroundStyle(tone == .critical ? PopoverPalette.criticalText : tone == .warning ? PopoverPalette.warningText : PopoverPalette.brandText)
+            .foregroundStyle(foreground)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 7)
             .frame(height: 19)
-            .background(tone == .critical ? PopoverPalette.criticalBackground : tone == .warning ? PopoverPalette.warningBackground : PopoverPalette.blush,
-                        in: Capsule())
+            .background(background, in: Capsule())
+    }
+
+    private var foreground: Color {
+        switch tone {
+        case .brand: PopoverPalette.brandText
+        case .warning: PopoverPalette.warningText
+        case .critical: PopoverPalette.criticalText
+        case .success: PopoverPalette.successText
+        }
+    }
+
+    private var background: Color {
+        switch tone {
+        case .brand: PopoverPalette.blush
+        case .warning: PopoverPalette.warningBackground
+        case .critical: PopoverPalette.criticalBackground
+        case .success: PopoverPalette.successBackground
+        }
     }
 }
 
@@ -493,8 +532,8 @@ struct ShareBar: View {
     }
 }
 
-/// One crew member, as you would see a colleague: who they are, and what they have waiting for you.
-/// On click, the task to rule on next.
+/// One crew member, as you would see a colleague at their desk: who they are and whether they have
+/// something for you. Opened, the task to rule on next, then a line to give them the next job.
 struct TeamMemberRow: View {
     let member: TeamMember
     /// What the keeper knows: growth, and whether anything changed since the person last looked.
@@ -503,6 +542,9 @@ struct TeamMemberRow: View {
     var attention: CrewAttention?
     /// True while one of the member's runs is being written to.
     var isWorking = false
+    /// Their jobs on the calendar, and the run that last finished.
+    var desk = CrewDesk()
+    var calendar: Calendar = .current
     let now: Date
     let isExpanded: Bool
     let toggle: () -> Void
@@ -516,6 +558,12 @@ struct TeamMemberRow: View {
     var seeChanges: () -> Void = {}
     /// Keeps or dismisses one of the member's open findings.
     var rule: (String, CrewFinding.Status) -> Void = { _, _ in }
+    /// Puts a new job on the calendar. Nil where there is no calendar to put it on.
+    var give: ((CrewJob) -> Void)?
+    /// Opens the calendar's job editor for this member, with what was typed so far.
+    var giveMore: (String) -> Void = { _ in }
+    /// Opens one finished run in the calendar, where its report is.
+    var openRun: (CrewJob, CrewRun) -> Void = { _, _ in }
     /// Set for members the app hired; nil for agents the person wrote themselves.
     var remove: (() -> Void)?
     @State private var hovering = false
@@ -524,12 +572,15 @@ struct TeamMemberRow: View {
     @State private var ruled: Set<String> = []
     /// Findings put off with Skip, oldest skip first; they come round again after the rest.
     @State private var skipped: [String] = []
+    /// True while the person types a job, so the one-key rulings stay out of the way.
+    @State private var typing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String { member.displayName }
+    private var working: Bool { isWorking || desk.running }
     /// Green for a day after a run.
     private var recentlyActive: Bool {
-        isWorking || (member.usage.lastRun.map { now.timeIntervalSince($0) < 24 * 3600 } ?? false)
+        working || (member.usage.lastRun.map { now.timeIntervalSince($0) < 24 * 3600 } ?? false)
     }
 
     var body: some View {
@@ -543,16 +594,22 @@ struct TeamMemberRow: View {
         .onHover { hovering = $0 }
     }
 
+    /// "Next tomorrow", "Free": said when nothing is waiting and nothing is running.
+    private var idle: String {
+        desk.next.map { "Next \(TeamFormat.next($0, now: now, calendar: calendar))" } ?? "Free"
+    }
+
     private var accessibilitySummary: String {
         var parts = [title]
         if let role = member.persona?.title { parts.append(role) }
-        if isWorking { parts.append("working now") }
-        parts.append(waiting.isEmpty ? "no tasks" : TeamFormat.tasks(waiting.count))
+        if !waiting.isEmpty { parts.append(TeamFormat.toReview(waiting.count)) }
+        else if working { parts.append("on it") }
+        else { parts.append(idle) }
         if let pill { parts.append(pill.text) }
         return parts.joined(separator: ", ")
     }
 
-    /// A word beside the tasks when something about the member is wrong. Tasks have their own count.
+    /// A word beside the state when something about the member is wrong. Tasks have their own count.
     private var pill: (text: String, tone: TeamPill.Tone)? {
         guard let attention else { return nil }
         switch attention.kind {
@@ -611,7 +668,7 @@ struct TeamMemberRow: View {
                     TeamPill(text: pill.text, tone: pill.tone)
                         .help(attention?.title ?? pill.text)
                 }
-                tasksBadge
+                state
             }
             .lineLimit(1)
             .fixedSize()
@@ -627,19 +684,17 @@ struct TeamMemberRow: View {
         .accessibilityAction(named: isExpanded ? "Hide details" : "Show details", toggle)
     }
 
-    /// What the member has waiting for you, which is what the row is for.
+    /// One word on where they stand: something for you, at work, or when they are next due.
     @ViewBuilder
-    private var tasksBadge: some View {
+    private var state: some View {
         let count = waiting.count
         if count > 0 {
-            TeamPill(text: TeamFormat.tasks(count), tone: .brand)
+            TeamPill(text: TeamFormat.toReview(count), tone: .brand)
                 .help(count == 1 ? "1 task waiting for you" : "\(count) tasks waiting for you")
-        } else if isWorking {
-            LanternDots(size: 5)
-                .frame(height: 19)
-                .help("Working now")
+        } else if working {
+            TeamPill(text: "On it", tone: .success)
         } else if pill == nil {
-            Text("No tasks")
+            Text(idle)
                 .font(BrandFonts.sans(12))
                 .foregroundStyle(PopoverPalette.tertiary)
         }
@@ -664,31 +719,47 @@ struct TeamMemberRow: View {
 
     private var hasMenu: Bool { note?.hasHistory == true || remove != nil }
 
-    /// What needs fixing, if anything, then the task to rule on, then the way to the rest.
+    /// What needs fixing, then what they handed you, then the way to give them more.
     private var details: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let attention, attention.kind != .findings { issue(attention) }
             let pending = waiting
-            if !pending.isEmpty {
-                triage(pending)
-            } else {
-                Text(isWorking ? "\(title) is working. New tasks show up here."
-                     : "Nothing waiting for you. New tasks show up here after \(title)\u{2019}s next run.")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if !pending.isEmpty { triage(pending) }
+            if desk.last != nil || hasTaskList || hasMenu || confirmingRemoval { links }
+            if let give {
+                if !pending.isEmpty || desk.last != nil || hasTaskList { Rectangle().fill(PopoverPalette.track).frame(height: 1) }
+                CrewAssignBox(name: title, agent: member.name, folders: desk.folders, calendar: calendar,
+                              give: give, more: giveMore, typing: $typing)
+                plate
             }
-            if hasTaskList || hasMenu || confirmingRemoval { links }
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
         .padding(.bottom, 14)
     }
 
-    /// Every task, and the rarer actions in a menu.
+    /// The jobs already given, so a second one is not given by mistake.
+    @ViewBuilder
+    private var plate: some View {
+        if let first = desk.plate.first {
+            let more = desk.plate.count - 1
+            (Text("Already on \(title)\u{2019}s plate: ").foregroundColor(PopoverPalette.secondary)
+             + Text(TeamFormat.short(first.job.task, 48)).fontWeight(.semibold)
+             + Text(", \(ComingUpCard.when(first.next, now: now, calendar: calendar))").foregroundColor(PopoverPalette.secondary)
+             + Text(more > 0 ? " and \(more) more" : "").foregroundColor(PopoverPalette.secondary))
+                .font(BrandFonts.sans(12))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The last report, every task, and the rarer actions in a menu.
     private var links: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
+                if let last = desk.last {
+                    Button(last.run.state == .failed ? "Why the last run failed" : "Last report") { openRun(last.job, last.run) }
+                        .help("\(TeamFormat.short(last.job.task, 60)), \(TeamFormat.when(last.run.finished ?? last.run.due, now: now, calendar: calendar))")
+                }
                 if hasTaskList {
                     Button("All tasks") { read(.ledger) }
                         .help("Everything \(title) found, and what you ruled")
@@ -722,6 +793,128 @@ struct TeamMemberRow: View {
     /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
     private static let moreImage = HorizonGlyphs.templateImage(
         HorizonGlyphs.more, viewBox: 24, size: 16, lineWidth: 1.8, description: "More")
+}
+
+/// The line on an open crew row that gives the member a job: what to do, where, and when. Anything
+/// past these few choices goes to the calendar's editor, with the words kept.
+struct CrewAssignBox: View {
+    let name: String
+    let agent: String
+    let folders: [String]
+    let calendar: Calendar
+    let give: (CrewJob) -> Void
+    let more: (String) -> Void
+    @Binding var typing: Bool
+    @State private var task = ""
+    @State private var folder: String?
+    @State private var when: CrewQuickStart = .now
+    /// What the last job given here was, said once it is on the calendar.
+    @State private var given: String?
+    @FocusState private var focused: Bool
+
+    private static let shownFolders = 3
+    private var trimmed: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var place: String? { folder ?? folders.first }
+    private var canGive: Bool { !trimmed.isEmpty && place != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Task", text: $task, prompt: Text("Ask \(name) to\u{2026}"), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(BrandFonts.sans(13))
+                .lineLimit(1...4)
+                .focused($focused)
+                .onSubmit(submit)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(LanternPalette.card, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(focused ? PopoverPalette.brand : PopoverPalette.track, lineWidth: focused ? 1.5 : 1))
+                .onChange(of: focused) { _, now in typing = now }
+                // The window gives its first text field the focus; here that would take the K, D
+                // and S keys from the task above, so the box waits to be clicked.
+                .onAppear { DispatchQueue.main.async { focused = false } }
+                .onChange(of: task) { _, _ in given = nil }
+                .accessibilityLabel("What should \(name) do?")
+
+            chips {
+                ForEach(folders.prefix(Self.shownFolders), id: \.self) { path in
+                    CrewChip(text: URL(fileURLWithPath: path).lastPathComponent, on: path == place) { folder = path }
+                        .help(TeamFormat.homePath(URL(fileURLWithPath: path)))
+                }
+                CrewChip(text: folders.isEmpty ? "Choose a folder\u{2026}" : "Other\u{2026}", on: false) { more(trimmed) }
+                    .help("Pick the folder in the calendar")
+            }
+            chips {
+                ForEach(CrewQuickStart.allCases.filter { $0.isOffered(now: Date(), calendar: calendar) }, id: \.self) { option in
+                    CrewChip(text: option.label, on: option == when) { when = option }
+                }
+                CrewChip(text: "Pick\u{2026}", on: false) { more(trimmed) }
+                    .help("Another day or time, in the calendar")
+            }
+
+            HStack(spacing: 8) {
+                Text(given.map { "Given. \($0)." } ?? (when == .weekdays ? "Runs Claude Code each weekday, on your plan." : "Runs Claude Code once, on your plan."))
+                    .font(BrandFonts.sans(11.5))
+                    .foregroundStyle(given == nil ? PopoverPalette.tertiary : PopoverPalette.successText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: submit) {
+                    Text("Give to \(name)")
+                        .font(BrandFonts.sans(12.5, weight: .semibold))
+                        .foregroundStyle(PopoverPalette.onBrand)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(PopoverPalette.brand, in: Capsule())
+                        .contentShape(Capsule())
+                        .opacity(canGive ? 1 : 0.45)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canGive)
+                .help(place == nil ? "Choose a folder first" : "Puts it on the calendar")
+            }
+        }
+    }
+
+    private func chips<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 5) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func submit() {
+        guard canGive, let place else { return }
+        give(when.job(agent: agent, task: trimmed, folder: place, now: Date(), calendar: calendar))
+        given = when.confirmation
+        task = ""
+        focused = false
+    }
+}
+
+/// A small choice on the assign line; the chosen one is filled.
+struct CrewChip: View {
+    let text: String
+    let on: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .font(BrandFonts.sans(12, weight: .semibold))
+                .foregroundStyle(on ? LanternPalette.card : PopoverPalette.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(on ? PopoverPalette.text : (hovering ? PopoverPalette.cardHover : PopoverPalette.track), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
 }
 
 /// The small + beside a member's role that opens their profile.
@@ -785,11 +978,12 @@ extension TeamMemberRow {
         let file = locate(finding)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(pending.count == 1 ? "1 to rule on" : "\(pending.count) to rule on")
-                Spacer(minLength: 8)
-                Text(finding.project)
+                Text("\(TeamFormat.found(finding.date, now: now, calendar: calendar)) \u{00B7} \(finding.project)")
                     .lineLimit(1)
                     .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text("\(decided + 1) of \(decided + pending.count)")
+                    .monospacedDigit()
             }
             .font(BrandFonts.sans(12))
             .foregroundStyle(PopoverPalette.secondary)
@@ -803,10 +997,10 @@ extension TeamMemberRow {
                 placeLine(finding, file: file)
                 HStack(spacing: 8) {
                     TriageButton(title: "It\u{2019}s real", key: "K", prominent: true) { decide(finding, .kept) }
-                        .keyboardShortcut("k", modifiers: [])
+                        .keyboardShortcut(typing ? nil : KeyboardShortcut("k", modifiers: []))
                         .help("It was real. \(member.displayName) will say so if it comes back.")
                     TriageButton(title: "Not a problem", key: "D", prominent: false) { decide(finding, .dismissed) }
-                        .keyboardShortcut("d", modifiers: [])
+                        .keyboardShortcut(typing ? nil : KeyboardShortcut("d", modifiers: []))
                         .help("\(member.displayName) will not raise it again.")
                     Spacer(minLength: 0)
                     if pending.count > 1 {
@@ -814,7 +1008,7 @@ extension TeamMemberRow {
                             .buttonStyle(.plain)
                             .font(BrandFonts.sans(12.5, weight: .semibold))
                             .foregroundStyle(PopoverPalette.secondary)
-                            .keyboardShortcut("s", modifiers: [])
+                            .keyboardShortcut(typing ? nil : KeyboardShortcut("s", modifiers: []))
                             .help("Later. It comes round again after the rest. (S)")
                     }
                 }
@@ -892,6 +1086,33 @@ nonisolated enum TeamFormat {
     /// Open findings, as the person thinks of them: things to do.
     static func tasks(_ count: Int) -> String { count == 1 ? "1 task" : "\(count) tasks" }
 
+    static func toReview(_ count: Int) -> String { "\(count) to review" }
+
+    /// A line cut to a length, at a word where it can be: "Check the Mac app for…".
+    static func short(_ text: String, _ limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        guard line.count > limit else { return line }
+        let cut = line.prefix(limit)
+        let word = cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut
+        return word.trimmingCharacters(in: .whitespaces) + "\u{2026}"
+    }
+
+    /// When a finding was raised, from its `yyyy-MM-dd`: "Found today", "Found yesterday", "Found Mon 30 Nov".
+    static func found(_ date: String, now: Date, calendar: Calendar = .current) -> String {
+        let parser = DateFormatter()
+        parser.calendar = calendar
+        parser.timeZone = calendar.timeZone
+        parser.locale = Locale(identifier: "en_GB")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let day = parser.date(from: date) else { return "Found \(date)" }
+        if calendar.isDate(day, inSameDayAs: now) { return "Found today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) {
+            return "Found yesterday"
+        }
+        parser.dateFormat = "EEE d MMM"
+        return "Found \(parser.string(from: day))"
+    }
+
     /// Whole percent; a share too small to round up still reads as "<1%".
     static func percent(_ fraction: Double) -> String {
         let value = fraction * 100
@@ -921,10 +1142,10 @@ nonisolated enum TeamFormat {
         return formatter.string(from: date)
     }
 
-    /// "36 tasks · 1 decision"; nil when nothing is waiting.
+    /// "36 to review · 1 decision"; nil when nothing is waiting.
     static func waiting(findings: Int, decisions: Int) -> String? {
         var parts: [String] = []
-        if findings > 0 { parts.append(tasks(findings)) }
+        if findings > 0 { parts.append(toReview(findings)) }
         if decisions > 0 { parts.append(decisions == 1 ? "1 decision" : "\(decisions) decisions") }
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }

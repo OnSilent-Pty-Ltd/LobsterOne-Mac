@@ -360,3 +360,53 @@ struct CrewJobNotifierTests {
         #expect(CrewJobNotifier.category.actions.map(\.title) == ["Run now", "Later"])
     }
 }
+
+@MainActor
+struct CrewDeskTests {
+    @Test func nowStartsAtOnceEvenMidMinute() async {
+        let time = Clock.at(20, 17, 12).addingTimeInterval(40)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let monitor = CrewCalendarMonitor(store: CrewCalendarStore(supportDirectory: dir), calendar: Clock.calendar, now: { time },
+                                          run: { _ in .init(state: .done, findings: 1, report: "One thing.") })
+        monitor.start()
+        let job = CrewQuickStart.now.job(agent: "upkeep-reviewer", task: "Unused dependencies", folder: "/tmp/app", now: time, calendar: Clock.calendar)
+        monitor.save(job)
+        await monitor.selfStarted?.value
+        #expect(monitor.file.runs.map(\.state) == [.done])
+        // Run once, so nothing is left on the plate.
+        #expect(CrewDesk(agent: "upkeep-reviewer", file: monitor.file, now: time, calendar: Clock.calendar).plate.isEmpty)
+    }
+
+    @Test func tonightAndWeekdaysLandWhereTheySay() {
+        let cal = Clock.calendar
+        let afternoon = Clock.at(20, 15, 0)
+        let tonight = CrewQuickStart.tonight.job(agent: "a", task: "t", folder: "/f", now: afternoon, calendar: cal)
+        #expect(tonight.repeats == .once && tonight.first == Clock.at(20, 22, 0))
+        let weekdays = CrewQuickStart.weekdays.job(agent: "a", task: "t", folder: "/f", now: afternoon, calendar: cal)
+        #expect(weekdays.repeats == .weekdays && weekdays.first == Clock.at(21, 9, 0))
+        let early = CrewQuickStart.weekdays.job(agent: "a", task: "t", folder: "/f", now: Clock.at(20, 8, 0), calendar: cal)
+        #expect(early.first == Clock.at(20, 9, 0))
+        #expect(CrewQuickStart.tonight.isOffered(now: Clock.at(20, 21, 29), calendar: cal))
+        #expect(!CrewQuickStart.tonight.isOffered(now: Clock.at(20, 21, 30), calendar: cal))
+    }
+
+    @Test func deskReadsOneMembersPlateLastRunAndFolders() {
+        let now = Clock.at(20, 12, 0)
+        let morning = CrewJob(agent: "wren", task: "Sign-in review", folder: "/w/app", repeats: .weekdays, first: Clock.at(16, 9, 0))
+        let tonight = CrewJob(agent: "wren", task: "Upload check", folder: "/w/api", repeats: .once, first: Clock.at(20, 22, 0))
+        let paused = CrewJob(agent: "wren", task: "Old", folder: "/w/old", repeats: .daily, first: Clock.at(16, 9, 0), paused: true)
+        let other = CrewJob(agent: "ivy", task: "Upkeep", folder: "/w/site", repeats: .weekly, first: Clock.at(16, 9, 0))
+        let runs = [CrewRun(job: morning.id, due: Clock.at(19, 9, 0), state: .done, finished: Clock.at(19, 9, 20)),
+                    CrewRun(job: morning.id, due: Clock.at(20, 9, 0), state: .failed, finished: Clock.at(20, 9, 5)),
+                    CrewRun(job: other.id, due: Clock.at(20, 9, 0), state: .running)]
+        let desk = CrewDesk(agent: "wren", file: CrewCalendarFile(jobs: [morning, tonight, paused, other], runs: runs),
+                            now: now, calendar: Clock.calendar)
+        #expect(desk.plate.map(\.job.task) == ["Upload check", "Sign-in review"])
+        #expect(desk.next == Clock.at(20, 22, 0))
+        #expect(desk.last?.run.state == .failed)
+        #expect(!desk.running)
+        #expect(desk.folders == ["/w/app", "/w/api", "/w/old", "/w/site"])
+        #expect(CrewDesk(agent: "ivy", file: CrewCalendarFile(jobs: [other], runs: runs), now: now, calendar: Clock.calendar).running)
+    }
+}

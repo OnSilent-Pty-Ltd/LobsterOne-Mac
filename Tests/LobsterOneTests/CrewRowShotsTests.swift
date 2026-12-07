@@ -31,10 +31,22 @@ final class CrewRowShotsTests: XCTestCase {
         return note
     }
 
+    static let folders = ["/Users/me/LobsterOne-Mac", "/Users/me/Backend"]
+
+    static func desk(next: TimeInterval?, task: String = "Upkeep pass") -> CrewDesk {
+        var desk = CrewDesk()
+        desk.folders = folders
+        if let next {
+            let job = CrewJob(agent: "x", task: task, folder: folders[0], repeats: .weekly, first: now.addingTimeInterval(next))
+            desk.plate = [(job, now.addingTimeInterval(next))]
+        }
+        return desk
+    }
+
     private func row(_ member: TeamMember, _ note: CrewNote, attention: CrewAttention? = nil, working: Bool = false,
-                     expanded: Bool = false) -> some View {
-        TeamMemberRow(member: member, note: note, attention: attention, isWorking: working, now: Self.now,
-                      isExpanded: expanded, toggle: {}, open: { _ in }, read: { _ in }, remove: {})
+                     desk: CrewDesk? = nil, expanded: Bool = false) -> some View {
+        TeamMemberRow(member: member, note: note, attention: attention, isWorking: working, desk: desk ?? Self.desk(next: nil), now: Self.now,
+                      isExpanded: expanded, toggle: {}, open: { _ in }, read: { _ in }, give: { _ in }, remove: {})
     }
 
     func testShots() throws {
@@ -48,17 +60,23 @@ final class CrewRowShotsTests: XCTestCase {
         let list = VStack(spacing: 0) {
             row(wren, Self.note(3))
             Divider()
-            row(ivy, Self.note(0), attention: edited)
+            row(Self.member("Bram", face: "bram", title: "Release reviewer", ranAgo: nil), Self.note(0), desk: Self.desk(next: 26 * 3600))
             Divider()
             row(finn, Self.note(0), working: true)
+            Divider()
+            row(ivy, Self.note(0))
+            Divider()
+            row(ivy, Self.note(0), attention: edited)
             Divider()
             row(mine, Self.note(1))
         }
         for dark in [false, true] {
-            shot("01-rows" + (dark ? "-dark" : ""), list, folder, dark: dark, height: 260)
+            shot("01-rows" + (dark ? "-dark" : ""), list, folder, dark: dark, height: 380)
         }
-        shot("02-expanded", row(wren, Self.note(3), expanded: true), folder, dark: false, height: 260)
-        shot("03-expanded-empty", row(ivy, Self.note(0), expanded: true), folder, dark: false, height: 140)
+        shot("02-review", row(wren, Self.note(3), desk: Self.desk(next: 9 * 3600, task: "Security pass on what merged today"), expanded: true),
+             folder, dark: false, height: 470)
+        shot("03-assign", row(ivy, Self.note(0), desk: Self.desk(next: 3 * 86_400), expanded: true), folder, dark: false, height: 300)
+        shot("03-assign-dark", row(ivy, Self.note(0), desk: Self.desk(next: 3 * 86_400), expanded: true), folder, dark: true, height: 300)
     }
 
     private func shot<V: View>(_ name: String, _ view: V, _ folder: String, dark: Bool, height: CGFloat) {

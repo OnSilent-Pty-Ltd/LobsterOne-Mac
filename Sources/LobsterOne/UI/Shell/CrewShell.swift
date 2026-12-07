@@ -2,11 +2,14 @@ import SwiftUI
 
 /// Crew's pages in the app window. `changes` is what a crew member changed in their charter,
 /// opened from the menu bar or from Agents; it has no row of its own in the sidebar. Nor has `file`,
-/// a member's ledger, charter or notebook, read in place.
+/// a member's ledger, charter or notebook, read in place. `assign` is a new job for one member,
+/// with the words typed on their row; `run` is one time a job was due. Both open the calendar.
 enum CrewPage: Hashable {
     case overview, calendar, digest, hire
     case changes(String)
     case file(String, CrewFileKind)
+    case assign(String, String)
+    case run(UUID, Date)
 }
 
 struct CrewSidebarPages: View {
@@ -41,6 +44,13 @@ struct CrewView: View {
                 .onAppear { opening = nil }
                 // New jobs need the crew; read it here too, in case Calendar is the first Crew page opened.
                 .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
+        case .assign(let agent, let task):
+            CrewCalendarView(calendar: calendar, team: team, mode: .editor(editing: nil), preset: (agent, task),
+                             close: { page = .overview })
+                .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
+        case .run(let job, let due):
+            CrewCalendarView(calendar: calendar, team: team, mode: .week, pick: .init(job: job, due: due),
+                             close: { page = .overview })
         case .digest:
             CrewDigestView(monitor: team, close: { page = .overview })
                 // Whom the digest covers is read against the crew, so read it here too.

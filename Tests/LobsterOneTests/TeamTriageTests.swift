@@ -4,8 +4,8 @@ import Testing
 
 struct TeamTriageTests {
     @Test func waitingNamesWhatIsOpenOrNothing() {
-        #expect(TeamFormat.waiting(findings: 36, decisions: 1) == "36 tasks \u{00B7} 1 decision")
-        #expect(TeamFormat.waiting(findings: 1, decisions: 0) == "1 task")
+        #expect(TeamFormat.waiting(findings: 36, decisions: 1) == "36 to review \u{00B7} 1 decision")
+        #expect(TeamFormat.waiting(findings: 1, decisions: 0) == "1 to review")
         #expect(TeamFormat.waiting(findings: 0, decisions: 2) == "2 decisions")
         #expect(TeamFormat.waiting(findings: 0, decisions: 0) == nil)
     }
@@ -50,5 +50,23 @@ struct TeamTriageTests {
         #expect(TeamFormat.locate(finding("..", "Backend/app.py"), near: folders) == nil)
         #expect(TeamFormat.locate(finding("Site", "/etc/hosts"), near: folders) == nil)
         #expect(TeamFormat.locate(finding("Backend", "app.py"), near: []) == nil)
+    }
+}
+
+struct TeamFormatWordsTests {
+    @Test func shortCutsAtAWord() {
+        #expect(TeamFormat.short("Check the Mac app for dependencies we no longer use", 24) == "Check the Mac app for\u{2026}")
+        #expect(TeamFormat.short("Short", 24) == "Short")
+        #expect(TeamFormat.short("First line\nsecond", 24) == "First line")
+    }
+
+    @Test func foundSaysWhenPlainly() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 10))!
+        #expect(TeamFormat.found("2026-12-07", now: now, calendar: cal) == "Found today")
+        #expect(TeamFormat.found("2026-12-06", now: now, calendar: cal) == "Found yesterday")
+        #expect(TeamFormat.found("2026-11-30", now: now, calendar: cal) == "Found Mon 30 Nov")
+        #expect(TeamFormat.found("soon", now: now, calendar: cal) == "Found soon")
     }
 }
