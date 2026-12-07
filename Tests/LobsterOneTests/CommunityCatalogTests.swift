@@ -232,10 +232,31 @@ struct CommunityCatalogTests {
         }
     }
 
+    @Test func pinnedProductionKeysParse() {
+        let pinned = CommunityKeys.pinned
+        #expect(pinned.arePinned)
+        #expect(pinned.mldsa?.count == CommunityKeys.mldsaKeyLength)
+        if #available(macOS 26, *) {
+            #expect((try? MLDSA65.PublicKey(rawRepresentation: pinned.mldsa!)) != nil)
+        }
+    }
+
+    /// Checks the live production catalog against the pinned keys. Off by default (it needs the network);
+    /// run with LOBSTERONE_LIVE_CATALOG=1 swift test --filter liveCatalogVerifies
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["LOBSTERONE_LIVE_CATALOG"] == "1"))
+    func liveCatalogVerifies() async throws {
+        let base = URL(string: "https://releases.lobsterone.ai/crew/")!
+        let (signatures, _) = try await URLSession.shared.data(from: base.appendingPathComponent("community.sig.json"))
+        let (catalog, _) = try await URLSession.shared.data(from: base.appendingPathComponent("community.json"))
+        let file = try CommunityVerifier.verify(signatures: signatures, catalog: catalog, keys: .pinned, highestSeen: nil)
+        print("live catalog \(file.catalogVersion), \(file.members.count) members, published \(file.publishedAt)")
+        #expect(file.catalogVersion >= 1)
+    }
+
     @Test func placeholderKeysFailClosedAndFetchNothing() async throws {
         let signer = try Signer()
         let pair = try signer.signedPair(version: 7)
-        let placeholders = CommunityKeys(ecdsaBase64: CommunityPinnedKeys.ecdsaP256, mldsaBase64: CommunityPinnedKeys.mldsa65)
+        let placeholders = CommunityKeys(ecdsaBase64: "PASTE-THE-P256-PUBLIC-KEY-HERE", mldsaBase64: "PASTE-THE-ML-DSA-65-PUBLIC-KEY-HERE")
         #expect(!placeholders.arePinned)
         expectFailure(.keysNotPinned) {
             _ = try CommunityVerifier.verify(signatures: pair.signatures, catalog: pair.catalog, keys: placeholders, highestSeen: nil)
