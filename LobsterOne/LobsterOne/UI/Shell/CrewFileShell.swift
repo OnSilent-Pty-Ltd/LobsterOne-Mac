@@ -168,8 +168,8 @@ struct CrewFileView: View {
             switch kind {
             case .ledger:
                 CrewLedgerDesk(team: team, member: member, name: name, findings: $findings,
-                               locate: { TeamFormat.locate($0, near: folders) },
-                               project: { CrewHandoff.projectFolder($0, near: folders) },
+                               locate: { TeamFormat.locate($0, near: folders, remembered: CrewProjectPlaces().load()) },
+                               project: { CrewHandoff.projectFolder($0, near: folders, remembered: CrewProjectPlaces().load()) },
                                recheck: recheck, reload: load)
             case .charter:
                 CrewCharterPage(charter: CrewCharter(raw), member: member, name: name,
@@ -329,6 +329,8 @@ struct CrewLedgerDesk: View {
     @State private var asked: Set<String> = []
     /// A word after Copy brief, so the click is seen to have done something.
     @State private var copied: String?
+    /// Bumped when the person points at a project's folder, so the page looks again.
+    @State private var placesChanged = 0
     @FocusState private var typing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -605,7 +607,7 @@ struct CrewLedgerDesk: View {
     }
 
     private func ruling(_ row: Row) -> some View {
-        let file = locate(row.finding)
+        let file = placesChanged >= 0 ? locate(row.finding) : nil
         let notes = member.notebook != nil
         return VStack(alignment: .leading, spacing: 10) {
             if row.finding.status == .open {
@@ -672,7 +674,7 @@ struct CrewLedgerDesk: View {
     private func toFix(_ row: Row, file: URL?) -> some View {
         let id = row.finding.id
         let handed = handoffs[id]
-        let folder = project(row.finding)
+        let folder = placesChanged >= 0 ? project(row.finding) : nil
         let explanation = handed.map {
             "Handed to Claude Code \(TeamFormat.when($0, now: Date())). \(name) marks it fixed once it\u{2019}s gone from the code."
         } ?? "Hand it to Claude Code in \(row.finding.project). \(name) looks again on the next review and marks it fixed."
@@ -683,6 +685,17 @@ struct CrewLedgerDesk: View {
                     .font(BrandFonts.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if folder == nil {
+                HStack(spacing: 8) {
+                    Text("LobsterOne doesn\u{2019}t know where \(row.finding.project) is on this Mac.")
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(PopoverPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    TriageButton(title: "Choose the folder\u{2026}", key: "", prominent: true) { choose(row.finding.project) }
+                        .help("Point at \(row.finding.project) once; it is remembered for every finding about it.")
+                }
             }
             HStack(spacing: 8) {
                 if let file { CrewOpenButton(file: file) }
@@ -696,11 +709,12 @@ struct CrewLedgerDesk: View {
                     .disabled(asked.contains(id))
                     .help("\(name) looks at \(row.finding.project) now and marks what is fixed. One run on your plan.")
                 }
-                TriageButton(title: handed == nil ? "Hand off to Claude Code" : "Hand off again", key: "", prominent: handed == nil) {
-                    handOff(row, folder: folder)
+                if let folder {
+                    TriageButton(title: handed == nil ? "Hand off to Claude Code" : "Hand off again", key: "", prominent: handed == nil) {
+                        handOff(row, folder: folder)
+                    }
+                    .help("Opens Claude Code in \(TeamFormat.homePath(folder)) with this finding as its first message.")
                 }
-                .help(folder.map { "Opens Claude Code in \(TeamFormat.homePath($0)) with this finding as its first message." }
-                      ?? "LobsterOne can\u{2019}t find the \(row.finding.project) folder. Copy the brief instead.")
             }
             HStack(spacing: 14) {
                 Button(copied == id ? "Copied" : "Copy brief") {
@@ -722,6 +736,19 @@ struct CrewLedgerDesk: View {
                     .foregroundStyle(PopoverPalette.successText)
             }
         }
+    }
+
+    /// Asks where a project is, once. The panel belongs to the app window, so nothing is lost.
+    private func choose(_ project: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Where is \(project) on this Mac?"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        CrewProjectPlaces().remember(project, at: url)
+        placesChanged += 1
     }
 
     private func handOff(_ row: Row, folder: URL?) {

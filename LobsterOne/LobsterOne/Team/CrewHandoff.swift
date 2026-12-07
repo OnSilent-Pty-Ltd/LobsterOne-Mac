@@ -1,6 +1,29 @@
 import AppKit
 import Foundation
 
+/// Where the person said a project is, by the name reviewers give it, for projects that are not
+/// beside any job's folder. Kept in the app's own folder.
+nonisolated struct CrewProjectPlaces: Sendable {
+    let url: URL
+
+    init(supportDirectory: URL = CrewInstaller().supportDirectory) {
+        url = supportDirectory.appendingPathComponent("project-places.json")
+    }
+
+    func load() -> [String: String] {
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return saved
+    }
+
+    func remember(_ project: String, at folder: URL) {
+        var saved = load()
+        saved[project] = folder.path
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(saved) { try? data.write(to: url, options: .atomic) }
+    }
+}
+
 /// Hands a finding the person ruled real to Claude Code: a session in the project's folder with
 /// the finding as its first message, under the person's own permissions. The crew stays read-only;
 /// fixing is done where the person can watch it.
@@ -24,9 +47,14 @@ nonisolated enum CrewHandoff {
 
     /// The project's folder on this Mac, found the way a finding's file is: among the crew's job
     /// folders and their neighbours. Nil when it is not there.
-    static func projectFolder(_ finding: CrewFinding, near folders: [String], fileManager: FileManager = .default) -> URL? {
+    static func projectFolder(_ finding: CrewFinding, near folders: [String], remembered: [String: String] = [:],
+                              fileManager: FileManager = .default) -> URL? {
         let project = finding.project
         guard !project.isEmpty, !project.contains("/"), project != ".", project != ".." else { return nil }
+        if let path = remembered[project] {
+            var isDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue { return URL(fileURLWithPath: path) }
+        }
         for folder in folders {
             let base = URL(fileURLWithPath: folder)
             let candidate = base.lastPathComponent == project ? base : base.deletingLastPathComponent().appendingPathComponent(project)

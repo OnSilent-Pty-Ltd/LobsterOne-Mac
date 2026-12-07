@@ -139,3 +139,20 @@ struct CrewHandoffTests {
         #expect(CrewHandoff.projectFolder(elsewhere, near: [root.appendingPathComponent("App").path]) == nil)
     }
 }
+
+struct CrewProjectPlacesTests {
+    @Test func aChosenFolderIsFoundWhateverItIsCalled() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("places-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let chosen = root.appendingPathComponent("checkout")
+        try FileManager.default.createDirectory(at: chosen.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+        try "x".write(to: chosen.appendingPathComponent("Sources/A.swift"), atomically: true, encoding: .utf8)
+        let places = CrewProjectPlaces(supportDirectory: root.appendingPathComponent("support"))
+        places.remember("LobsterOne-Mac", at: chosen)
+        let finding = CrewFinding(status: .kept, date: "2026-12-07", project: "LobsterOne-Mac", place: "Sources/A.swift:3", summary: "x")
+        let elsewhere = [root.appendingPathComponent("Projects").path]
+        #expect(CrewHandoff.projectFolder(finding, near: elsewhere) == nil)
+        #expect(CrewHandoff.projectFolder(finding, near: elsewhere, remembered: places.load())?.path == chosen.path)
+        #expect(TeamFormat.locate(finding, near: elsewhere, remembered: places.load())?.lastPathComponent == "A.swift")
+    }
+}

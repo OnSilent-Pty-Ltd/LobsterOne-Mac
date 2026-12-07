@@ -150,7 +150,7 @@ struct TeamView: View {
                                   toggle: { toggle(member.id) },
                                   open: { perform(.openURL($0)) },
                                   read: { perform(.open(.crew(.file(member.name, $0)))) },
-                                  locate: { TeamFormat.locate($0, near: projectFolders) },
+                                  locate: { TeamFormat.locate($0, near: projectFolders, remembered: CrewProjectPlaces().load()) },
                                   openSource: { perform(.openSource($0)) },
                                   seeChanges: { perform(.crewChanges(member.name)) },
                                   rule: { id, status in Task { await monitor.mark(status, finding: id, for: member.name) } },
@@ -1254,7 +1254,8 @@ nonisolated enum TeamFormat {
 
     /// The file a finding names, looked for in the folders the crew works in and, since a
     /// reviewer names the project by its folder, in their neighbours. Nil when it is not on disk.
-    static func locate(_ finding: CrewFinding, near folders: [String], fileManager: FileManager = .default) -> URL? {
+    static func locate(_ finding: CrewFinding, near folders: [String], remembered: [String: String] = [:],
+                       fileManager: FileManager = .default) -> URL? {
         var path = finding.place
         if let colon = path.lastIndex(of: ":"), !path[path.index(after: colon)...].isEmpty,
            path[path.index(after: colon)...].allSatisfy(\.isNumber) {
@@ -1263,9 +1264,11 @@ nonisolated enum TeamFormat {
         guard !path.isEmpty, path != "-", !path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
               !finding.project.isEmpty, !finding.project.contains("/"), finding.project != ".", finding.project != ".." else { return nil }
         var seen = Set<String>()
-        for folder in folders {
+        // A folder the person pointed at for this project comes first, whatever it is called.
+        let places = remembered[finding.project].map { [$0] } ?? []
+        for folder in places + folders {
             let base = URL(fileURLWithPath: folder)
-            let candidate = base.lastPathComponent == finding.project
+            let candidate = places.contains(folder) || base.lastPathComponent == finding.project
                 ? base : base.deletingLastPathComponent().appendingPathComponent(finding.project)
             guard seen.insert(candidate.path).inserted else { continue }
             let file = candidate.appendingPathComponent(path)
