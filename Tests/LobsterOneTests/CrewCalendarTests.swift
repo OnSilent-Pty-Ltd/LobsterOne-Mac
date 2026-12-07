@@ -296,6 +296,57 @@ struct CrewJobRunnerTests {
         #expect(outcome.report.trimmingCharacters(in: .whitespacesAndNewlines) == "Two findings in \(home.lastPathComponent).")
         #expect(CrewJobRunner.arguments(agent: "security-reviewer").contains("--agent"))
     }
+
+    @Test func aRunIsAskedToLookAgainAtWhatWasKeptAndCountsWhatItFixed() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("runner-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try CrewInstaller(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).hire(.wren, model: .opus)
+        let notebook = home.appendingPathComponent(".claude/agent-memory/security-reviewer")
+        try FileManager.default.createDirectory(at: notebook, withIntermediateDirectories: true)
+        let ledger = notebook.appendingPathComponent("ledger.md")
+        let project = home.lastPathComponent
+        try """
+        - [kept] 2026-11-19 | \(project) | A.swift:1 | The token is logged.
+        - [kept] 2026-11-19 | elsewhere | B.swift:2 | Not this folder.
+        - [open] 2026-11-19 | \(project) | C.swift:3 | Still open.
+
+        """.write(to: ledger, atomically: true, encoding: .utf8)
+        // Stands in for Claude Code: keeps the prompt it was given and marks the first kept line fixed.
+        let prompt = home.appendingPathComponent("prompt.txt")
+        let fake = home.appendingPathComponent("claude")
+        try """
+        #!/bin/sh
+        cat > '\(prompt.path)'
+        sed -i '' 's/^- \\[kept\\] 2026-11-19 | \(project) |/- [fixed] 2026-11-19 | \(project) |/' '\(ledger.path)'
+        echo "Looked again."
+        """.write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        var wren = job(.daily, first: Clock.at(20, 9))
+        wren.folder = home.path
+        let outcome = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        #expect(outcome.state == .done && outcome.findings == 0 && outcome.fixed == 1)
+        let asked = try String(contentsOf: prompt, encoding: .utf8)
+        #expect(asked.hasPrefix(wren.task))
+        // One kept finding for this folder; the one kept for another project is not counted here.
+        #expect(asked.contains("your ledger has 1 finding for \(project)"))
+        #expect(CrewFindings.read(for: try #require(TeamScanner.crew(claudeDirectory: home.appendingPathComponent(".claude")).first))
+            .map(\.status) == [.fixed, .kept, .open])
+    }
+
+    @Test func aFolderWithNothingKeptGetsTheTaskAlone() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("runner-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try CrewInstaller(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).hire(.wren, model: .opus)
+        let prompt = home.appendingPathComponent("prompt.txt")
+        let fake = home.appendingPathComponent("claude")
+        try "#!/bin/sh\ncat > '\(prompt.path)'\necho done\n".write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        var wren = job(.daily, first: Clock.at(20, 9))
+        wren.folder = home.path
+        let outcome = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        #expect(outcome.fixed == nil)
+        #expect(try String(contentsOf: prompt, encoding: .utf8) == wren.task)
+    }
 }
 
 struct CrewJobFoldersTests {
@@ -358,5 +409,76 @@ struct CrewJobNotifierTests {
         wren.task = String(repeating: "long ", count: 40)
         #expect(CrewJobNotifier.body(wren).count < 150)
         #expect(CrewJobNotifier.category.actions.map(\.title) == ["Run now", "Later"])
+    }
+}
+
+@MainActor
+struct CrewDeskTests {
+    @Test func nowRunsAtOnceAndStaysOffTheCalendar() async {
+        let time = Clock.at(20, 17, 12).addingTimeInterval(40)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = CrewCalendarStore(supportDirectory: dir)
+        var told: [CrewRun] = []
+        let monitor = CrewCalendarMonitor(store: store, calendar: Clock.calendar, now: { time },
+                                          run: { _ in .init(state: .done, findings: 1, report: "One thing.", fixed: 2) })
+        monitor.onFinished = { _, run in told.append(run) }
+        monitor.start()
+        monitor.runNow(agent: "upkeep-reviewer", task: "Unused dependencies", folder: "/tmp/app")
+        #expect(CrewDesk(agent: "upkeep-reviewer", file: monitor.file, direct: monitor.direct, now: time, calendar: Clock.calendar).running)
+        await monitor.selfStarted?.value
+        // Nothing on the calendar: it holds only what is scheduled.
+        #expect(monitor.file.jobs.isEmpty && monitor.file.runs.isEmpty && store.load().jobs.isEmpty)
+        let run = try? #require(monitor.direct.first)
+        #expect(run?.state == .done && run?.findings == 1 && run?.fixed == 2)
+        #expect(store.loadDirect() == monitor.direct)
+        #expect(monitor.report(direct: run?.id ?? UUID()) == "One thing.")
+        #expect(told.map(\.fixed) == [2])
+        let desk = CrewDesk(agent: "upkeep-reviewer", file: monitor.file, direct: monitor.direct, now: time, calendar: Clock.calendar)
+        #expect(!desk.running && desk.plate.isEmpty && desk.folders == ["/tmp/app"])
+        #expect(desk.last?.source == .direct(run?.id ?? UUID()))
+    }
+
+    @Test func aRunStillGoingWhenTheAppQuitIsMarkedFailedOnStart() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = CrewCalendarStore(supportDirectory: dir)
+        store.saveDirect([CrewDirectRun(id: UUID(), agent: "a", task: "t", folder: "/f", started: Clock.at(20, 9), state: .running)])
+        let monitor = CrewCalendarMonitor(store: store, calendar: Clock.calendar, now: { Clock.at(20, 10) })
+        monitor.start()
+        #expect(monitor.direct.map(\.state) == [.failed])
+    }
+
+    @Test func tonightAndWeekdaysLandWhereTheySay() {
+        let cal = Clock.calendar
+        let afternoon = Clock.at(20, 15, 0)
+        let tonight = CrewQuickStart.tonight.job(agent: "a", task: "t", folder: "/f", now: afternoon, calendar: cal)
+        #expect(tonight.repeats == .once && tonight.first == Clock.at(20, 22, 0))
+        let weekdays = CrewQuickStart.weekdays.job(agent: "a", task: "t", folder: "/f", now: afternoon, calendar: cal)
+        #expect(weekdays.repeats == .weekdays && weekdays.first == Clock.at(21, 9, 0))
+        let early = CrewQuickStart.weekdays.job(agent: "a", task: "t", folder: "/f", now: Clock.at(20, 8, 0), calendar: cal)
+        #expect(early.first == Clock.at(20, 9, 0))
+        #expect(CrewQuickStart.tonight.isOffered(now: Clock.at(20, 21, 29), calendar: cal))
+        #expect(!CrewQuickStart.tonight.isOffered(now: Clock.at(20, 21, 30), calendar: cal))
+    }
+
+    @Test func deskReadsOneMembersPlateLastRunAndFolders() {
+        let now = Clock.at(20, 12, 0)
+        let morning = CrewJob(agent: "wren", task: "Sign-in review", folder: "/w/app", repeats: .weekdays, first: Clock.at(16, 9, 0))
+        let tonight = CrewJob(agent: "wren", task: "Upload check", folder: "/w/api", repeats: .once, first: Clock.at(20, 22, 0))
+        let paused = CrewJob(agent: "wren", task: "Old", folder: "/w/old", repeats: .daily, first: Clock.at(16, 9, 0), paused: true)
+        let other = CrewJob(agent: "ivy", task: "Upkeep", folder: "/w/site", repeats: .weekly, first: Clock.at(16, 9, 0))
+        let runs = [CrewRun(job: morning.id, due: Clock.at(19, 9, 0), state: .done, finished: Clock.at(19, 9, 20)),
+                    CrewRun(job: morning.id, due: Clock.at(20, 9, 0), state: .failed, finished: Clock.at(20, 9, 5)),
+                    CrewRun(job: other.id, due: Clock.at(20, 9, 0), state: .running)]
+        let desk = CrewDesk(agent: "wren", file: CrewCalendarFile(jobs: [morning, tonight, paused, other], runs: runs),
+                            now: now, calendar: Clock.calendar)
+        #expect(desk.plate.map(\.job.task) == ["Upload check", "Sign-in review"])
+        #expect(desk.next == Clock.at(20, 22, 0))
+        #expect(desk.last?.failed == true && desk.last?.source == .calendar(job: morning.id, due: Clock.at(20, 9, 0)))
+        #expect(!desk.running)
+        #expect(desk.folders == ["/w/app", "/w/api", "/w/old"])
+        #expect(desk.crewFolders == ["/w/site"])
+        #expect(CrewDesk(agent: "ivy", file: CrewCalendarFile(jobs: [other], runs: runs), now: now, calendar: Clock.calendar).running)
     }
 }

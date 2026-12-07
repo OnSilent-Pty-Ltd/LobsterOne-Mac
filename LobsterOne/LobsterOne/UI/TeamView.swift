@@ -127,22 +127,42 @@ struct TeamView: View {
     }
 
     /// The members, then Aurelia, then a way to add someone. Whatever needs attention shows on the row it concerns.
+    @ViewBuilder
     private func crewCard(_ snapshot: TeamSnapshot) -> some View {
+        if let calendar {
+            CalendarWatch(calendar: calendar) { crewList(snapshot, calendar: $0) }
+        } else {
+            crewList(snapshot, calendar: nil)
+        }
+    }
+
+    private func crewList(_ snapshot: TeamSnapshot, calendar: CrewCalendarMonitor?) -> some View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(snapshot.members) { member in
                     TeamMemberRow(member: member, note: monitor.report.notes[member.name],
                                   attention: monitor.report.attention.first { $0.member == member.name },
-                                  isWorking: monitor.working.contains(member.name), crewTokens: snapshot.crewTokens, now: now,
-                                  idle: idleLine(for: member),
+                                  isWorking: monitor.working.contains(member.name),
+                                  desk: calendar.map { CrewDesk(agent: member.name, file: $0.file, direct: $0.direct, now: now, calendar: $0.calendar) } ?? CrewDesk(),
+                                  calendar: calendar?.calendar ?? .current,
+                                  now: now,
                                   isExpanded: expandedID == member.id,
                                   toggle: { toggle(member.id) },
                                   open: { perform(.openURL($0)) },
                                   read: { perform(.open(.crew(.file(member.name, $0)))) },
-                                  locate: { TeamFormat.locate($0, near: projectFolders) },
+                                  locate: { TeamFormat.locate($0, near: projectFolders, remembered: CrewProjectPlaces().load()) },
                                   openSource: { perform(.openSource($0)) },
                                   seeChanges: { perform(.crewChanges(member.name)) },
                                   rule: { id, status in Task { await monitor.mark(status, finding: id, for: member.name) } },
+                                  give: calendar.map { calendar in { calendar.save($0) } },
+                                  startNow: calendar.map { calendar in { calendar.runNow(agent: member.name, task: $0, folder: $1) } },
+                                  giveMore: { perform(.open(.crew(.assign(member.name, $0)))) },
+                                  openLast: { last in
+                                      switch last.source {
+                                      case .calendar(let job, let due): perform(.open(.crew(.run(job, due))))
+                                      case .direct(let id): perform(.open(.crew(.report(member.name, id))))
+                                      }
+                                  },
                                   remove: member.persona == nil ? nil : { perform(.removeCrew(member.name)) })
                     divider
                 }
@@ -160,15 +180,11 @@ struct TeamView: View {
 
     private var divider: some View { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
 
-    /// What a member with no runs this week shows instead: its next job, else its last one on the calendar.
-    private func idleLine(for member: TeamMember) -> String? {
-        guard let calendar else { return nil }
-        let jobs = calendar.file.jobs.filter { $0.agent == member.name }
-        let next = jobs.filter { !$0.paused }.compactMap { $0.next(after: now, calendar: calendar.calendar) }.min()
-        if let next { return "Next \(TeamFormat.next(next, now: now, calendar: calendar.calendar))" }
-        let ids = Set(jobs.map(\.id))
-        let last = calendar.file.runs.filter { ids.contains($0.job) && $0.state == .done }.map { $0.finished ?? $0.due }.max()
-        return last.map { "Last ran \(TeamFormat.when($0, now: now, calendar: calendar.calendar))" }
+    /// Draws the crew again when the calendar changes, so a job given on a row shows on it at once.
+    private struct CalendarWatch<Content: View>: View {
+        @ObservedObject var calendar: CrewCalendarMonitor
+        let content: (CrewCalendarMonitor) -> Content
+        var body: some View { content(calendar) }
     }
 
     /// The folders the crew's jobs run in, where a finding's file is looked for.
@@ -233,7 +249,7 @@ struct TeamView: View {
                          ? "Aurelia is reading the notebooks\u{2026}"
                          : decisions == 1 ? "Her last digest has 1 decision waiting for you."
                          : decisions > 1 ? "Her last digest has \(decisions) decisions waiting for you."
-                         : "Once asked, she reads every charter, notebook and ledger and tells you what needs your eye.")
+                         : "Once asked, she reads everyone\u{2019}s profile and tasks and tells you what needs your eye.")
                         .font(BrandFonts.sans(13))
                         .fixedSize(horizontal: false, vertical: true)
                     if !monitor.isPreparingDigest {
@@ -305,7 +321,7 @@ struct TeamView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("The town is looking for work")
                     .font(BrandFonts.sans(14.5, weight: .semibold))
-                Text("Each keeps a charter and a notebook between sessions, so they remember what you decided last week. Start with one.")
+                Text("Each keeps a profile and a memory between sessions, so they remember what you decided last week. Start with one.")
                     .font(BrandFonts.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -404,20 +420,37 @@ struct ComingUpCard: View {
 
 /// A small label on a crew row saying what needs attention there.
 struct TeamPill: View {
-    enum Tone { case brand, warning, critical }
+    enum Tone { case brand, warning, critical, success }
     let text: String
     let tone: Tone
 
     var body: some View {
         Text(text)
             .font(BrandFonts.sans(11.5, weight: .semibold))
-            .foregroundStyle(tone == .critical ? PopoverPalette.criticalText : tone == .warning ? PopoverPalette.warningText : PopoverPalette.brandText)
+            .foregroundStyle(foreground)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 7)
             .frame(height: 19)
-            .background(tone == .critical ? PopoverPalette.criticalBackground : tone == .warning ? PopoverPalette.warningBackground : PopoverPalette.blush,
-                        in: Capsule())
+            .background(background, in: Capsule())
+    }
+
+    private var foreground: Color {
+        switch tone {
+        case .brand: PopoverPalette.brandText
+        case .warning: PopoverPalette.warningText
+        case .critical: PopoverPalette.criticalText
+        case .success: PopoverPalette.successText
+        }
+    }
+
+    private var background: Color {
+        switch tone {
+        case .brand: PopoverPalette.blush
+        case .warning: PopoverPalette.warningBackground
+        case .critical: PopoverPalette.criticalBackground
+        case .success: PopoverPalette.successBackground
+        }
     }
 }
 
@@ -505,7 +538,8 @@ struct ShareBar: View {
     }
 }
 
-/// One crew member: this week's cost against the rest of the crew, and on click the details.
+/// One crew member, as you would see a colleague at their desk: who they are and whether they have
+/// something for you. Opened, the task to rule on next, then a line to give them the next job.
 struct TeamMemberRow: View {
     let member: TeamMember
     /// What the keeper knows: growth, and whether anything changed since the person last looked.
@@ -514,10 +548,10 @@ struct TeamMemberRow: View {
     var attention: CrewAttention?
     /// True while one of the member's runs is being written to.
     var isWorking = false
-    let crewTokens: Int
+    /// Their jobs on the calendar, and the run that last finished.
+    var desk = CrewDesk()
+    var calendar: Calendar = .current
     let now: Date
-    /// Said in place of "No runs this week" when there is something better: the next job, or the last.
-    var idle: String?
     let isExpanded: Bool
     let toggle: () -> Void
     let open: (URL) -> Void
@@ -530,6 +564,14 @@ struct TeamMemberRow: View {
     var seeChanges: () -> Void = {}
     /// Keeps or dismisses one of the member's open findings.
     var rule: (String, CrewFinding.Status) -> Void = { _, _ in }
+    /// Puts a new job on the calendar. Nil where there is no calendar to put it on.
+    var give: ((CrewJob) -> Void)?
+    /// Starts a job at once, outside the calendar: the words and the folder.
+    var startNow: ((String, String) -> Void)?
+    /// Opens the calendar's job editor for this member, with what was typed so far.
+    var giveMore: (String) -> Void = { _ in }
+    /// Opens one finished run in the calendar, where its report is.
+    var openLast: (CrewDesk.Last) -> Void = { _ in }
     /// Set for members the app hired; nil for agents the person wrote themselves.
     var remove: (() -> Void)?
     @State private var hovering = false
@@ -538,21 +580,20 @@ struct TeamMemberRow: View {
     @State private var ruled: Set<String> = []
     /// Findings put off with Skip, oldest skip first; they come round again after the rest.
     @State private var skipped: [String] = []
+    /// True while the person types a job, so the one-key rulings stay out of the way.
+    @State private var typing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String { member.displayName }
+    private var working: Bool { isWorking || desk.running }
     /// Green for a day after a run.
     private var recentlyActive: Bool {
-        isWorking || (member.usage.lastRun.map { now.timeIntervalSince($0) < 24 * 3600 } ?? false)
+        working || (member.usage.lastRun.map { now.timeIntervalSince($0) < 24 * 3600 } ?? false)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: toggle) { summary }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(accessibilitySummary)
-                .accessibilityHint(isExpanded ? "Hides details" : "Shows details")
+            summary
             if isExpanded {
                 details.transition(.opacity)
             }
@@ -561,40 +602,35 @@ struct TeamMemberRow: View {
         .onHover { hovering = $0 }
     }
 
-    private var activity: String {
-        if isWorking { return "Working now" }
-        guard member.usage.runs > 0, let last = member.usage.lastRun else { return idle ?? "No runs this week" }
-        return "\(TeamFormat.runs(member.usage.runs)) · \(TeamFormat.when(last, now: now))"
+    /// "Next tomorrow", when nothing is waiting and nothing is running. A free member says nothing.
+    private var idle: String? {
+        desk.next.map { "Next \(TeamFormat.next($0, now: now, calendar: calendar))" }
     }
 
     private var accessibilitySummary: String {
-        let usage = member.usage.runs > 0
-            ? "\(title), \(SevenDayBurn.formatTokens(member.usage.tokens)) tokens, \(activity)"
-            : "\(title), no runs this week"
-        return pillMeaning.map { "\(usage), \($0)" } ?? usage
+        var parts = [title]
+        if let role = member.persona?.title { parts.append(role) }
+        if !waiting.isEmpty { parts.append(TeamFormat.toReview(waiting.count)) }
+        else if working { parts.append("on it") }
+        else { parts.append(idle ?? "free") }
+        if let pill { parts.append(pill.text) }
+        return parts.joined(separator: ", ")
     }
 
-    /// The few words that go beside the member's name.
+    /// A word beside the state when something about the member is wrong. Tasks have their own count.
     private var pill: (text: String, tone: TeamPill.Tone)? {
         guard let attention else { return nil }
         switch attention.kind {
         case .guardMissing: return ("Guard gone", .critical)
-        case .charterEdited: return ("Charter edited", .brand)
-        case .findings: return ("\(attention.count)", .brand)
-        case .notebookFull: return ("Notebook full", .warning)
-        case .decisions: return nil
+        case .charterEdited: return ("Profile edited", .brand)
+        case .notebookFull: return ("Memory full", .warning)
+        case .findings, .decisions: return nil
         }
-    }
-
-    /// The pill in words, where a findings pill shows only the count.
-    private var pillMeaning: String? {
-        guard let attention, let pill else { return nil }
-        guard attention.kind == .findings else { return pill.text }
-        return attention.count == 1 ? "1 open finding" : "\(attention.count) open findings"
     }
 
     // MARK: Summary
 
+    /// The row is the toggle; the + beside the role is its own button, so it is not one big Button.
     private var summary: some View {
         HStack(alignment: .center, spacing: 11) {
             // A dot only when there is news: a member that ran today. Idle needs no mark.
@@ -608,6 +644,7 @@ struct TeamMemberRow: View {
                             .offset(x: 1, y: 1)
                     }
                 }
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(title)
@@ -619,39 +656,62 @@ struct TeamMemberRow: View {
                             .help("Changed since you last looked")
                             .accessibilityLabel("Changed since you last looked")
                     }
+                    if member.persona?.title == nil { profileButton }
                 }
                 if let role = member.persona?.title {
-                    Text(role)
-                        .font(BrandFonts.sans(12))
-                        .foregroundStyle(PopoverPalette.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(role)
+                            .font(BrandFonts.sans(12))
+                            .foregroundStyle(PopoverPalette.secondary)
+                            .lineLimit(1)
+                        profileButton
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // The pill sits on this side so that it never takes room from the name.
-            VStack(alignment: .trailing, spacing: 2) {
-                HStack(spacing: 6) {
-                    if let pill {
-                        TeamPill(text: pill.text, tone: pill.tone)
-                            .help(pillMeaning ?? pill.text)
-                            .accessibilityLabel(pillMeaning ?? pill.text)
-                    }
-                    if member.usage.runs > 0 {
-                        Text(SevenDayBurn.formatTokens(member.usage.tokens))
-                            .font(BrandFonts.sans(15, weight: .semibold))
-                    }
+            // The pills sit on this side so that they never take room from the name.
+            HStack(spacing: 6) {
+                if let pill {
+                    TeamPill(text: pill.text, tone: pill.tone)
+                        .help(attention?.title ?? pill.text)
                 }
-                Text(activity)
-                    .font(BrandFonts.sans(12))
-                    .foregroundStyle(PopoverPalette.secondary)
+                state
             }
             .lineLimit(1)
             .fixedSize()
+            .accessibilityHidden(true)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
+        .onTapGesture(perform: toggle)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilitySummary)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: isExpanded ? "Hide details" : "Show details", toggle)
+    }
+
+    /// One word on where they stand: something for you, at work, or when they are next due.
+    @ViewBuilder
+    private var state: some View {
+        let count = waiting.count
+        if count > 0 {
+            TeamPill(text: TeamFormat.toReview(count), tone: .brand)
+                .help(count == 1 ? "1 task waiting for you" : "\(count) tasks waiting for you")
+        } else if working {
+            TeamPill(text: "On it", tone: .success)
+        } else if pill == nil, let idle {
+            Text(idle)
+                .font(BrandFonts.sans(12))
+                .foregroundStyle(PopoverPalette.tertiary)
+        }
+    }
+
+    private var profileButton: some View {
+        ProfileButton { read(.charter) }
+            .help("\(title)\u{2019}s profile")
+            .accessibilityLabel("\(title)\u{2019}s profile")
     }
 
     // MARK: Details
@@ -661,63 +721,325 @@ struct TeamMemberRow: View {
         (note?.waitingFindings ?? []).filter { !ruled.contains($0.id) }
     }
 
-    /// Findings to rule on, if any, then the member's files.
+    private var hasTaskList: Bool {
+        FileManager.default.fileExists(atPath: CrewFindings.url(for: member).path)
+    }
+
+    private var hasMenu: Bool { note?.hasHistory == true || remove != nil }
+
+    /// What needs fixing, then what they handed you, then the way to give them more.
     private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if let attention, attention.kind != .findings { issue(attention) }
             let pending = waiting
             if !pending.isEmpty { triage(pending) }
-            links
+            if let give {
+                CrewAssignBox(name: title, agent: member.name, folders: desk.folders, crewFolders: desk.crewFolders, calendar: calendar,
+                              give: give, startNow: startNow, more: giveMore, typing: $typing)
+            }
+            plate
+            if desk.last != nil || hasTaskList || hasMenu { links }
+            if confirmingRemoval, let remove { removal(remove) }
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
-        .padding(.bottom, 14)
+        .padding(.bottom, 12)
     }
 
-    /// The member's files, and the rarer actions in a menu.
-    private var links: some View {
-        let ledger = CrewFindings.url(for: member)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 14) {
-                if FileManager.default.fileExists(atPath: ledger.path) {
-                    Button("Ledger") { read(.ledger) }
-                        .help(TeamFormat.homePath(ledger))
-                }
-                Button("Charter") { read(.charter) }
-                    .help(TeamFormat.homePath(member.charterURL))
-                if let notebook = member.notebook {
-                    Button("Notebook") { read(.notebook) }
-                        .help(TeamFormat.homePath(notebook.url))
-                }
-                Spacer(minLength: 0)
-                if note?.hasHistory == true || remove != nil {
-                    Menu {
-                        if note?.hasHistory == true {
-                            Button("See what changed", action: seeChanges)
-                        }
-                        if remove != nil {
-                            Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
-                        }
-                    } label: {
-                        Image(nsImage: Self.moreImage)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("See what changed, let go")
-                    .accessibilityLabel("More")
-                }
-            }
-            .buttonStyle(.plain)
-            .font(BrandFonts.sans(12.5, weight: .semibold))
-            .foregroundStyle(PopoverPalette.brandText)
-            if confirmingRemoval, let remove { removal(remove) }
+    /// The jobs already given, so a second one is not given by mistake.
+    @ViewBuilder
+    private var plate: some View {
+        if let first = desk.plate.first {
+            let more = desk.plate.count - 1
+            (Text("Already planned: ")
+             + Text(TeamFormat.short(first.job.task, 44)).foregroundColor(PopoverPalette.text)
+             + Text(", \(ComingUpCard.when(first.next, now: now, calendar: calendar))")
+             + Text(more > 0 ? ", and \(more) more" : ""))
+                .font(BrandFonts.sans(12))
+                .foregroundStyle(PopoverPalette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2)
         }
+    }
+
+    /// The last report, every task, and the rarer actions in a menu: a quiet line at the foot.
+    private var links: some View {
+        HStack(spacing: 14) {
+            if let last = desk.last {
+                Button(last.failed ? "Why the last run failed" : "Last report") { openLast(last) }
+                    .help("\(TeamFormat.short(last.task, 60)), \(TeamFormat.when(last.finished, now: now, calendar: calendar))")
+            }
+            if hasTaskList {
+                let toFix = note?.findings.filter { $0.status == .kept }.count ?? 0
+                Button(toFix > 0 ? "\(toFix) to fix" : "All tasks") { read(.ledger) }
+                    .help(toFix > 0 ? "What you ruled real, waiting to be fixed" : "Everything \(title) found, and what you ruled")
+            }
+            Spacer(minLength: 0)
+            if hasMenu {
+                Menu {
+                    if note?.hasHistory == true {
+                        Button("See what changed", action: seeChanges)
+                    }
+                    if remove != nil {
+                        Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
+                    }
+                } label: {
+                    Image(nsImage: Self.moreImage)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("See what changed, let go")
+                .accessibilityLabel("More")
+            }
+        }
+        .buttonStyle(.plain)
+        .font(BrandFonts.sans(12, weight: .semibold))
+        .foregroundStyle(PopoverPalette.brandText)
+        .padding(.horizontal, 2)
     }
 
     /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
     private static let moreImage = HorizonGlyphs.templateImage(
         HorizonGlyphs.more, viewBox: 24, size: 16, lineWidth: 1.8, description: "More")
+}
+
+/// Gives a member a job from their row. Closed, it is one quiet line, so an open row is about what
+/// they handed you; clicked, it becomes a small composer: the words, where, when, and send.
+/// Anything past these few choices goes to the calendar's editor, with the words kept.
+struct CrewAssignBox: View {
+    let name: String
+    let agent: String
+    /// The member's own folders; the first is chosen unless the person picks another.
+    let folders: [String]
+    /// The rest of the crew's folders: offered, never chosen for them.
+    var crewFolders: [String] = []
+    let calendar: Calendar
+    /// Puts a scheduled job on the calendar.
+    let give: (CrewJob) -> Void
+    /// Starts a job now, outside the calendar. Nil where nothing can run it.
+    var startNow: ((String, String) -> Void)?
+    let more: (String) -> Void
+    /// True while the composer has the keyboard, so the one-key rulings above stay out of the way.
+    @Binding var typing: Bool
+    @State private var composing = false
+    @State private var task = ""
+    @State private var folder: String?
+    @State private var when: CrewQuickStart = .now
+    /// What the last job given here was, said once it is on the calendar.
+    @State private var given: String?
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+
+    /// `composing` and `task` start it open with words in it; the rows never do, the screenshots do.
+    init(name: String, agent: String, folders: [String], crewFolders: [String] = [], calendar: Calendar,
+         give: @escaping (CrewJob) -> Void, startNow: ((String, String) -> Void)? = nil,
+         more: @escaping (String) -> Void, typing: Binding<Bool>,
+         composing: Bool = false, task: String = "") {
+        self.name = name
+        self.agent = agent
+        self.folders = folders
+        self.crewFolders = crewFolders
+        self.calendar = calendar
+        self.give = give
+        self.startNow = startNow
+        self.more = more
+        self._typing = typing
+        self._composing = State(initialValue: composing)
+        self._task = State(initialValue: task)
+    }
+
+    private var trimmed: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var place: String? { folder ?? folders.first }
+    private var canGive: Bool { !trimmed.isEmpty && place != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if composing { composer } else { opener }
+            if let given {
+                Text("Given to \(name). \(given).")
+                    .font(BrandFonts.sans(12))
+                    .foregroundStyle(PopoverPalette.successText)
+                    .padding(.horizontal, 2)
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: focused) { _, now in typing = now }
+    }
+
+    private var opener: some View {
+        Button(action: start) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(PopoverPalette.brandText)
+                Text("Give \(name) a job")
+                    .font(BrandFonts.sans(13))
+                    .foregroundStyle(hovering ? PopoverPalette.text : PopoverPalette.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .background(LanternPalette.card.opacity(hovering ? 1 : 0.7), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Task", text: $task, prompt: Text("What should \(name) do?"), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(BrandFonts.sans(13))
+                .lineLimit(1...5)
+                .focused($focused)
+                .onExitCommand(perform: cancel)
+                .onChange(of: task) { _, _ in given = nil }
+                .accessibilityLabel("What should \(name) do?")
+            HStack(spacing: 12) {
+                folderMenu
+                whenMenu
+                Spacer(minLength: 0)
+                Button(action: submit) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(canGive ? PopoverPalette.onBrand : PopoverPalette.tertiary)
+                        .frame(width: 24, height: 24)
+                        .background(canGive ? PopoverPalette.brand : PopoverPalette.track, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canGive)
+                // Return stays in the text; sending is a decision, so it takes the arrow or ⌘Return.
+                .keyboardShortcut(.return, modifiers: .command)
+                .help(when == .weekdays ? "Give it to \(name) (\u{2318}Return). Runs Claude Code each weekday, on your plan."
+                                        : "Give it to \(name) (\u{2318}Return). Runs Claude Code once, on your plan.")
+                .accessibilityLabel("Give to \(name)")
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background(LanternPalette.card, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(focused ? PopoverPalette.brand : PopoverPalette.track, lineWidth: focused ? 1.5 : 1))
+    }
+
+    /// "Projects ▾": the member's own folders, then the crew's, then any other in the calendar.
+    /// A member with no folder of their own starts on none, so a job never lands in someone else's project unasked.
+    private var folderMenu: some View {
+        let label = place.map { URL(fileURLWithPath: $0).lastPathComponent }
+        return Menu {
+            if !folders.isEmpty {
+                Section("\(name)\u{2019}s") {
+                    ForEach(folders, id: \.self) { path in
+                        Button(URL(fileURLWithPath: path).lastPathComponent) { folder = path }
+                    }
+                }
+            }
+            if !crewFolders.isEmpty {
+                Section("The crew\u{2019}s") {
+                    ForEach(crewFolders, id: \.self) { path in
+                        Button(URL(fileURLWithPath: path).lastPathComponent) { folder = path }
+                    }
+                }
+            }
+            Divider()
+            Button("Another folder\u{2026}") { more(trimmed) }
+        } label: {
+            menuLabel(label ?? "Choose a folder", glyph: "folder", wanted: label == nil)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(place.map { TeamFormat.homePath(URL(fileURLWithPath: $0)) } ?? "Where \(name) should work")
+        .accessibilityLabel("Folder: \(label ?? "none chosen")")
+    }
+
+    /// "Now ▾", "Tonight ▾", "Every weekday ▾"; another day or time is set in the calendar.
+    private var whenMenu: some View {
+        Menu {
+            ForEach(CrewQuickStart.allCases.filter { $0.isOffered(now: Date(), calendar: calendar) }, id: \.self) { option in
+                Button(option.label) { when = option }
+            }
+            Divider()
+            Button("Another time\u{2026}") { more(trimmed) }
+        } label: {
+            menuLabel(when.label, glyph: "clock")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("When: \(when.label)")
+    }
+
+    private func menuLabel(_ text: String, glyph: String, wanted: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: glyph)
+                .font(.system(size: 10.5, weight: .medium))
+            Text(text)
+                .font(BrandFonts.sans(12, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(PopoverPalette.tertiary)
+        }
+        .foregroundStyle(wanted ? PopoverPalette.brandText : PopoverPalette.secondary)
+        .contentShape(Rectangle())
+    }
+
+    private func start() {
+        given = nil
+        composing = true
+        // The field exists only from this moment, so it is given the keyboard once it is drawn.
+        DispatchQueue.main.async { focused = true }
+    }
+
+    private func cancel() {
+        task = ""
+        focused = false
+        composing = false
+    }
+
+    private func submit() {
+        guard canGive, let place else { return }
+        // Now is not scheduled, so it never goes on the calendar.
+        if when == .now, let startNow {
+            startNow(trimmed, place)
+        } else {
+            give(when.job(agent: agent, task: trimmed, folder: place, now: Date(), calendar: calendar))
+        }
+        given = when.confirmation
+        task = ""
+        when = .now
+        focused = false
+        composing = false
+    }
+}
+
+/// The small + beside a member's role that opens their profile.
+private struct ProfileButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "plus")
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(hovering ? PopoverPalette.onBrand : PopoverPalette.brandText)
+                .frame(width: 15, height: 15)
+                .background(hovering ? PopoverPalette.brand : PopoverPalette.blush, in: Circle())
+                .padding(3)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(-3)
+        .onHover { hovering = $0 }
+    }
 }
 
 extension TeamMemberRow {
@@ -730,8 +1052,8 @@ extension TeamMemberRow {
             Text(item.body)
                 .font(BrandFonts.sans(12.5))
                 .fixedSize(horizontal: false, vertical: true)
-            if warning, let notebook = member.notebook {
-                Button("Open the notebook") { read(.notebook) }
+            if warning, member.notebook != nil {
+                Button("Open the memory") { read(.notebook) }
                     .buttonStyle(.plain).font(BrandFonts.sans(12.5, weight: .semibold)).underline()
             } else if !warning {
                 Button("See what changed") { seeChanges() }
@@ -760,11 +1082,12 @@ extension TeamMemberRow {
         let file = locate(finding)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(pending.count == 1 ? "1 to rule on" : "\(pending.count) to rule on")
-                Spacer(minLength: 8)
-                Text(finding.project)
+                Text("\(TeamFormat.found(finding.date, now: now, calendar: calendar)) \u{00B7} \(finding.project)")
                     .lineLimit(1)
                     .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text("\(decided + 1) of \(decided + pending.count)")
+                    .monospacedDigit()
             }
             .font(BrandFonts.sans(12))
             .foregroundStyle(PopoverPalette.secondary)
@@ -778,10 +1101,10 @@ extension TeamMemberRow {
                 placeLine(finding, file: file)
                 HStack(spacing: 8) {
                     TriageButton(title: "It\u{2019}s real", key: "K", prominent: true) { decide(finding, .kept) }
-                        .keyboardShortcut("k", modifiers: [])
+                        .keyboardShortcut(typing ? nil : KeyboardShortcut("k", modifiers: []))
                         .help("It was real. \(member.displayName) will say so if it comes back.")
                     TriageButton(title: "Not a problem", key: "D", prominent: false) { decide(finding, .dismissed) }
-                        .keyboardShortcut("d", modifiers: [])
+                        .keyboardShortcut(typing ? nil : KeyboardShortcut("d", modifiers: []))
                         .help("\(member.displayName) will not raise it again.")
                     Spacer(minLength: 0)
                     if pending.count > 1 {
@@ -789,7 +1112,7 @@ extension TeamMemberRow {
                             .buttonStyle(.plain)
                             .font(BrandFonts.sans(12.5, weight: .semibold))
                             .foregroundStyle(PopoverPalette.secondary)
-                            .keyboardShortcut("s", modifiers: [])
+                            .keyboardShortcut(typing ? nil : KeyboardShortcut("s", modifiers: []))
                             .help("Later. It comes round again after the rest. (S)")
                     }
                 }
@@ -864,6 +1187,36 @@ nonisolated enum TeamFormat {
 
     static func runs(_ count: Int) -> String { count == 1 ? "1 run" : "\(count) runs" }
 
+    /// Open findings, as the person thinks of them: things to do.
+    static func tasks(_ count: Int) -> String { count == 1 ? "1 task" : "\(count) tasks" }
+
+    static func toReview(_ count: Int) -> String { "\(count) to review" }
+
+    /// A line cut to a length, at a word where it can be: "Check the Mac app for…".
+    static func short(_ text: String, _ limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        guard line.count > limit else { return line }
+        let cut = line.prefix(limit)
+        let word = cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut
+        return word.trimmingCharacters(in: .whitespaces) + "\u{2026}"
+    }
+
+    /// When a finding was raised, from its `yyyy-MM-dd`: "Found today", "Found yesterday", "Found Mon 30 Nov".
+    static func found(_ date: String, now: Date, calendar: Calendar = .current) -> String {
+        let parser = DateFormatter()
+        parser.calendar = calendar
+        parser.timeZone = calendar.timeZone
+        parser.locale = Locale(identifier: "en_GB")
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let day = parser.date(from: date) else { return "Found \(date)" }
+        if calendar.isDate(day, inSameDayAs: now) { return "Found today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) {
+            return "Found yesterday"
+        }
+        parser.dateFormat = "EEE d MMM"
+        return "Found \(parser.string(from: day))"
+    }
+
     /// Whole percent; a share too small to round up still reads as "<1%".
     static func percent(_ fraction: Double) -> String {
         let value = fraction * 100
@@ -893,10 +1246,10 @@ nonisolated enum TeamFormat {
         return formatter.string(from: date)
     }
 
-    /// "36 findings · 1 decision"; nil when nothing is waiting.
+    /// "36 to review · 1 decision"; nil when nothing is waiting.
     static func waiting(findings: Int, decisions: Int) -> String? {
         var parts: [String] = []
-        if findings > 0 { parts.append(findings == 1 ? "1 finding" : "\(findings) findings") }
+        if findings > 0 { parts.append(toReview(findings)) }
         if decisions > 0 { parts.append(decisions == 1 ? "1 decision" : "\(decisions) decisions") }
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
@@ -919,7 +1272,8 @@ nonisolated enum TeamFormat {
 
     /// The file a finding names, looked for in the folders the crew works in and, since a
     /// reviewer names the project by its folder, in their neighbours. Nil when it is not on disk.
-    static func locate(_ finding: CrewFinding, near folders: [String], fileManager: FileManager = .default) -> URL? {
+    static func locate(_ finding: CrewFinding, near folders: [String], remembered: [String: String] = [:],
+                       fileManager: FileManager = .default) -> URL? {
         var path = finding.place
         if let colon = path.lastIndex(of: ":"), !path[path.index(after: colon)...].isEmpty,
            path[path.index(after: colon)...].allSatisfy(\.isNumber) {
@@ -928,9 +1282,11 @@ nonisolated enum TeamFormat {
         guard !path.isEmpty, path != "-", !path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
               !finding.project.isEmpty, !finding.project.contains("/"), finding.project != ".", finding.project != ".." else { return nil }
         var seen = Set<String>()
-        for folder in folders {
+        // A folder the person pointed at for this project comes first, whatever it is called.
+        let places = remembered[finding.project].map { [$0] } ?? []
+        for folder in places + folders {
             let base = URL(fileURLWithPath: folder)
-            let candidate = base.lastPathComponent == finding.project
+            let candidate = places.contains(folder) || base.lastPathComponent == finding.project
                 ? base : base.deletingLastPathComponent().appendingPathComponent(finding.project)
             guard seen.insert(candidate.path).inserted else { continue }
             let file = candidate.appendingPathComponent(path)

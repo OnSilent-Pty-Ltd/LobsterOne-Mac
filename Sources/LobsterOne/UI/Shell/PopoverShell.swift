@@ -367,11 +367,11 @@ struct LauncherCrewTile: View {
 
     private static func what(_ kind: CrewAttention.Kind) -> String {
         switch kind {
-        case .guardMissing: "the notebook rule is gone from the charter"
-        case .charterEdited: "the charter was changed"
-        case .findings: "findings to rule on"
+        case .guardMissing: "the memory rule is gone from the profile"
+        case .charterEdited: "the profile was changed"
+        case .findings: "tasks to rule on"
         case .decisions: "decisions waiting in the digest"
-        case .notebookFull: "the notebook is full"
+        case .notebookFull: "the memory is full"
         }
     }
 }

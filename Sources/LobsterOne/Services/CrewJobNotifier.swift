@@ -71,12 +71,17 @@ enum CrewJobNotifier {
     /// "Wren is done" and "2 findings.", or "Wren did not finish" and why.
     nonisolated static func outcome(_ run: CrewRun, name: String) -> (title: String, detail: String) {
         guard run.state == .done else { return ("\(name) did not finish", run.note ?? "It did not finish.") }
+        let found: String
         switch run.findings {
-        case nil: return ("\(name) is done", "The report is on the calendar.")
-        case 0?: return ("\(name) is done", "Nothing found.")
-        case 1?: return ("\(name) is done", "1 finding.")
-        case let count?: return ("\(name) is done", "\(count) findings.")
+        case nil: found = "The report is on the calendar."
+        case 0?: found = "Nothing found."
+        case 1?: found = "1 finding."
+        case let count?: found = "\(count) findings."
         }
+        // What was fixed comes first: it is the news the person was waiting for.
+        guard let fixed = run.fixed, fixed > 0 else { return ("\(name) is done", found) }
+        let confirmed = fixed == 1 ? "Confirmed 1 fix." : "Confirmed \(fixed) fixes."
+        return ("\(name) is done", run.findings == 0 ? confirmed + " Nothing new found." : "\(confirmed) \(found)")
     }
 
     /// "Review what merged to main. In Robocog---Mac."

@@ -6,6 +6,9 @@ import Foundation
 @MainActor
 final class CrewCalendarMonitor: ObservableObject {
     @Published private(set) var file = CrewCalendarFile()
+    /// Jobs asked for now, from a crew row or a task, newest last. They start at once and are
+    /// kept apart from the calendar, which holds only what is scheduled.
+    @Published private(set) var direct: [CrewDirectRun] = []
     /// Why the last save or run could not be recorded, in a sentence.
     @Published private(set) var problem: String?
 
@@ -35,6 +38,12 @@ final class CrewCalendarMonitor: ObservableObject {
     /// Reads the calendar and starts looking at the clock twice a minute.
     func start() {
         file = store.load()
+        direct = store.loadDirect()
+        for index in direct.indices where direct[index].state == .running {
+            direct[index].state = .failed
+            direct[index].note = "LobsterOne quit while it was running."
+        }
+        store.saveDirect(direct)
         // A run cut short by the app quitting would otherwise show as running for ever.
         for index in file.runs.indices where file.runs[index].state == .running {
             file.runs[index].state = .failed
@@ -134,10 +143,36 @@ final class CrewCalendarMonitor: ObservableObject {
         record(CrewRun(job: job.id, due: due, state: .running, started: now()))
         let outcome = await runJob(job)
         let finished = CrewRun(job: job.id, due: due, state: outcome.state, started: file.runs.first { $0.id == key }?.started,
-                               finished: now(), findings: outcome.findings, note: outcome.note)
+                               finished: now(), findings: outcome.findings, note: outcome.note, fixed: outcome.fixed)
         if !outcome.report.isEmpty { store.saveReport(outcome.report, for: finished) }
         record(finished)
     }
+
+    /// Starts a job now, outside the calendar: one run, after any job already running, so two
+    /// never draw on the plan at once. Says when it is done like a scheduled job does.
+    func runNow(agent: String, task: String, folder: String) {
+        let job = CrewJob(agent: agent, task: task, folder: folder, repeats: .once, first: now())
+        let record = CrewDirectRun(id: job.id, agent: agent, task: task, folder: folder, started: now(), state: .running)
+        direct.append(record)
+        store.saveDirect(direct)
+        let earlier = selfStarted
+        selfStarted = Task { [weak self] in
+            await earlier?.value
+            guard let self else { return }
+            let outcome = await self.runJob(job)
+            guard let index = self.direct.firstIndex(where: { $0.id == record.id }) else { return }
+            self.direct[index].state = outcome.state
+            self.direct[index].finished = self.now()
+            self.direct[index].findings = outcome.findings
+            self.direct[index].fixed = outcome.fixed
+            self.direct[index].note = outcome.note
+            if !outcome.report.isEmpty { self.store.saveReport(outcome.report, direct: record.id) }
+            self.store.saveDirect(self.direct)
+            self.onFinished?(job, self.direct[index].run)
+        }
+    }
+
+    func report(direct id: UUID) -> String? { store.report(direct: id) }
 
     /// The occurrence a notification named, if the job still exists.
     func run(key: String) async {

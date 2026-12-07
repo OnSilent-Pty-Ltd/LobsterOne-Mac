@@ -233,7 +233,7 @@ struct CrewKeeperTests {
         try writeNotebook("release-reviewer", lines: 185)
         let full = keeper.check(crew, now: day(13))
         #expect(full.attention.map(\.kind) == [.notebookFull])
-        #expect(full.attention.first?.title == "Bram's notebook is nearly full")
+        #expect(full.attention.first?.title == "Bram's memory is nearly full")
     }
 
     @Test func lookingClearsUnseenAndMovesTheBaseline() throws {
@@ -390,7 +390,7 @@ struct CrewWatcherTests {
         await monitor.checkCrew()
         await monitor.checkCrew()
         #expect(announced.count == 1)
-        #expect(announced.first?.first?.title == "Bram's charter was edited")
+        #expect(announced.first?.first?.title == "Bram's profile was edited")
         #expect(monitor.unnoticed.count == 1)
 
         monitor.markNoticed()

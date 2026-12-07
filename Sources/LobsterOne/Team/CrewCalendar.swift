@@ -142,6 +142,8 @@ nonisolated struct CrewRun: Identifiable, Codable, Equatable, Sendable {
     var findings: Int?
     /// Why it failed, in a sentence.
     var note: String?
+    /// Kept findings the member marked fixed during the run; nil when none were.
+    var fixed: Int?
 
     var id: String { Self.key(job: job, due: due) }
 
@@ -244,6 +246,25 @@ nonisolated enum CrewCalendar {
     }
 }
 
+/// A job asked for now, from a crew row or a task, and what came of it. Not on the calendar.
+nonisolated struct CrewDirectRun: Identifiable, Codable, Equatable, Sendable {
+    var id: UUID
+    var agent: String
+    var task: String
+    var folder: String
+    var started: Date
+    var finished: Date?
+    var state: CrewRun.State
+    var findings: Int?
+    var fixed: Int?
+    var note: String?
+
+    /// The same as a scheduled run, for the notification that says how it went.
+    var run: CrewRun {
+        CrewRun(job: id, due: started, state: state, started: started, finished: finished, findings: findings, note: note, fixed: fixed)
+    }
+}
+
 /// Reads and writes the calendar file, and keeps each run's report.
 nonisolated struct CrewCalendarStore: Sendable {
     let directory: URL
@@ -276,6 +297,36 @@ nonisolated struct CrewCalendarStore: Sendable {
         try encoder.encode(trimmed).write(to: fileURL, options: .atomic)
     }
 
+    private var directURL: URL { directory.appendingPathComponent("direct.json") }
+
+    /// Runs asked for now, outside the calendar. Only the latest are kept.
+    func loadDirect() -> [CrewDirectRun] {
+        guard let data = try? Data(contentsOf: directURL) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return (try? decoder.decode([CrewDirectRun].self, from: data)) ?? []
+    }
+
+    func saveDirect(_ runs: [CrewDirectRun]) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? encoder.encode(Array(runs.suffix(200))).write(to: directURL, options: .atomic)
+    }
+
+    private func reportURL(direct id: UUID) -> URL {
+        directory.appendingPathComponent("Reports").appendingPathComponent("now-\(id.uuidString).md")
+    }
+
+    func saveReport(_ text: String, direct id: UUID) {
+        let url = reportURL(direct: id)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    func report(direct id: UUID) -> String? { try? String(contentsOf: reportURL(direct: id), encoding: .utf8) }
+
     func saveReport(_ text: String, for run: CrewRun) {
         let url = reportURL(for: run)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -295,6 +346,7 @@ nonisolated struct CrewJobRunner: Sendable {
         var findings: Int?
         var note: String?
         var report: String
+        var fixed: Int?
     }
 
     var homeDirectory = FileManager.default.homeDirectoryForCurrentUser
@@ -332,8 +384,10 @@ nonisolated struct CrewJobRunner: Sendable {
                 continue
             }
             do {
+                let kept = before?.filter { $0.status == .kept && $0.project == name }.count ?? 0
+                let prompt = kept > 0 ? job.task + "\n\n" + CrewFindings.recheckRule(project: name, count: kept) : job.task
                 let report = try await CrewDigestWriter.run(claudePath: claudePath, arguments: Self.arguments(agent: job.agent),
-                                                            prompt: job.task, directory: URL(fileURLWithPath: folder),
+                                                            prompt: prompt, directory: URL(fileURLWithPath: folder),
                                                             timeout: timeout)
                 reports.append(folders.count > 1 ? "## \(name)\n\n\(report.trimmingCharacters(in: .whitespacesAndNewlines))" : report)
             } catch {
@@ -342,15 +396,26 @@ nonisolated struct CrewJobRunner: Sendable {
         }
         let after = before == nil ? nil : ledger(job.agent)
         let findings = before.map { earlier in max(0, (after ?? earlier).count - earlier.count) }
+        var fixed: Int?
+        if let before, let after {
+            let count = CrewFindings.fixed(before: before, after: after).count
+            if count > 0 { fixed = count }
+            let kept = before.filter { $0.status == .kept }.count
+            await DebugLog.shared.log("Crew run \(job.agent): \(before.count) findings before, \(after.count) after, \(kept) kept before, "
+                                + "\(after.filter { $0.status == .fixed }.count) fixed after, \(count) newly fixed")
+        } else {
+            await DebugLog.shared.log("Crew run \(job.agent): no ledger read (before \(before == nil ? "missing" : "read"), after \(after == nil ? "missing" : "read"))")
+        }
         if let before, let after {
             let scheduled = CrewScheduledFindings(supportDirectory: supportDirectory ?? CrewInstaller(homeDirectory: homeDirectory).supportDirectory)
             scheduled.record(Set(after.map(\.id)).subtracting(before.map(\.id)), for: job.agent, ledger: after)
         }
         let report = reports.joined(separator: "\n\n")
         guard failures.isEmpty else {
-            return Outcome(state: .failed, findings: reports.isEmpty ? nil : findings, note: failures.joined(separator: " "), report: report)
+            return Outcome(state: .failed, findings: reports.isEmpty ? nil : findings, note: failures.joined(separator: " "), report: report,
+                           fixed: fixed)
         }
-        return Outcome(state: .done, findings: findings, report: report)
+        return Outcome(state: .done, findings: findings, report: report, fixed: fixed)
     }
 
     /// The findings in the member's ledger; nil when the member keeps none.

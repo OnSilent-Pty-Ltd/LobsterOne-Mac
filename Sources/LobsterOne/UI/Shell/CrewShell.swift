@@ -2,11 +2,16 @@ import SwiftUI
 
 /// Crew's pages in the app window. `changes` is what a crew member changed in their charter,
 /// opened from the menu bar or from Agents; it has no row of its own in the sidebar. Nor has `file`,
-/// a member's ledger, charter or notebook, read in place.
+/// a member's ledger, charter or notebook, read in place. `assign` is a new job for one member,
+/// with the words typed on their row; `run` is one time a job was due. Both open the calendar.
 enum CrewPage: Hashable {
     case overview, calendar, digest, hire
     case changes(String)
     case file(String, CrewFileKind)
+    case assign(String, String)
+    case run(UUID, Date)
+    /// The report of a job asked for now, outside the calendar: the member, the run.
+    case report(String, UUID)
 }
 
 struct CrewSidebarPages: View {
@@ -41,6 +46,22 @@ struct CrewView: View {
                 .onAppear { opening = nil }
                 // New jobs need the crew; read it here too, in case Calendar is the first Crew page opened.
                 .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
+        case .assign(let agent, let task):
+            CrewCalendarView(calendar: calendar, team: team, mode: .editor(editing: nil), preset: (agent, task),
+                             close: { page = .overview })
+                .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
+        case .run(let job, let due):
+            CrewCalendarView(calendar: calendar, team: team, mode: .week, pick: .init(job: job, due: due),
+                             close: { page = .overview })
+        case .report(let agent, let id):
+            let run = calendar.direct.first { $0.id == id }
+            let who = team.snapshot?.members.first { $0.name == agent }?.displayName ?? TeamScanner.title(agent)
+            CrewReportSheet(report: .init(
+                id: id.uuidString, title: "\(who)\u{2019}s report",
+                subtitle: [run.map { TeamFormat.short($0.task, 80) }, run.map { URL(fileURLWithPath: $0.folder).lastPathComponent },
+                           run.flatMap { $0.finished }.map { TeamFormat.when($0, now: Date()) }].compactMap { $0 }.joined(separator: " \u{00B7} "),
+                text: calendar.report(direct: id) ?? run?.note ?? "There is no report for this run."),
+                close: { page = .overview })
         case .digest:
             CrewDigestView(monitor: team, close: { page = .overview })
                 // Whom the digest covers is read against the crew, so read it here too.
@@ -60,7 +81,12 @@ struct CrewView: View {
             let member = team.snapshot?.members.first { $0.name == name }
             CrewFileView(team: team, member: member, name: member?.displayName ?? TeamScanner.title(name),
                          face: member?.persona?.face, kind: kind, folders: calendar.file.jobs.flatMap(\.folders),
-                         open: { page = .file(name, $0) }, close: { page = .overview })
+                         open: { page = .file(name, $0) }, close: { page = .overview },
+                         recheck: { folder in
+                             let project = URL(fileURLWithPath: folder).lastPathComponent
+                             calendar.runNow(agent: name, task: "Look again at what you raised in \(project) that I marked [kept], and mark what is fixed.",
+                                             folder: folder)
+                         })
                 .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         }
     }
