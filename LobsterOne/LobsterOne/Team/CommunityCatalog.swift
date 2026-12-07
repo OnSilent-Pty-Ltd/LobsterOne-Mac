@@ -55,6 +55,11 @@ nonisolated struct CommunityCatalogFile: Decodable, Equatable, Sendable {
     let catalogVersion: Int
     let publishedAt: String
     var members: [CommunityMember]
+    /// When the signed manifest says it was published. The backend signs again daily with the same
+    /// version, so this, not the catalog's own `publishedAt`, says whether it is fresh.
+    var signedAt: Date?
+
+    private enum CodingKeys: String, CodingKey { case format, catalogVersion, publishedAt, members }
 }
 
 /// One agent in the library, as the catalog describes it.
@@ -122,6 +127,7 @@ nonisolated enum CommunityVerifier {
         case versionMismatch
         case rollback(seen: Int, got: Int)
         case badFace(String)
+        case stale(String)
 
         var description: String {
             switch self {
@@ -134,8 +140,23 @@ nonisolated enum CommunityVerifier {
             case .versionMismatch: "the catalog's version is not the signed version"
             case .rollback(let seen, let got): "catalog version \(got) is older than version \(seen), seen before"
             case .badFace(let id): "the face for \(id) does not match its hash"
+            case .stale(let date): "the catalog was signed at \(date), outside the 7 days it is good for"
             }
         }
+    }
+
+    /// A signed catalog is good for 7 days, and may be up to an hour ahead of this Mac's clock.
+    static let maxAge: TimeInterval = 7 * 24 * 3600
+    static let maxAhead: TimeInterval = 3600
+
+    static func isFresh(_ signedAt: Date, now: Date) -> Bool {
+        signedAt >= now.addingTimeInterval(-maxAge) && signedAt <= now.addingTimeInterval(maxAhead)
+    }
+
+    static func date(_ text: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 
     /// True where ML-DSA-65 is checked as well as ECDSA.
@@ -145,9 +166,11 @@ nonisolated enum CommunityVerifier {
     }
 
     /// The catalog, once both signatures (ECDSA everywhere, ML-DSA-65 on macOS 26 and later), the
-    /// hash and the version all check out. Members are then tidied by `admitted`.
+    /// hash, the version and, when `now` is given, the freshness all check out. Members are then
+    /// tidied by `admitted`. Without `now` a stale catalog still verifies, with `signedAt` set, so
+    /// the caller can tell stale from forged.
     static func verify(signatures signatureBytes: Data, catalog catalogBytes: Data, keys: CommunityKeys,
-                       highestSeen: Int?) throws -> CommunityCatalogFile {
+                       highestSeen: Int?, now: Date? = Date()) throws -> CommunityCatalogFile {
         guard let ecdsaKey = keys.ecdsa, let mldsaKey = keys.mldsa else { throw Failure.keysNotPinned }
         guard signatureBytes.count <= maxSignatureFile else { throw Failure.tooLarge("the signatures file") }
         guard catalogBytes.count <= maxCatalog else { throw Failure.tooLarge("the catalog") }
@@ -174,6 +197,7 @@ nonisolated enum CommunityVerifier {
             throw Failure.malformed("the manifest")
         }
         guard hex(SHA512.hash(data: catalogBytes)) == signed.catalogSha512.lowercased() else { throw Failure.hashMismatch }
+        guard let signedAt = date(signed.publishedAt) else { throw Failure.malformed("the manifest's date") }
         if let highestSeen, signed.catalogVersion < highestSeen {
             throw Failure.rollback(seen: highestSeen, got: signed.catalogVersion)
         }
@@ -181,7 +205,11 @@ nonisolated enum CommunityVerifier {
             throw Failure.malformed("the catalog")
         }
         guard catalog.catalogVersion == signed.catalogVersion else { throw Failure.versionMismatch }
-        return admitted(catalog)
+        // An equal version signed again later is fine: only a lower version is a rollback.
+        if let now, !isFresh(signedAt, now: now) { throw Failure.stale(signed.publishedAt) }
+        var out = admitted(catalog)
+        out.signedAt = signedAt
+        return out
     }
 
     /// Throws unless the face is the one the catalog names.
@@ -199,7 +227,11 @@ nonisolated enum CommunityVerifier {
         out.members = catalog.members.compactMap { member in
             var member = member
             member.tools = CommunityRules.allowedTools.filter(member.tools.contains)
+            let texts = [member.name, member.title, member.townJob, member.pronoun, member.quote, member.does, member.works,
+                         member.touches, member.firstJob, member.instructions, member.credit ?? ""]
             let ok = CommunityRules.isPlainID(member.id)
+                && CommunityRules.isLatinName(member.name)
+                && !texts.contains(where: CommunityRules.hasInvisibles)
                 && !CommunityRules.reservedSlugs.contains(member.id)
                 && !CommunityRules.reservedSlugs.contains(CrewRole.slug(member.name))
                 && !CrewRole.oneLine(member.name).isEmpty
@@ -246,11 +278,12 @@ nonisolated struct CommunityStore: Sendable {
         return (try? JSONDecoder().decode(State.self, from: data))?.highestVersion
     }
 
-    /// The stored catalog, verified again with today's keys.
+    /// The stored catalog, verified again with today's keys. Freshness is the caller's to judge,
+    /// from `signedAt`: a stale catalog is still the last one verified.
     func loadVerified(keys: CommunityKeys) -> CommunityCatalogFile? {
         guard let signatures = try? Data(contentsOf: signaturesURL), let catalog = try? Data(contentsOf: catalogURL) else { return nil }
         do {
-            return try CommunityVerifier.verify(signatures: signatures, catalog: catalog, keys: keys, highestSeen: highestVersion())
+            return try CommunityVerifier.verify(signatures: signatures, catalog: catalog, keys: keys, highestSeen: highestVersion(), now: nil)
         } catch {
             NSLog("LobsterOne community: the stored catalog was not used: %@", String(describing: error))
             return nil
@@ -295,26 +328,49 @@ nonisolated enum CommunityFetch {
         var description: String { "HTTP \(status) for \(url.lastPathComponent)" }
     }
 
+    /// Streams the body, so an oversized one is refused by its declared length or stopped as soon
+    /// as it passes the limit, never held whole.
     static let live: Get = { url, limit in
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue(AppVersion.userAgent, forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200...299).contains(status) else { throw HTTPFailure(status: status, url: url) }
-        guard data.count <= limit else { throw CommunityVerifier.Failure.tooLarge(url.lastPathComponent) }
+        guard (200...299).contains(status) else {
+            bytes.task.cancel()
+            throw HTTPFailure(status: status, url: url)
+        }
+        do {
+            return try await read(bytes, expectedLength: response.expectedContentLength, limit: limit, name: url.lastPathComponent)
+        } catch {
+            bytes.task.cancel()
+            throw error
+        }
+    }
+
+    /// Collects a byte stream up to `limit`. A declared length over the limit is refused before
+    /// anything is read; otherwise reading stops at the first byte past it.
+    static func read<Bytes: AsyncSequence>(_ bytes: Bytes, expectedLength: Int64, limit: Int, name: String) async throws -> Data
+    where Bytes.Element == UInt8 {
+        if expectedLength > Int64(limit) { throw CommunityVerifier.Failure.tooLarge(name) }
+        var data = Data()
+        data.reserveCapacity(min(limit, max(0, Int(expectedLength))))
+        for try await byte in bytes {
+            guard data.count < limit else { throw CommunityVerifier.Failure.tooLarge(name) }
+            data.append(byte)
+        }
         return data
     }
 
     /// Fetches, verifies and stores a new catalog, faces included. Any failure throws and leaves
     /// what was stored before exactly as it was.
     static func update(store: CommunityStore, keys: CommunityKeys, base: URL = Constants.communityCatalogBase,
-                       get: Get = live) async throws -> CommunityCatalogFile {
+                       now: Date = Date(), get: Get = live) async throws -> CommunityCatalogFile {
         // Without real keys nothing could verify, so nothing is fetched.
         guard keys.arePinned else { throw CommunityVerifier.Failure.keysNotPinned }
         let signatures = try await get(base.appendingPathComponent("community.sig.json"), CommunityVerifier.maxSignatureFile)
         let catalog = try await get(base.appendingPathComponent("community.json"), CommunityVerifier.maxCatalog)
         let verified = try CommunityVerifier.verify(signatures: signatures, catalog: catalog, keys: keys,
-                                                    highestSeen: store.highestVersion())
+                                                    highestSeen: store.highestVersion(), now: now)
         var faces: [String: Data] = [:]
         for member in verified.members {
             if store.verifiedFace(for: member) != nil { continue }
@@ -349,8 +405,10 @@ nonisolated final class CommunityFaces: @unchecked Sendable {
 final class CommunityCatalog: ObservableObject {
     static let shared = CommunityCatalog()
 
-    /// Nil until a catalog has verified, here or on an earlier run.
-    @Published private(set) var catalog: CommunityCatalogFile?
+    /// The last verified catalog, fresh or not. Shown only through `catalog`.
+    @Published private var held: CommunityCatalogFile?
+    /// Set when the newest catalog the CDN serves verified but is stale.
+    @Published private var servedStale = false
     private let store: CommunityStore
     private let keys: CommunityKeys
     private let get: CommunityFetch.Get
@@ -362,6 +420,17 @@ final class CommunityCatalog: ObservableObject {
         self.keys = keys
         self.get = get
         if keys.arePinned { show(store.loadVerified(keys: keys)) }
+    }
+
+    /// The verified catalog while it is fresh; nil before one verifies and while it is stale.
+    var catalog: CommunityCatalogFile? { isStale ? nil : held }
+
+    /// True when the library can't be vouched for right now: the catalog is past its 7 days or
+    /// ahead of the clock. Hire then shows no one, and hired members are left as they are.
+    var isStale: Bool {
+        if servedStale { return true }
+        guard let held else { return false }
+        return held.signedAt.map { !CommunityVerifier.isFresh($0, now: Date()) } ?? true
     }
 
     var members: [CommunityMember] { catalog?.members ?? [] }
@@ -377,14 +446,16 @@ final class CommunityCatalog: ObservableObject {
         let store = store, keys = keys, get = get
         do {
             let verified = try await Task.detached { try await CommunityFetch.update(store: store, keys: keys, get: get) }.value
+            servedStale = false
             show(verified)
         } catch {
+            if case CommunityVerifier.Failure.stale = error { servedStale = true }
             NSLog("LobsterOne community: kept the last verified catalog: %@", String(describing: error))
         }
     }
 
     private func show(_ verified: CommunityCatalogFile?) {
-        catalog = verified
+        held = verified
         var faces: [String: URL] = [:]
         for member in verified?.members ?? [] {
             if let url = store.verifiedFace(for: member) { faces[member.id] = url }

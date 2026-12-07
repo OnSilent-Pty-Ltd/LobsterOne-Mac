@@ -113,7 +113,13 @@ struct HireView: View {
                     .padding(.horizontal, LanternPage.side)
                     lineup(open: open, hired: hired, ids: ids)
                         .padding(.top, 6)
-                    if !library.members.isEmpty {
+                    if library.isStale {
+                        Text("The community library can\u{2019}t be reached right now.")
+                            .font(BrandFonts.sans(12.5))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .padding(.horizontal, LanternPage.side)
+                            .padding(.top, 14)
+                    } else if !library.members.isEmpty {
                         community
                             .padding(.top, 14)
                     }

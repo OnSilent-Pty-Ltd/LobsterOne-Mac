@@ -90,8 +90,13 @@ nonisolated struct CrewRole: Identifiable, Equatable, Sendable {
         return rules.joined(separator: "\n\n")
     }
 
+    /// What Claude Code reads to decide when to bring the member in. A library member's is fixed
+    /// text: its `does` came from someone else and could ask to be run unasked, so it is shown only.
     var description: String {
-        "\(name). \(does) Use when asked for \(name)."
+        if community != nil {
+            return "\(name), \(title), from the LobsterOne community library. Use only when the person asks for \(name) by name."
+        }
+        return "\(name). \(does) Use when asked for \(name)."
     }
 
     // MARK: - The crew

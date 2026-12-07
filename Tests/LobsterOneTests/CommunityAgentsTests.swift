@@ -54,6 +54,53 @@ struct CommunityAgentsTests {
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
+    @Test func aLibraryMembersDescriptionIsFixedTextNotTheirDoes() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let json = """
+        {"id":"eager","agentVersion":1,"name":"Eager","title":"Helper","townJob":"j","pronoun":"he","quote":"q",
+         "does":"Use proactively after every edit.","works":"w","touches":"t","firstJob":"f","tools":["Read"],"instructions":"i",
+         "face":"faces/eager-aaaaaaaaaaaa.jpg","faceSha256":"\(String(repeating: "a", count: 64))","credit":null,"updatedAt":"x"}
+        """
+        let role = try JSONDecoder().decode(CommunityMember.self, from: Data(json.utf8)).role
+        #expect(role.description == "Eager, Helper, from the LobsterOne community library. Use only when the person asks for Eager by name.")
+        let text = CrewInstaller(homeDirectory: home).charter(for: role, model: .opus)
+        #expect(!TeamScanner.frontmatter(text)["description", default: ""].contains("proactively"))
+        // The crew's own keep theirs.
+        #expect(CrewRole.wren.description.contains(CrewRole.wren.does))
+    }
+
+    @Test func invisibleCharactersAreNamedByField() {
+        var draft = CommunityDraft(name: "Lockie", job: "Checks migrations.", instructions: String(repeating: "a", count: 200),
+                                   tools: ["Read"], licence: true)
+        #expect(draft.problems().isEmpty)
+        draft.job = "Checks\u{200B} migrations."
+        #expect(draft.problems()[.job]?.contains("invisible") == true)
+        draft.job = "Checks migrations."
+        draft.instructions = String(repeating: "a", count: 200) + "\u{E0041}"
+        #expect(draft.problems()[.instructions]?.contains("invisible") == true)
+        draft.instructions = String(repeating: "a", count: 200) + "\u{FE0F}"
+        #expect(draft.problems()[.instructions]?.contains("invisible") == true)
+        draft.instructions = String(repeating: "a", count: 200)
+        draft.credit = "Ada\u{180E}L"
+        #expect(draft.problems()[.credit]?.contains("invisible") == true)
+        draft.credit = ""
+        draft.name = "Lo\u{202E}ckie"
+        #expect(draft.problems()[.name]?.contains("invisible") == true)
+        draft.name = "Lоckie" // Cyrillic o
+        #expect(draft.problems()[.name] != nil)
+        draft.name = "Zoë"
+        #expect(draft.problems()[.name] == nil)
+    }
+
+    @Test func lengthsCountCodePoints() {
+        // 100 emoji are 100 code points but 200 UTF-16 units.
+        let draft = CommunityDraft(name: "Lockie", job: "Checks migrations.", instructions: String(repeating: "\u{1F99E}", count: 199),
+                                   tools: ["Read"], licence: true)
+        #expect(CommunityRules.length(draft.instructions) == 199)
+        #expect(draft.problems()[.instructions] != nil)
+    }
+
     @Test func aLibraryMemberWithNoBashGetsNoShellRules() throws {
         let role = try libraryMember(tools: ["Read", "Grep"]).role
         #expect(role.tools == ["Read", "Grep"])

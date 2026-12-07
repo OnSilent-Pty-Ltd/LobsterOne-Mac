@@ -49,10 +49,11 @@ private struct Signer {
         """.utf8)
     }
 
-    static func manifest(version: Int, catalog: Data, padding: Int = 0) -> Data {
+    static func manifest(version: Int, catalog: Data, padding: Int = 0, publishedAt: Date = Date()) -> Data {
         let hash = CommunityVerifier.hex(SHA512.hash(data: catalog))
         let pad = padding > 0 ? ",\"pad\":\"\(String(repeating: "x", count: padding))\"" : ""
-        return Data("{\"format\":1,\"catalogVersion\":\(version),\"catalogSha512\":\"\(hash)\",\"publishedAt\":\"2026-12-08T10:00:00Z\"\(pad)}".utf8)
+        let date = ISO8601DateFormatter().string(from: publishedAt)
+        return Data("{\"format\":1,\"catalogVersion\":\(version),\"catalogSha512\":\"\(hash)\",\"publishedAt\":\"\(date)\"\(pad)}".utf8)
     }
 
     /// The signatures file. Each half can be dropped, or signed over other bytes.
@@ -70,9 +71,9 @@ private struct Signer {
         return try JSONSerialization.data(withJSONObject: object)
     }
 
-    func signedPair(version: Int, members: Int = 1) throws -> (signatures: Data, catalog: Data) {
+    func signedPair(version: Int, members: Int = 1, publishedAt: Date = Date()) throws -> (signatures: Data, catalog: Data) {
         let catalog = Self.catalog(version: version, members: members)
-        return (try signatures(Self.manifest(version: version, catalog: catalog)), catalog)
+        return (try signatures(Self.manifest(version: version, catalog: catalog, publishedAt: publishedAt)), catalog)
     }
 }
 
@@ -264,6 +265,103 @@ struct CommunityCatalogTests {
         // And with other keys, nothing stored verifies either.
         try pair.catalog.write(to: store.catalogURL)
         #expect(store.loadVerified(keys: try Signer().keys) == nil)
+    }
+
+    // MARK: Freshness
+
+    @Test func aStaleCatalogIsRefused() throws {
+        let signer = try Signer()
+        let now = Date()
+        let pair = try signer.signedPair(version: 7, publishedAt: now.addingTimeInterval(-8 * 86_400))
+        #expect {
+            _ = try CommunityVerifier.verify(signatures: pair.signatures, catalog: pair.catalog, keys: signer.keys, highestSeen: nil, now: now)
+        } throws: { error in
+            if case CommunityVerifier.Failure.stale = error { return true } else { return false }
+        }
+        // Six days old is still good.
+        let fresh = try signer.signedPair(version: 7, publishedAt: now.addingTimeInterval(-6 * 86_400))
+        _ = try CommunityVerifier.verify(signatures: fresh.signatures, catalog: fresh.catalog, keys: signer.keys, highestSeen: nil, now: now)
+        // Read back from disk without a clock, it still verifies and carries its date for the caller.
+        let stored = try CommunityVerifier.verify(signatures: pair.signatures, catalog: pair.catalog, keys: signer.keys, highestSeen: nil, now: nil)
+        #expect(stored.signedAt.map { CommunityVerifier.isFresh($0, now: now) } == false)
+    }
+
+    @Test func aCatalogFromTheFutureIsRefused() throws {
+        let signer = try Signer()
+        let now = Date()
+        let pair = try signer.signedPair(version: 7, publishedAt: now.addingTimeInterval(2 * 3600))
+        #expect {
+            _ = try CommunityVerifier.verify(signatures: pair.signatures, catalog: pair.catalog, keys: signer.keys, highestSeen: nil, now: now)
+        } throws: { error in
+            if case CommunityVerifier.Failure.stale = error { return true } else { return false }
+        }
+        let nearlyNow = try signer.signedPair(version: 7, publishedAt: now.addingTimeInterval(30 * 60))
+        _ = try CommunityVerifier.verify(signatures: nearlyNow.signatures, catalog: nearlyNow.catalog, keys: signer.keys, highestSeen: nil, now: now)
+    }
+
+    @Test func theSameVersionSignedAgainLaterIsAccepted() async throws {
+        let signer = try Signer()
+        let store = try tempStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let now = Date()
+        let catalog = Signer.catalog(version: 7)
+        let faceName = "migration-checker-\(Signer.faceHash.prefix(12)).jpg"
+        let first = try signer.signatures(Signer.manifest(version: 7, catalog: catalog, publishedAt: now.addingTimeInterval(-2 * 86_400)))
+        _ = try await CommunityFetch.update(store: store, keys: signer.keys, now: now,
+                                            get: server(["community.sig.json": first, "community.json": catalog, faceName: Signer.face]))
+        let resigned = try signer.signatures(Signer.manifest(version: 7, catalog: catalog, publishedAt: now.addingTimeInterval(-60)))
+        let again = try await CommunityFetch.update(store: store, keys: signer.keys, now: now,
+                                                    get: server(["community.sig.json": resigned, "community.json": catalog, faceName: Signer.face]))
+        #expect(again.catalogVersion == 7)
+        #expect(store.highestVersion() == 7)
+        #expect(store.loadVerified(keys: signer.keys)?.signedAt.map { abs($0.timeIntervalSince(now.addingTimeInterval(-60))) < 1 } == true)
+    }
+
+    // MARK: Downloads
+
+    @Test func anOversizedBodyIsRefused() async throws {
+        let body = AsyncStream<UInt8> { continuation in
+            for _ in 0..<1000 { continuation.yield(1) }
+            continuation.finish()
+        }
+        // Declared too large: refused before reading.
+        await #expect(throws: CommunityVerifier.Failure.tooLarge("community.json")) {
+            _ = try await CommunityFetch.read(body, expectedLength: 1000, limit: 100, name: "community.json")
+        }
+        // Length unknown: stopped as soon as it passes the limit.
+        let endless = AsyncStream<UInt8> { continuation in
+            for _ in 0..<1000 { continuation.yield(1) }
+            continuation.finish()
+        }
+        await #expect(throws: CommunityVerifier.Failure.tooLarge("community.json")) {
+            _ = try await CommunityFetch.read(endless, expectedLength: -1, limit: 100, name: "community.json")
+        }
+        let small = AsyncStream<UInt8> { continuation in
+            for _ in 0..<100 { continuation.yield(1) }
+            continuation.finish()
+        }
+        #expect(try await CommunityFetch.read(small, expectedLength: -1, limit: 100, name: "x").count == 100)
+    }
+
+    // MARK: Members
+
+    @Test func lookAlikeNamesAndInvisibleTextAreLeftOut() throws {
+        let hash = String(repeating: "a", count: 64)
+        func member(_ id: String, name: String = "Greta", quote: String = "q") -> String {
+            """
+            {"id":"\(id)","agentVersion":1,"name":"\(name)","title":"t","townJob":"j","pronoun":"she","quote":"\(quote)","does":"d",
+             "works":"w","touches":"t","firstJob":"f","tools":["Read"],"instructions":"i",
+             "face":"faces/\(id)-\(hash.prefix(12)).jpg","faceSha256":"\(hash)","credit":null,"updatedAt":"x"}
+            """
+        }
+        // Cyrillic "Wrеn" with a Cyrillic e; a zero-width joiner in a name; a bidi override in a quote.
+        let json = """
+        {"format":1,"catalogVersion":1,"publishedAt":"x","members":[
+        \(member("fine", name: "Zoë O'Neil-Smith")),\(member("cyrillic", name: "Wr\u{0435}n")),
+        \(member("zwj", name: "Gre\u{200D}ta")),\(member("bidi", quote: "abc\u{202E}def"))]}
+        """
+        let catalog = try JSONDecoder().decode(CommunityCatalogFile.self, from: Data(json.utf8))
+        #expect(CommunityVerifier.admitted(catalog).members.map(\.id) == ["fine"])
     }
 
     @Test func membersTheAppCannotUseAreLeftOut() throws {

@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 /// The library's rules, mirrored from the API so the sheet can say what is wrong before anything
-/// is sent. Lengths are counted in UTF-16 units, as the API's JavaScript counts them.
+/// is sent. Lengths are counted in Unicode code points, as the API counts them.
 nonisolated enum CommunityRules {
     /// The only tools a library agent may have, whatever a file or the catalog says.
     static let allowedTools = ["Read", "Grep", "Glob", "Bash"]
@@ -36,7 +36,28 @@ nonisolated enum CommunityRules {
         }))
     }
 
-    static func length(_ text: String) -> Int { text.utf16.count }
+    static func length(_ text: String) -> Int { text.unicodeScalars.count }
+
+    /// Names in Latin script only, as the API: `^[\p{Script=Latin}0-9 '.-]+$`. Keeps look-alikes
+    /// from other scripts out of the library.
+    private static let latinName = try! NSRegularExpression(pattern: "^[\\p{Script=Latin}0-9 '.-]+$")
+
+    static func isLatinName(_ name: String) -> Bool {
+        latinName.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+    }
+
+    /// Characters that show nothing: format characters (zero-width, bidi, the tag block), variation
+    /// selectors and U+180E. The API refuses them in every text field.
+    static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return scalar.properties.generalCategory == .format
+            || (0xE0000...0xE007F).contains(value)
+            || (0xFE00...0xFE0F).contains(value)
+            || (0xE0100...0xE01EF).contains(value)
+            || value == 0x180E
+    }
+
+    static func hasInvisibles(_ text: String) -> Bool { text.unicodeScalars.contains(where: isInvisible) }
 }
 
 // MARK: - Submitting
@@ -114,8 +135,8 @@ nonisolated struct CommunityDraft: Equatable, Sendable {
         let nameLength = CommunityRules.length(name)
         if nameLength < 2 || nameLength > 40 {
             out[.name] = "2 to 40 characters."
-        } else if !name.allSatisfy({ $0.isLetter || ("0"..."9").contains($0) || " -'.".contains($0) }) {
-            out[.name] = "Letters, digits, spaces, - \u{2019} and . only."
+        } else if !CommunityRules.isLatinName(name) {
+            out[.name] = "Latin letters, digits, spaces, - \u{2019} and . only."
         } else if slug.isEmpty {
             out[.name] = "Needs at least one plain letter or digit."
         } else if CommunityRules.reservedSlugs.contains(slug) {
@@ -141,6 +162,11 @@ nonisolated struct CommunityDraft: Equatable, Sendable {
             out[.credit] = "2 to 60 characters on one line, or leave it blank."
         }
         if !licence { out[.licence] = "Tick this to share." }
+        // Invisible characters, checked on the text as typed, before anything is stripped.
+        for (field, text) in [(Field.name, name), (.job, job), (.instructions, instructions), (.credit, credit)]
+        where CommunityRules.hasInvisibles(text) {
+            out[field] = "Has invisible characters (zero-width, direction marks or similar). Remove them."
+        }
         return out
     }
 
@@ -226,6 +252,7 @@ nonisolated struct CommunityAPIError: LocalizedError, Equatable {
         case 401: return "Sign in to LobsterOne again, then try once more."
         case 403: return "That library agent isn't yours to update."
         case 409: return "That name is taken, or you already have 3 waiting for review."
+        case 429: return "That's 5 submissions in a day. Try again tomorrow."
         default: return "LobsterOne didn't take it (HTTP \(status)). Try again in a moment."
         }
     }

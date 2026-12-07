@@ -405,7 +405,9 @@ struct CommunityUpdateView: View {
                 HStack(spacing: 12) {
                     CrewFace(face: member.persona?.face, name: member.displayName, size: 44)
                     LanternPageTitle(title: listed.map { "\(member.displayName), version \($0.agentVersion)" } ?? member.displayName,
-                                     about: listed == nil
+                                     about: library.isStale
+                                        ? "The community library can\u{2019}t be reached right now. Your copy stays as it is, and keeps working."
+                                        : listed == nil
                                         ? "No longer in the library. Your copy stays as it is, and keeps working."
                                         : "Here's what changes in \(member.displayName)\u{2019}s charter. Your file changes only when you press Update.")
                 }
@@ -506,7 +508,17 @@ struct CommunityUpdateView: View {
         }
     }
 
+    /// The update writes `charterURL(for:)`; it must be the very file the diff was read from.
+    private func writesTheFileShown(_ listed: CommunityMember) -> Bool {
+        installer.charterURL(for: listed.role).standardizedFileURL.resolvingSymlinksInPath()
+            == member.charterURL.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
     private func apply(_ listed: CommunityMember) {
+        guard writesTheFileShown(listed) else {
+            failure = "This update would write a different file from \(TeamFormat.homePath(member.charterURL)), so it was not applied."
+            return
+        }
         do {
             try installer.hire(listed.role, model: model)
             onChange()
