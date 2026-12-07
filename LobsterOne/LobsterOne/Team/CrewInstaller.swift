@@ -9,6 +9,9 @@ nonisolated struct CrewInstaller: Sendable {
     static let nameField = "lobsterone-name"
     static let faceField = "lobsterone-face"
     static let titleField = "lobsterone-title"
+    /// On members hired from the community library: the member's id, and the version hired.
+    static let communityField = "lobsterone-community"
+    static let versionField = "lobsterone-version"
 
     enum Model: String, CaseIterable, Identifiable, Sendable {
         case opus, sonnet, inherit
@@ -168,6 +171,8 @@ nonisolated struct CrewInstaller: Sendable {
     /// The whole agent file, exactly as it is written to disk.
     func charter(for role: CrewRole, model: Model) -> String {
         let guardCommand = "\(Self.shellQuoted(guardURL.path)) \(role.id)"
+        // The id is a plain slug and the version a number, so neither needs quoting.
+        let library = role.community.map { "\n\(Self.communityField): \($0.id)\n\(Self.versionField): \($0.version)" } ?? ""
         return """
         ---
         name: \(role.id)
@@ -178,7 +183,7 @@ nonisolated struct CrewInstaller: Sendable {
         \(Self.markerField): 1
         \(Self.nameField): \(Self.yamlQuoted(role.name))
         \(Self.faceField): \(role.face)
-        \(Self.titleField): \(Self.yamlQuoted(role.title))
+        \(Self.titleField): \(Self.yamlQuoted(role.title))\(library)
         hooks:
           PreToolUse:
             - matcher: \(Self.yamlQuoted(Self.guardMatcher))

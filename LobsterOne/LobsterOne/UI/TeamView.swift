@@ -14,6 +14,9 @@ struct TeamView: View {
     @State private var expandedID: String?
     /// The × on the Claude Code nudge hides it for good; Settings, Tools still offers the band.
     @AppStorage("claudeCodeBandNudgeDismissed") private var bandNudgeDismissed = false
+    /// The verified community catalog and your own submissions, for what each row says about the library.
+    @ObservedObject private var library = CommunityCatalog.shared
+    @ObservedObject private var submissions = CommunitySubmissions.shared
 
     private let hPad: CGFloat = 14
     private static let aureliaID = CrewDigestWriter.agentName
@@ -48,6 +51,11 @@ struct TeamView: View {
                 TeamLoadingCard(fraction: monitor.progress ?? 0)
                     .padding(.horizontal, hPad)
             }
+        }
+        // A newer catalog at most hourly; statuses only once something was submitted from this Mac.
+        .task {
+            await library.refresh()
+            await submissions.refresh()
         }
     }
 
@@ -162,7 +170,10 @@ struct TeamView: View {
                                       case .direct(let id): perform(.open(.crew(.report(member.name, id))))
                                       }
                                   },
-                                  remove: member.persona == nil ? nil : { perform(.removeCrew(member.name)) })
+                                  remove: member.persona == nil ? nil : { perform(.removeCrew(member.name)) },
+                                  standing: CommunityStanding.of(member, catalog: library.catalog, latest: submissions.latest(for: member.name)),
+                                  share: { perform(.open(.crew(.submit(member.name)))) },
+                                  seeUpdate: { perform(.open(.crew(.update(member.name)))) })
                     divider
                 }
                 aureliaRow
@@ -591,6 +602,12 @@ struct TeamMemberRow: View {
     var openLast: (CrewDesk.Last) -> Void = { _ in }
     /// Set for members the app hired; nil for agents the person wrote themselves.
     var remove: (() -> Void)?
+    /// Where the member stands with the community library; nil for the built-in crew.
+    var standing: CommunityStanding?
+    /// Opens the sheet that sends your own agent to the library.
+    var share: () -> Void = {}
+    /// Opens a hired library member's update, or says they left the library.
+    var seeUpdate: () -> Void = {}
     @State private var hovering = false
     @State private var confirmingRemoval = false
     /// Findings ruled on here, hidden at once rather than when the ledger is read again.
@@ -632,7 +649,7 @@ struct TeamMemberRow: View {
         if !waiting.isEmpty { parts.append(TeamFormat.toReview(waiting.count)) }
         else if working { parts.append("on it") }
         else { parts.append(idle ?? "free") }
-        if let pill { parts.append(pill.text) }
+        if let pill { parts.append(pill.text) } else if let library = standing?.pill { parts.append(library.text) }
         return parts.joined(separator: ", ")
     }
 
@@ -686,6 +703,8 @@ struct TeamMemberRow: View {
                 if let pill {
                     TeamPill(text: pill.text, tone: pill.tone)
                         .help(attention?.title ?? pill.text)
+                } else if let library = standing?.pill {
+                    TeamPill(text: library.text, tone: library.tone)
                 }
                 state
             }
@@ -750,7 +769,16 @@ struct TeamMemberRow: View {
         FileManager.default.fileExists(atPath: CrewFindings.url(for: member).path)
     }
 
-    private var hasMenu: Bool { desk.last != nil || hasTaskList || note?.hasHistory == true || remove != nil }
+    private var hasMenu: Bool { desk.last != nil || hasTaskList || note?.hasHistory == true || remove != nil || shareTitle != nil }
+
+    /// The menu's way to send this agent to the library, when it is yours and not waiting on anything.
+    private var shareTitle: String? {
+        switch standing {
+        case .canSubmit, .rejected: "Submit to the library\u{2026}"
+        case .listed: "Send an update to the library\u{2026}"
+        default: nil
+        }
+    }
 
     /// What needs fixing, then what they handed you, then the way to give them more.
     private var details: some View {
@@ -763,6 +791,7 @@ struct TeamMemberRow: View {
                               give: give, startNow: startNow, more: giveMore, typing: $typing, asked: $composeAsked)
             }
             plate
+            if let standing { library(standing) }
             if confirmingRemoval, let remove { removal(remove) }
         }
         .padding(.horizontal, 14)
@@ -796,6 +825,9 @@ struct TeamMemberRow: View {
             }
             if hasTaskList {
                 Button(toFix > 0 ? "All tasks (\(toFix) to fix)" : "All tasks") { read(.ledger) }
+            }
+            if let shareTitle {
+                Button(shareTitle, action: share)
             }
             if note?.hasHistory == true || remove != nil {
                 Divider()
@@ -1215,6 +1247,50 @@ extension TeamMemberRow {
             skipped.removeAll { $0 == finding.id }
             skipped.append(finding.id)
         }
+    }
+
+    /// Where the member stands with the library, in a line, with the one thing to do about it.
+    @ViewBuilder
+    fileprivate func library(_ standing: CommunityStanding) -> some View {
+        switch standing {
+        case .canSubmit, .current:
+            EmptyView()
+        case .inReview:
+            libraryLine("Waiting for review in the library.")
+        case .listed:
+            libraryLine("In the library. Others can hire \(member.displayName) now.", tint: PopoverPalette.successText)
+        case .rejected(let note):
+            libraryLine("Not taken for the library." + (note.map { " \($0)" } ?? ""))
+        case .changesRequested(let note):
+            libraryBox(note.map { "Changes asked: \($0)" } ?? "The library asked for changes.", action: "Edit and resubmit", perform: share)
+        case .updateAvailable(let version):
+            libraryBox("Update available: version \(version) is in the library.", action: "See the update", perform: seeUpdate)
+        case .gone:
+            libraryLine("No longer in the library. Your copy stays as it is.")
+        }
+    }
+
+    private func libraryLine(_ text: String, tint: Color = PopoverPalette.secondary) -> some View {
+        Text(text)
+            .font(BrandFonts.sans(12))
+            .foregroundStyle(tint)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2)
+    }
+
+    private func libraryBox(_ text: String, action: String, perform: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text)
+                .font(BrandFonts.sans(12.5))
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action, action: perform)
+                .buttonStyle(.plain).font(BrandFonts.sans(12.5, weight: .semibold)).underline()
+        }
+        .foregroundStyle(PopoverPalette.brandText)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 12))
     }
 
     /// The second step of "Let Bram go…" from the menu. The notebook stays on disk either way.

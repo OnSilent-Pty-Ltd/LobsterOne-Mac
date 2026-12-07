@@ -12,6 +12,9 @@ enum CrewPage: Hashable {
     case run(UUID, Date)
     /// The report of a job asked for now, outside the calendar: the member, the run.
     case report(String, UUID)
+    /// One of your own agents, to send to the community library; or a hired library member's update.
+    case submit(String)
+    case update(String)
 }
 
 struct CrewSidebarPages: View {
@@ -77,6 +80,19 @@ struct CrewView: View {
                 keep: { Task { await team.acceptCharter(member); await team.markSeen(member) }; page = .overview },
                 restore: { Task { await team.restoreCharter(member); await team.markSeen(member) }; page = .overview },
                 done: { Task { await team.markSeen(member) }; page = .overview })
+        case .submit(let name):
+            let url = team.snapshot?.members.first { $0.name == name }?.charterURL
+                ?? CrewInstaller().agentsDirectory.appendingPathComponent("\(name).md")
+            CommunitySubmitView(agent: name, charterURL: url, close: { page = .overview })
+                .id(name)
+        case .update(let name):
+            if let member = team.snapshot?.members.first(where: { $0.name == name }) {
+                CommunityUpdateView(member: member, onChange: { Task { await team.refresh() } }, close: { page = .overview })
+                    .id(name)
+            } else {
+                LanternLoader(label: "Reading the crew", style: .page)
+                    .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
+            }
         case .file(let name, let kind):
             let member = team.snapshot?.members.first { $0.name == name }
             CrewFileView(team: team, member: member, name: member?.displayName ?? TeamScanner.title(name),

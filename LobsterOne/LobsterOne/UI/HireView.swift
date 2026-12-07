@@ -6,10 +6,18 @@ import SwiftUI
 struct HireView: View {
     enum Step: Equatable { case pick, charter, done }
 
-    /// Who is being hired: one of the ready roles, or someone new under a name you give.
+    /// Who is being hired: one of the ready roles, a member of the community library, or
+    /// someone new under a name you give.
     enum Choice: Equatable {
         case role(CrewRole)
+        case community(CommunityMember)
         case someoneNew
+    }
+
+    /// The sheets Hire opens: sharing the one just hired, or asking for an agent nobody has written.
+    enum Sheet: String, Identifiable {
+        case submit, request
+        var id: Self { self }
     }
 
     let installer: CrewInstaller
@@ -23,6 +31,9 @@ struct HireView: View {
     @State private var failure: String?
     /// The first tile showing in the line-up, so the arrows know where to go from.
     @State private var leading: String?
+    @State private var sheet: Sheet?
+    /// Only verified members are ever in here.
+    @ObservedObject private var library = CommunityCatalog.shared
     @FocusState private var nameFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -41,6 +52,7 @@ struct HireView: View {
     private var role: CrewRole? {
         switch choice {
         case .role(let role): role
+        case .community(let member): member.role
         case .someoneNew: CrewRole.custom(name: newName, job: newJob)
         }
     }
@@ -57,6 +69,17 @@ struct HireView: View {
         .background(PopoverPalette.background)
         .foregroundStyle(LanternPalette.text)
         .font(BrandFonts.sans(14))
+        .sheet(item: $sheet) { which in
+            switch which {
+            case .submit:
+                if let role {
+                    CommunitySubmitView(agent: role.id, charterURL: installer.charterURL(for: role)) { sheet = nil }
+                        .frame(width: 640, height: 680)
+                }
+            case .request:
+                CommunityRequestView { sheet = nil }
+            }
+        }
     }
 
     private func isHired(_ role: CrewRole) -> Bool {
@@ -90,9 +113,22 @@ struct HireView: View {
                     .padding(.horizontal, LanternPage.side)
                     lineup(open: open, hired: hired, ids: ids)
                         .padding(.top, 6)
+                    if library.isStale {
+                        Text("The community library can\u{2019}t be reached right now.")
+                            .font(BrandFonts.sans(12.5))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .padding(.horizontal, LanternPage.side)
+                            .padding(.top, 14)
+                    } else if !library.members.isEmpty {
+                        community
+                            .padding(.top, 14)
+                    }
                     about
                         .padding(.horizontal, LanternPage.side)
                         .padding(.top, 12)
+                    requestLine
+                        .padding(.horizontal, LanternPage.side)
+                        .padding(.top, 14)
                     teams
                         .padding(.horizontal, LanternPage.side)
                         .padding(.top, 14)
@@ -102,6 +138,7 @@ struct HireView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .task { await library.refresh(ifOlderThan: 600) }
         // A complaint about the fields goes away as soon as they are being filled in.
         .onChange(of: newName) { failure = nil }
         .onChange(of: newJob) { failure = nil }
@@ -111,6 +148,7 @@ struct HireView: View {
     private var sceneKey: String {
         switch choice {
         case .role(let role): role.id
+        case .community(let member): "community:" + member.id
         case .someoneNew: Self.newID
         }
     }
@@ -119,30 +157,79 @@ struct HireView: View {
     private var pickScene: some View {
         switch choice {
         case .role(let role):
-            let accent = HireHeadline.accent(quote: role.quote, townJob: role.townJob)
-            LanternScene(top: role.name + ".", accent: accent.text) {
-                HireArch(face: role.face, name: role.name, width: 120, height: 156)
-            } actions: {
-                LanternActions {
-                    if isHired(role) {
-                        HireOnCrew()
-                    } else {
-                        LanternButton(title: "Hire \(role.name)", primary: true, action: proceed)
-                            .keyboardShortcut(.defaultAction)
-                    }
-                }
-            }
+            roleScene(role)
+        case .community(let member):
+            roleScene(member.role)
         case .someoneNew:
-            let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            LanternScene(top: name.isEmpty ? "Someone new." : name + ".",
-                         accent: role == nil ? "You write the job." : "New in town.") {
-                HireArch(face: "newcomer", name: "Someone new", width: 120, height: 156)
-            } actions: {
-                LanternActions {
-                    LanternButton(title: name.isEmpty ? "Hire them" : "Hire \(name)", primary: true, action: proceed)
+            newScene
+        }
+    }
+
+    @ViewBuilder
+    private func roleScene(_ role: CrewRole) -> some View {
+        let accent = HireHeadline.accent(quote: role.quote, townJob: role.townJob)
+        LanternScene(top: role.name + ".", accent: accent.text) {
+            HireArch(face: role.face, name: role.name, width: 120, height: 156)
+        } actions: {
+            LanternActions {
+                if isHired(role) {
+                    HireOnCrew()
+                } else {
+                    LanternButton(title: "Hire \(role.name)", primary: true, action: proceed)
                         .keyboardShortcut(.defaultAction)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var newScene: some View {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        LanternScene(top: name.isEmpty ? "Someone new." : name + ".",
+                     accent: role == nil ? "You write the job." : "New in town.") {
+            HireArch(face: "newcomer", name: "Someone new", width: 120, height: 156)
+        } actions: {
+            LanternActions {
+                LanternButton(title: name.isEmpty ? "Hire them" : "Hire \(name)", primary: true, action: proceed)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    /// The library's members in a row of their own, after the town's.
+    private var community: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LanternSectionHeader(title: "From the community")
+                .padding(.horizontal, LanternPage.side)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(library.members) { member in
+                        let role = member.role
+                        HireTile(face: role.face, name: role.name, job: role.title,
+                                 selected: choice == .community(member), hired: isHired(role)) {
+                            select(.community(member))
+                        }
+                    }
+                }
+            }
+            .contentMargins(.horizontal, LanternPage.side, for: .scrollContent)
+        }
+    }
+
+    /// For the one nobody has written yet.
+    private var requestLine: some View {
+        HStack(spacing: 8) {
+            Text("Can\u{2019}t find the one you need?")
+                .font(BrandFonts.sans(12.5))
+                .foregroundStyle(LanternPalette.secondary)
+            Button { sheet = .request } label: {
+                Text("Request it \u{2192}")
+                    .font(BrandFonts.sans(12.5, weight: .semibold))
+                    .foregroundStyle(PopoverPalette.brandText)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens a short form to ask for an agent")
+            Spacer(minLength: 0)
         }
     }
 
@@ -213,61 +300,79 @@ struct HireView: View {
     private var about: some View {
         switch choice {
         case .role(let role):
-            let quoteInScene = HireHeadline.accent(quote: role.quote, townJob: role.townJob).isQuote
-            VStack(alignment: .leading, spacing: 0) {
-                // The scene says one of the two; the card says the other.
-                if quoteInScene {
-                    Text(role.townJob.uppercased())
-                        .font(BrandFonts.sans(11, weight: .semibold))
-                        .tracking(0.7)
-                        .foregroundStyle(PopoverPalette.brandText)
-                } else {
-                    Text("\u{201C}\(role.quote)\u{201D}")
-                        .font(BrandFonts.sans(14, weight: .medium))
-                        .foregroundStyle(PopoverPalette.brandText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text(role.does)
-                    .font(BrandFonts.sans(14.5, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
-                Text("\(role.works) \(role.touches)")
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(LanternPalette.secondary)
-                    .lineSpacing(1.5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 3)
-                HStack(spacing: 10) {
-                    Text(isHired(role) ? "Ask" : "Try first")
-                        .font(BrandFonts.sans(12, weight: .semibold))
-                        .foregroundStyle(LanternPalette.secondary)
-                    HireFirstJob(text: role.firstJob)
-                }
-                .padding(.top, 12)
-                if let failure { failureText(failure).padding(.top, 10) }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .lanternGroup()
+            roleAbout(role, byline: nil)
+        case .community(let member):
+            roleAbout(member.role, byline: member.byline)
         case .someoneNew:
-            VStack(alignment: .leading, spacing: 8) {
-                field("Their name", text: $newName, size: 17, weight: .bold, lines: 1)
-                    .focused($nameFocused)
-                    .accessibilityLabel("Name")
-                field("What should they do? For example: checks database migrations before they run.",
-                      text: $newJob, size: 13.5, weight: .regular, lines: 2)
-                    .accessibilityLabel("Job")
-                Text("Like the rest of the crew, they read your project and write only in their own notebook.")
-                    .font(BrandFonts.sans(12.5))
+            newAbout
+        }
+    }
+
+    @ViewBuilder
+    private func roleAbout(_ role: CrewRole, byline: String?) -> some View {
+        let quoteInScene = HireHeadline.accent(quote: role.quote, townJob: role.townJob).isQuote
+        VStack(alignment: .leading, spacing: 0) {
+            // The scene says one of the two; the card says the other.
+            if quoteInScene {
+                Text(role.townJob.uppercased())
+                    .font(BrandFonts.sans(11, weight: .semibold))
+                    .tracking(0.7)
+                    .foregroundStyle(PopoverPalette.brandText)
+            } else {
+                Text("\u{201C}\(role.quote)\u{201D}")
+                    .font(BrandFonts.sans(14, weight: .medium))
+                    .foregroundStyle(PopoverPalette.brandText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(role.does)
+                .font(BrandFonts.sans(14.5, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            Text("\(role.works) \(role.touches)")
+                .font(BrandFonts.sans(12.5))
+                .foregroundStyle(LanternPalette.secondary)
+                .lineSpacing(1.5)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 3)
+            HStack(spacing: 10) {
+                Text(isHired(role) ? "Ask" : "Try first")
+                    .font(BrandFonts.sans(12, weight: .semibold))
+                    .foregroundStyle(LanternPalette.secondary)
+                HireFirstJob(text: role.firstJob)
+            }
+            .padding(.top, 12)
+            if let byline {
+                Text("From the community library, \(byline). It runs under the same guard and house rules as the crew.")
+                    .font(BrandFonts.sans(12))
                     .foregroundStyle(LanternPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-                if let failure { failureText(failure) }
+                    .padding(.top, 10)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .lanternGroup()
+            if let failure { failureText(failure).padding(.top, 10) }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .lanternGroup()
+    }
+
+    private var newAbout: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            field("Their name", text: $newName, size: 17, weight: .bold, lines: 1)
+                .focused($nameFocused)
+                .accessibilityLabel("Name")
+            field("What should they do? For example: checks database migrations before they run.",
+                  text: $newJob, size: 13.5, weight: .regular, lines: 2)
+                .accessibilityLabel("Job")
+            Text("Like the rest of the crew, they read your project and write only in their own notebook.")
+                .font(BrandFonts.sans(12.5))
+                .foregroundStyle(LanternPalette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+            if let failure { failureText(failure) }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .lanternGroup()
     }
 
     /// Where agents shared across a team will appear, for those on LobsterOne for Teams.
@@ -377,6 +482,12 @@ struct HireView: View {
             Text(role.title)
                 .font(BrandFonts.sans(13))
                 .foregroundStyle(LanternPalette.secondary)
+            if case .community(let member) = choice {
+                Text(member.byline)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.brandText)
+                    .padding(.top, 2)
+            }
             Text("Thinks with")
                 .font(BrandFonts.sans(12, weight: .semibold))
                 .foregroundStyle(LanternPalette.secondary)
@@ -443,12 +554,34 @@ struct HireView: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .lanternGroup()
+                    if choice == .someoneNew { share(role) }
                 }
                 .padding(.horizontal, LanternPage.side)
                 .padding(.top, 22)
                 .padding(.bottom, LanternPage.bottom)
             }
         }
+    }
+
+    /// Someone you wrote could help others too. Offered, never sent: the sheet shows what would go.
+    private func share(_ role: CrewRole) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            GarrySprite(walking: false, scale: 0.6)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Share \(role.name) with everyone?")
+                    .font(BrandFonts.sans(13.5, weight: .semibold))
+                Text("Send them to the community library. Someone reads them first, and nothing is sent until you press Submit.")
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            LanternButton(title: "Submit to the library\u{2026}") { sheet = .submit }
+                .background(LanternPalette.actions, in: Capsule())
+                .fixedSize()
+        }
+        .padding(14)
+        .lanternGroup()
     }
 
     private func hireAnother() {

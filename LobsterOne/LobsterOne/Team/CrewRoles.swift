@@ -24,6 +24,13 @@ nonisolated struct CrewRole: Identifiable, Equatable, Sendable {
     let tools: [String]
     /// The charter's instructions, below the frontmatter.
     let instructions: String
+    /// Set for a member hired from the community library: which one, and which version.
+    var community: Community? = nil
+
+    struct Community: Equatable, Sendable {
+        let id: String
+        let version: Int
+    }
 
     enum Pronoun: Sendable {
         case she, he, they
@@ -83,8 +90,13 @@ nonisolated struct CrewRole: Identifiable, Equatable, Sendable {
         return rules.joined(separator: "\n\n")
     }
 
+    /// What Claude Code reads to decide when to bring the member in. A library member's is fixed
+    /// text: its `does` came from someone else and could ask to be run unasked, so it is shown only.
     var description: String {
-        "\(name). \(does) Use when asked for \(name)."
+        if community != nil {
+            return "\(name), \(title), from the LobsterOne community library. Use only when the person asks for \(name) by name."
+        }
+        return "\(name). \(does) Use when asked for \(name)."
     }
 
     // MARK: - The crew
