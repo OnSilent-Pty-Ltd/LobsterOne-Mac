@@ -76,6 +76,16 @@ final class CrewRowShotsTests: XCTestCase {
         shot("02-review", row(wren, Self.note(3), desk: Self.desk(next: 9 * 3600, task: "Security pass on what merged today"), expanded: true),
              folder, dark: false, height: 470)
         shot("03-assign", row(ivy, Self.note(0), desk: Self.desk(next: 3 * 86_400), expanded: true), folder, dark: false, height: 300)
+        let composer = VStack(alignment: .leading, spacing: 14) {
+            CrewAssignBox(name: "Ivy", agent: "ivy", folders: Self.folders, calendar: .current, give: { _ in }, more: { _ in },
+                          typing: .constant(false), composing: true, task: "Check the Mac app for dependencies we no longer use")
+            CrewAssignBox(name: "Ivy", agent: "ivy", folders: Self.folders, calendar: .current, give: { _ in }, more: { _ in },
+                          typing: .constant(false), composing: true)
+        }
+        .padding(14)
+        .background(PopoverPalette.cardHover)
+        shot("04-composer", composer, folder, dark: false, height: 200)
+        shot("04-composer-dark", composer, folder, dark: true, height: 200)
         shot("03-assign-dark", row(ivy, Self.note(0), desk: Self.desk(next: 3 * 86_400), expanded: true), folder, dark: true, height: 300)
     }
 

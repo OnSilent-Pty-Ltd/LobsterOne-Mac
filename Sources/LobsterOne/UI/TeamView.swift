@@ -594,9 +594,9 @@ struct TeamMemberRow: View {
         .onHover { hovering = $0 }
     }
 
-    /// "Next tomorrow", "Free": said when nothing is waiting and nothing is running.
-    private var idle: String {
-        desk.next.map { "Next \(TeamFormat.next($0, now: now, calendar: calendar))" } ?? "Free"
+    /// "Next tomorrow", when nothing is waiting and nothing is running. A free member says nothing.
+    private var idle: String? {
+        desk.next.map { "Next \(TeamFormat.next($0, now: now, calendar: calendar))" }
     }
 
     private var accessibilitySummary: String {
@@ -604,7 +604,7 @@ struct TeamMemberRow: View {
         if let role = member.persona?.title { parts.append(role) }
         if !waiting.isEmpty { parts.append(TeamFormat.toReview(waiting.count)) }
         else if working { parts.append("on it") }
-        else { parts.append(idle) }
+        else { parts.append(idle ?? "free") }
         if let pill { parts.append(pill.text) }
         return parts.joined(separator: ", ")
     }
@@ -693,7 +693,7 @@ struct TeamMemberRow: View {
                 .help(count == 1 ? "1 task waiting for you" : "\(count) tasks waiting for you")
         } else if working {
             TeamPill(text: "On it", tone: .success)
-        } else if pill == nil {
+        } else if pill == nil, let idle {
             Text(idle)
                 .font(BrandFonts.sans(12))
                 .foregroundStyle(PopoverPalette.tertiary)
@@ -721,21 +721,21 @@ struct TeamMemberRow: View {
 
     /// What needs fixing, then what they handed you, then the way to give them more.
     private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if let attention, attention.kind != .findings { issue(attention) }
             let pending = waiting
             if !pending.isEmpty { triage(pending) }
-            if desk.last != nil || hasTaskList || hasMenu || confirmingRemoval { links }
             if let give {
-                if !pending.isEmpty || desk.last != nil || hasTaskList { Rectangle().fill(PopoverPalette.track).frame(height: 1) }
                 CrewAssignBox(name: title, agent: member.name, folders: desk.folders, calendar: calendar,
                               give: give, more: giveMore, typing: $typing)
-                plate
             }
+            plate
+            if desk.last != nil || hasTaskList || hasMenu { links }
+            if confirmingRemoval, let remove { removal(remove) }
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
-        .padding(.bottom, 14)
+        .padding(.bottom, 12)
     }
 
     /// The jobs already given, so a second one is not given by mistake.
@@ -743,51 +743,51 @@ struct TeamMemberRow: View {
     private var plate: some View {
         if let first = desk.plate.first {
             let more = desk.plate.count - 1
-            (Text("Already on \(title)\u{2019}s plate: ").foregroundColor(PopoverPalette.secondary)
-             + Text(TeamFormat.short(first.job.task, 48)).fontWeight(.semibold)
-             + Text(", \(ComingUpCard.when(first.next, now: now, calendar: calendar))").foregroundColor(PopoverPalette.secondary)
-             + Text(more > 0 ? " and \(more) more" : "").foregroundColor(PopoverPalette.secondary))
+            (Text("Already planned: ")
+             + Text(TeamFormat.short(first.job.task, 44)).foregroundColor(PopoverPalette.text)
+             + Text(", \(ComingUpCard.when(first.next, now: now, calendar: calendar))")
+             + Text(more > 0 ? ", and \(more) more" : ""))
                 .font(BrandFonts.sans(12))
+                .foregroundStyle(PopoverPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2)
         }
     }
 
-    /// The last report, every task, and the rarer actions in a menu.
+    /// The last report, every task, and the rarer actions in a menu: a quiet line at the foot.
     private var links: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 14) {
-                if let last = desk.last {
-                    Button(last.run.state == .failed ? "Why the last run failed" : "Last report") { openRun(last.job, last.run) }
-                        .help("\(TeamFormat.short(last.job.task, 60)), \(TeamFormat.when(last.run.finished ?? last.run.due, now: now, calendar: calendar))")
-                }
-                if hasTaskList {
-                    Button("All tasks") { read(.ledger) }
-                        .help("Everything \(title) found, and what you ruled")
-                }
-                Spacer(minLength: 0)
-                if hasMenu {
-                    Menu {
-                        if note?.hasHistory == true {
-                            Button("See what changed", action: seeChanges)
-                        }
-                        if remove != nil {
-                            Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
-                        }
-                    } label: {
-                        Image(nsImage: Self.moreImage)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("See what changed, let go")
-                    .accessibilityLabel("More")
-                }
+        HStack(spacing: 14) {
+            if let last = desk.last {
+                Button(last.run.state == .failed ? "Why the last run failed" : "Last report") { openRun(last.job, last.run) }
+                    .help("\(TeamFormat.short(last.job.task, 60)), \(TeamFormat.when(last.run.finished ?? last.run.due, now: now, calendar: calendar))")
             }
-            .buttonStyle(.plain)
-            .font(BrandFonts.sans(12.5, weight: .semibold))
-            .foregroundStyle(PopoverPalette.brandText)
-            if confirmingRemoval, let remove { removal(remove) }
+            if hasTaskList {
+                Button("All tasks") { read(.ledger) }
+                    .help("Everything \(title) found, and what you ruled")
+            }
+            Spacer(minLength: 0)
+            if hasMenu {
+                Menu {
+                    if note?.hasHistory == true {
+                        Button("See what changed", action: seeChanges)
+                    }
+                    if remove != nil {
+                        Button("Let \(member.displayName) go\u{2026}") { confirmingRemoval = true }
+                    }
+                } label: {
+                    Image(nsImage: Self.moreImage)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("See what changed, let go")
+                .accessibilityLabel("More")
+            }
         }
+        .buttonStyle(.plain)
+        .font(BrandFonts.sans(12, weight: .semibold))
+        .foregroundStyle(PopoverPalette.brandText)
+        .padding(.horizontal, 2)
     }
 
     /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
@@ -795,8 +795,9 @@ struct TeamMemberRow: View {
         HorizonGlyphs.more, viewBox: 24, size: 16, lineWidth: 1.8, description: "More")
 }
 
-/// The line on an open crew row that gives the member a job: what to do, where, and when. Anything
-/// past these few choices goes to the calendar's editor, with the words kept.
+/// Gives a member a job from their row. Closed, it is one quiet line, so an open row is about what
+/// they handed you; clicked, it becomes a small composer: the words, where, when, and send.
+/// Anything past these few choices goes to the calendar's editor, with the words kept.
 struct CrewAssignBox: View {
     let name: String
     let agent: String
@@ -804,83 +805,178 @@ struct CrewAssignBox: View {
     let calendar: Calendar
     let give: (CrewJob) -> Void
     let more: (String) -> Void
+    /// True while the composer has the keyboard, so the one-key rulings above stay out of the way.
     @Binding var typing: Bool
+    @State private var composing = false
     @State private var task = ""
     @State private var folder: String?
     @State private var when: CrewQuickStart = .now
     /// What the last job given here was, said once it is on the calendar.
     @State private var given: String?
+    @State private var hovering = false
     @FocusState private var focused: Bool
 
-    private static let shownFolders = 3
+    /// `composing` and `task` start it open with words in it; the rows never do, the screenshots do.
+    init(name: String, agent: String, folders: [String], calendar: Calendar, give: @escaping (CrewJob) -> Void,
+         more: @escaping (String) -> Void, typing: Binding<Bool>, composing: Bool = false, task: String = "") {
+        self.name = name
+        self.agent = agent
+        self.folders = folders
+        self.calendar = calendar
+        self.give = give
+        self.more = more
+        self._typing = typing
+        self._composing = State(initialValue: composing)
+        self._task = State(initialValue: task)
+    }
+
     private var trimmed: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var place: String? { folder ?? folders.first }
     private var canGive: Bool { !trimmed.isEmpty && place != nil }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if composing { composer } else { opener }
+            if let given {
+                Text("Given to \(name). \(given).")
+                    .font(BrandFonts.sans(12))
+                    .foregroundStyle(PopoverPalette.successText)
+                    .padding(.horizontal, 2)
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: focused) { _, now in typing = now }
+    }
+
+    private var opener: some View {
+        Button(action: start) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(PopoverPalette.brandText)
+                Text("Give \(name) a job")
+                    .font(BrandFonts.sans(13))
+                    .foregroundStyle(hovering ? PopoverPalette.text : PopoverPalette.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .background(LanternPalette.card.opacity(hovering ? 1 : 0.7), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+
+    private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Task", text: $task, prompt: Text("Ask \(name) to\u{2026}"), axis: .vertical)
+            TextField("Task", text: $task, prompt: Text("What should \(name) do?"), axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(BrandFonts.sans(13))
-                .lineLimit(1...4)
+                .lineLimit(1...5)
                 .focused($focused)
                 .onSubmit(submit)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
-                .background(LanternPalette.card, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(focused ? PopoverPalette.brand : PopoverPalette.track, lineWidth: focused ? 1.5 : 1))
-                .onChange(of: focused) { _, now in typing = now }
-                // The window gives its first text field the focus; here that would take the K, D
-                // and S keys from the task above, so the box waits to be clicked.
-                .onAppear { DispatchQueue.main.async { focused = false } }
+                .onExitCommand(perform: cancel)
                 .onChange(of: task) { _, _ in given = nil }
                 .accessibilityLabel("What should \(name) do?")
-
-            chips {
-                ForEach(folders.prefix(Self.shownFolders), id: \.self) { path in
-                    CrewChip(text: URL(fileURLWithPath: path).lastPathComponent, on: path == place) { folder = path }
-                        .help(TeamFormat.homePath(URL(fileURLWithPath: path)))
-                }
-                CrewChip(text: folders.isEmpty ? "Choose a folder\u{2026}" : "Other\u{2026}", on: false) { more(trimmed) }
-                    .help("Pick the folder in the calendar")
-            }
-            chips {
-                ForEach(CrewQuickStart.allCases.filter { $0.isOffered(now: Date(), calendar: calendar) }, id: \.self) { option in
-                    CrewChip(text: option.label, on: option == when) { when = option }
-                }
-                CrewChip(text: "Pick\u{2026}", on: false) { more(trimmed) }
-                    .help("Another day or time, in the calendar")
-            }
-
-            HStack(spacing: 8) {
-                Text(given.map { "Given. \($0)." } ?? (when == .weekdays ? "Runs Claude Code each weekday, on your plan." : "Runs Claude Code once, on your plan."))
-                    .font(BrandFonts.sans(11.5))
-                    .foregroundStyle(given == nil ? PopoverPalette.tertiary : PopoverPalette.successText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 12) {
+                folderMenu
+                whenMenu
+                Spacer(minLength: 0)
                 Button(action: submit) {
-                    Text("Give to \(name)")
-                        .font(BrandFonts.sans(12.5, weight: .semibold))
-                        .foregroundStyle(PopoverPalette.onBrand)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .background(PopoverPalette.brand, in: Capsule())
-                        .contentShape(Capsule())
-                        .opacity(canGive ? 1 : 0.45)
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(canGive ? PopoverPalette.onBrand : PopoverPalette.tertiary)
+                        .frame(width: 24, height: 24)
+                        .background(canGive ? PopoverPalette.brand : PopoverPalette.track, in: Circle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canGive)
-                .help(place == nil ? "Choose a folder first" : "Puts it on the calendar")
+                .help(when == .weekdays ? "Give it to \(name). Runs Claude Code each weekday, on your plan."
+                                        : "Give it to \(name). Runs Claude Code once, on your plan.")
+                .accessibilityLabel("Give to \(name)")
             }
+        }
+        .padding(.horizontal, 11)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background(LanternPalette.card, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(focused ? PopoverPalette.brand : PopoverPalette.track, lineWidth: focused ? 1.5 : 1))
+    }
+
+    /// "Projects ▾": the folders the crew already works in; any other is picked in the calendar.
+    @ViewBuilder
+    private var folderMenu: some View {
+        if let place {
+            Menu {
+                ForEach(folders, id: \.self) { path in
+                    Button(URL(fileURLWithPath: path).lastPathComponent) { folder = path }
+                }
+                Divider()
+                Button("Another folder\u{2026}") { more(trimmed) }
+            } label: {
+                menuLabel(URL(fileURLWithPath: place).lastPathComponent, glyph: "folder")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(TeamFormat.homePath(URL(fileURLWithPath: place)))
+            .accessibilityLabel("Folder: \(URL(fileURLWithPath: place).lastPathComponent)")
+        } else {
+            Button { more(trimmed) } label: { menuLabel("Choose a folder", glyph: "folder") }
+                .buttonStyle(.plain)
+                .help("Pick the folder in the calendar")
         }
     }
 
-    private func chips<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 5) { content() }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    /// "Now ▾", "Tonight ▾", "Every weekday ▾"; another day or time is set in the calendar.
+    private var whenMenu: some View {
+        Menu {
+            ForEach(CrewQuickStart.allCases.filter { $0.isOffered(now: Date(), calendar: calendar) }, id: \.self) { option in
+                Button(option.label) { when = option }
+            }
+            Divider()
+            Button("Another time\u{2026}") { more(trimmed) }
+        } label: {
+            menuLabel(when.label, glyph: "clock")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("When: \(when.label)")
+    }
+
+    private func menuLabel(_ text: String, glyph: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: glyph)
+                .font(.system(size: 10.5, weight: .medium))
+            Text(text)
+                .font(BrandFonts.sans(12, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(PopoverPalette.tertiary)
+        }
+        .foregroundStyle(PopoverPalette.secondary)
+        .contentShape(Rectangle())
+    }
+
+    private func start() {
+        given = nil
+        composing = true
+        // The field exists only from this moment, so it is given the keyboard once it is drawn.
+        DispatchQueue.main.async { focused = true }
+    }
+
+    private func cancel() {
+        task = ""
+        focused = false
+        composing = false
     }
 
     private func submit() {
@@ -888,32 +984,9 @@ struct CrewAssignBox: View {
         give(when.job(agent: agent, task: trimmed, folder: place, now: Date(), calendar: calendar))
         given = when.confirmation
         task = ""
+        when = .now
         focused = false
-    }
-}
-
-/// A small choice on the assign line; the chosen one is filled.
-struct CrewChip: View {
-    let text: String
-    let on: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(text)
-                .font(BrandFonts.sans(12, weight: .semibold))
-                .foregroundStyle(on ? LanternPalette.card : PopoverPalette.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, 9)
-                .frame(height: 24)
-                .background(on ? PopoverPalette.text : (hovering ? PopoverPalette.cardHover : PopoverPalette.track), in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(on ? .isSelected : [])
+        composing = false
     }
 }
 
