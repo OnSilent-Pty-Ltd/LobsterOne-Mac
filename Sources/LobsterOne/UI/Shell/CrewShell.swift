@@ -70,7 +70,13 @@ struct CrewView: View {
             let member = team.snapshot?.members.first { $0.name == name }
             CrewFileView(team: team, member: member, name: member?.displayName ?? TeamScanner.title(name),
                          face: member?.persona?.face, kind: kind, folders: calendar.file.jobs.flatMap(\.folders),
-                         open: { page = .file(name, $0) }, close: { page = .overview })
+                         open: { page = .file(name, $0) }, close: { page = .overview },
+                         recheck: { folder in
+                             let project = URL(fileURLWithPath: folder).lastPathComponent
+                             calendar.save(CrewQuickStart.now.job(
+                                 agent: name, task: "Look again at what you raised in \(project) that I marked [kept], and mark what is fixed.",
+                                 folder: folder, now: Date(), calendar: calendar.calendar))
+                         })
                 .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         }
     }

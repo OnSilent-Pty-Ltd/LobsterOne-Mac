@@ -296,6 +296,57 @@ struct CrewJobRunnerTests {
         #expect(outcome.report.trimmingCharacters(in: .whitespacesAndNewlines) == "Two findings in \(home.lastPathComponent).")
         #expect(CrewJobRunner.arguments(agent: "security-reviewer").contains("--agent"))
     }
+
+    @Test func aRunIsAskedToLookAgainAtWhatWasKeptAndCountsWhatItFixed() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("runner-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try CrewInstaller(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).hire(.wren, model: .opus)
+        let notebook = home.appendingPathComponent(".claude/agent-memory/security-reviewer")
+        try FileManager.default.createDirectory(at: notebook, withIntermediateDirectories: true)
+        let ledger = notebook.appendingPathComponent("ledger.md")
+        let project = home.lastPathComponent
+        try """
+        - [kept] 2026-11-19 | \(project) | A.swift:1 | The token is logged.
+        - [kept] 2026-11-19 | elsewhere | B.swift:2 | Not this folder.
+        - [open] 2026-11-19 | \(project) | C.swift:3 | Still open.
+
+        """.write(to: ledger, atomically: true, encoding: .utf8)
+        // Stands in for Claude Code: keeps the prompt it was given and marks the first kept line fixed.
+        let prompt = home.appendingPathComponent("prompt.txt")
+        let fake = home.appendingPathComponent("claude")
+        try """
+        #!/bin/sh
+        cat > '\(prompt.path)'
+        sed -i '' 's/^- \\[kept\\] 2026-11-19 | \(project) |/- [fixed] 2026-11-19 | \(project) |/' '\(ledger.path)'
+        echo "Looked again."
+        """.write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        var wren = job(.daily, first: Clock.at(20, 9))
+        wren.folder = home.path
+        let outcome = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        #expect(outcome.state == .done && outcome.findings == 0 && outcome.fixed == 1)
+        let asked = try String(contentsOf: prompt, encoding: .utf8)
+        #expect(asked.hasPrefix(wren.task))
+        // One kept finding for this folder; the one kept for another project is not counted here.
+        #expect(asked.contains("your ledger has 1 finding for \(project)"))
+        #expect(CrewFindings.read(for: try #require(TeamScanner.crew(claudeDirectory: home.appendingPathComponent(".claude")).first))
+            .map(\.status) == [.fixed, .kept, .open])
+    }
+
+    @Test func aFolderWithNothingKeptGetsTheTaskAlone() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("runner-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try CrewInstaller(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).hire(.wren, model: .opus)
+        let prompt = home.appendingPathComponent("prompt.txt")
+        let fake = home.appendingPathComponent("claude")
+        try "#!/bin/sh\ncat > '\(prompt.path)'\necho done\n".write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        var wren = job(.daily, first: Clock.at(20, 9))
+        wren.folder = home.path
+        let outcome = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        #expect(outcome.fixed == nil)
+        #expect(try String(contentsOf: prompt, encoding: .utf8) == wren.task)
+    }
 }
 
 struct CrewJobFoldersTests {
@@ -406,7 +457,8 @@ struct CrewDeskTests {
         #expect(desk.next == Clock.at(20, 22, 0))
         #expect(desk.last?.run.state == .failed)
         #expect(!desk.running)
-        #expect(desk.folders == ["/w/app", "/w/api", "/w/old", "/w/site"])
+        #expect(desk.folders == ["/w/app", "/w/api", "/w/old"])
+        #expect(desk.crewFolders == ["/w/site"])
         #expect(CrewDesk(agent: "ivy", file: CrewCalendarFile(jobs: [other], runs: runs), now: now, calendar: Clock.calendar).running)
     }
 }

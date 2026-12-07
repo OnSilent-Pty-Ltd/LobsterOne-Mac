@@ -9,8 +9,10 @@ nonisolated struct CrewDesk: Equatable, Sendable {
     var running = false
     /// The latest of their runs to finish, done or failed, with its job.
     var last: (job: CrewJob, run: CrewRun)?
-    /// Folders to offer for a new job: theirs first, then the rest of the crew's.
+    /// The folders their own jobs run in. Only these are chosen for a new job without asking.
     var folders: [String] = []
+    /// Folders the rest of the crew works in, offered but never picked for them.
+    var crewFolders: [String] = []
 
     var next: Date? { plate.first?.next }
 
@@ -18,7 +20,7 @@ nonisolated struct CrewDesk: Equatable, Sendable {
         let jobs: Bool = a.plate.map { $0.job } == b.plate.map { $0.job }
         let times: Bool = a.plate.map { $0.next } == b.plate.map { $0.next }
         let last: Bool = a.last?.run == b.last?.run
-        return jobs && times && last && a.running == b.running && a.folders == b.folders
+        return jobs && times && last && a.running == b.running && a.folders == b.folders && a.crewFolders == b.crewFolders
     }
 
     init() {}
@@ -37,7 +39,8 @@ nonisolated struct CrewDesk: Equatable, Sendable {
             last = (job, run)
         }
         var seen = Set<String>()
-        folders = (mine + file.jobs.filter { $0.agent != agent }).flatMap(\.folders).filter { seen.insert($0).inserted }
+        folders = mine.flatMap(\.folders).filter { seen.insert($0).inserted }
+        crewFolders = file.jobs.filter { $0.agent != agent }.flatMap(\.folders).filter { seen.insert($0).inserted }
     }
 }
 

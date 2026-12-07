@@ -726,7 +726,7 @@ struct TeamMemberRow: View {
             let pending = waiting
             if !pending.isEmpty { triage(pending) }
             if let give {
-                CrewAssignBox(name: title, agent: member.name, folders: desk.folders, calendar: calendar,
+                CrewAssignBox(name: title, agent: member.name, folders: desk.folders, crewFolders: desk.crewFolders, calendar: calendar,
                               give: give, more: giveMore, typing: $typing)
             }
             plate
@@ -762,8 +762,9 @@ struct TeamMemberRow: View {
                     .help("\(TeamFormat.short(last.job.task, 60)), \(TeamFormat.when(last.run.finished ?? last.run.due, now: now, calendar: calendar))")
             }
             if hasTaskList {
-                Button("All tasks") { read(.ledger) }
-                    .help("Everything \(title) found, and what you ruled")
+                let toFix = note?.findings.filter { $0.status == .kept }.count ?? 0
+                Button(toFix > 0 ? "\(toFix) to fix" : "All tasks") { read(.ledger) }
+                    .help(toFix > 0 ? "What you ruled real, waiting to be fixed" : "Everything \(title) found, and what you ruled")
             }
             Spacer(minLength: 0)
             if hasMenu {
@@ -801,7 +802,10 @@ struct TeamMemberRow: View {
 struct CrewAssignBox: View {
     let name: String
     let agent: String
+    /// The member's own folders; the first is chosen unless the person picks another.
     let folders: [String]
+    /// The rest of the crew's folders: offered, never chosen for them.
+    var crewFolders: [String] = []
     let calendar: Calendar
     let give: (CrewJob) -> Void
     let more: (String) -> Void
@@ -817,11 +821,13 @@ struct CrewAssignBox: View {
     @FocusState private var focused: Bool
 
     /// `composing` and `task` start it open with words in it; the rows never do, the screenshots do.
-    init(name: String, agent: String, folders: [String], calendar: Calendar, give: @escaping (CrewJob) -> Void,
-         more: @escaping (String) -> Void, typing: Binding<Bool>, composing: Bool = false, task: String = "") {
+    init(name: String, agent: String, folders: [String], crewFolders: [String] = [], calendar: Calendar,
+         give: @escaping (CrewJob) -> Void, more: @escaping (String) -> Void, typing: Binding<Bool>,
+         composing: Bool = false, task: String = "") {
         self.name = name
         self.agent = agent
         self.folders = folders
+        self.crewFolders = crewFolders
         self.calendar = calendar
         self.give = give
         self.more = more
@@ -875,7 +881,6 @@ struct CrewAssignBox: View {
                 .font(BrandFonts.sans(13))
                 .lineLimit(1...5)
                 .focused($focused)
-                .onSubmit(submit)
                 .onExitCommand(perform: cancel)
                 .onChange(of: task) { _, _ in given = nil }
                 .accessibilityLabel("What should \(name) do?")
@@ -893,8 +898,10 @@ struct CrewAssignBox: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canGive)
-                .help(when == .weekdays ? "Give it to \(name). Runs Claude Code each weekday, on your plan."
-                                        : "Give it to \(name). Runs Claude Code once, on your plan.")
+                // Return stays in the text; sending is a decision, so it takes the arrow or ⌘Return.
+                .keyboardShortcut(.return, modifiers: .command)
+                .help(when == .weekdays ? "Give it to \(name) (\u{2318}Return). Runs Claude Code each weekday, on your plan."
+                                        : "Give it to \(name) (\u{2318}Return). Runs Claude Code once, on your plan.")
                 .accessibilityLabel("Give to \(name)")
             }
         }
@@ -906,30 +913,36 @@ struct CrewAssignBox: View {
             .strokeBorder(focused ? PopoverPalette.brand : PopoverPalette.track, lineWidth: focused ? 1.5 : 1))
     }
 
-    /// "Projects ▾": the folders the crew already works in; any other is picked in the calendar.
-    @ViewBuilder
+    /// "Projects ▾": the member's own folders, then the crew's, then any other in the calendar.
+    /// A member with no folder of their own starts on none, so a job never lands in someone else's project unasked.
     private var folderMenu: some View {
-        if let place {
-            Menu {
-                ForEach(folders, id: \.self) { path in
-                    Button(URL(fileURLWithPath: path).lastPathComponent) { folder = path }
+        let label = place.map { URL(fileURLWithPath: $0).lastPathComponent }
+        return Menu {
+            if !folders.isEmpty {
+                Section("\(name)\u{2019}s") {
+                    ForEach(folders, id: \.self) { path in
+                        Button(URL(fileURLWithPath: path).lastPathComponent) { folder = path }
+                    }
                 }
-                Divider()
-                Button("Another folder\u{2026}") { more(trimmed) }
-            } label: {
-                menuLabel(URL(fileURLWithPath: place).lastPathComponent, glyph: "folder")
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(TeamFormat.homePath(URL(fileURLWithPath: place)))
-            .accessibilityLabel("Folder: \(URL(fileURLWithPath: place).lastPathComponent)")
-        } else {
-            Button { more(trimmed) } label: { menuLabel("Choose a folder", glyph: "folder") }
-                .buttonStyle(.plain)
-                .help("Pick the folder in the calendar")
+            if !crewFolders.isEmpty {
+                Section("The crew\u{2019}s") {
+                    ForEach(crewFolders, id: \.self) { path in
+                        Button(URL(fileURLWithPath: path).lastPathComponent) { folder = path }
+                    }
+                }
+            }
+            Divider()
+            Button("Another folder\u{2026}") { more(trimmed) }
+        } label: {
+            menuLabel(label ?? "Choose a folder", glyph: "folder", wanted: label == nil)
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(place.map { TeamFormat.homePath(URL(fileURLWithPath: $0)) } ?? "Where \(name) should work")
+        .accessibilityLabel("Folder: \(label ?? "none chosen")")
     }
 
     /// "Now ▾", "Tonight ▾", "Every weekday ▾"; another day or time is set in the calendar.
@@ -950,7 +963,7 @@ struct CrewAssignBox: View {
         .accessibilityLabel("When: \(when.label)")
     }
 
-    private func menuLabel(_ text: String, glyph: String) -> some View {
+    private func menuLabel(_ text: String, glyph: String, wanted: Bool = false) -> some View {
         HStack(spacing: 4) {
             Image(systemName: glyph)
                 .font(.system(size: 10.5, weight: .medium))
@@ -962,7 +975,7 @@ struct CrewAssignBox: View {
                 .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(PopoverPalette.tertiary)
         }
-        .foregroundStyle(PopoverPalette.secondary)
+        .foregroundStyle(wanted ? PopoverPalette.brandText : PopoverPalette.secondary)
         .contentShape(Rectangle())
     }
 

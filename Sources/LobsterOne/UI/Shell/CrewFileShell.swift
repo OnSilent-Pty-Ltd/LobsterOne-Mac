@@ -46,6 +46,9 @@ struct CrewFileView: View {
     /// Opens another of the member's files in place of this one.
     let open: (CrewFileKind) -> Void
     let close: () -> Void
+    /// Gives the member a job now, in one folder, to look again at what they found there. Nil
+    /// where there is no calendar to put it on.
+    var recheck: ((String) -> Void)?
     @State private var raw: String?
     @State private var missing = false
     @State private var findings: [CrewFinding] = []
@@ -165,7 +168,9 @@ struct CrewFileView: View {
             switch kind {
             case .ledger:
                 CrewLedgerDesk(team: team, member: member, name: name, findings: $findings,
-                               locate: { TeamFormat.locate($0, near: folders) }, reload: load)
+                               locate: { TeamFormat.locate($0, near: folders) },
+                               project: { CrewHandoff.projectFolder($0, near: folders) },
+                               recheck: recheck, reload: load)
             case .charter:
                 CrewCharterPage(charter: CrewCharter(raw), member: member, name: name,
                                 guarded: CrewInstaller.hasGuard(raw, agent: member.name), open: open)
@@ -277,15 +282,20 @@ struct CrewLedgerDesk: View {
     let name: String
     @Binding var findings: [CrewFinding]
     let locate: (CrewFinding) -> URL?
+    /// The finding's project folder on this Mac, where Claude Code is started.
+    var project: (CrewFinding) -> URL? = { _ in nil }
+    /// Asks the member to look again now, in one folder.
+    var recheck: ((String) -> Void)?
     let reload: () -> Void
 
     enum Filter: CaseIterable {
-        case open, kept, dismissed, suspected, all
+        case open, kept, fixed, dismissed, suspected, all
 
         var title: String {
             switch self {
             case .open: "Open"
-            case .kept: "Real"
+            case .kept: "To fix"
+            case .fixed: "Fixed"
             case .dismissed: "Not a problem"
             case .suspected: "Suspected"
             case .all: "All"
@@ -313,6 +323,12 @@ struct CrewLedgerDesk: View {
     @State private var reason = ""
     @State private var problem: String?
     @State private var busy = false
+    /// Findings handed to Claude Code, by id, with when.
+    @State private var handoffs = CrewHandoffs().load()
+    /// Findings the member was asked to look at again from here, this visit.
+    @State private var asked: Set<String> = []
+    /// A word after Copy brief, so the click is seen to have done something.
+    @State private var copied: String?
     @FocusState private var typing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -324,6 +340,7 @@ struct CrewLedgerDesk: View {
         switch filter {
         case .open: row.finding.status == .open
         case .kept: row.finding.status == .kept
+        case .fixed: row.finding.status == .fixed
         case .dismissed: row.finding.status == .dismissed
         case .suspected: row.remark.isSuspected
         case .all: true
@@ -369,7 +386,10 @@ struct CrewLedgerDesk: View {
         .onAppear {
             guard !chosen else { return }
             chosen = true
-            if !rows.contains(where: { $0.finding.status == .open }) { filter = .all }
+            // Nothing to rule on: what is waiting to be fixed, else everything.
+            if !rows.contains(where: { $0.finding.status == .open }) {
+                filter = rows.contains(where: { $0.finding.status == .kept }) ? .kept : .all
+            }
         }
     }
 
@@ -475,7 +495,8 @@ struct CrewLedgerDesk: View {
     private func dot(_ status: CrewFinding.Status) -> Color {
         switch status {
         case .open: PopoverPalette.brand
-        case .kept: PopoverPalette.successText
+        case .kept: PopoverPalette.warningText
+        case .fixed: PopoverPalette.successText
         case .dismissed: LanternPalette.cardLineHover
         }
     }
@@ -620,9 +641,13 @@ struct CrewLedgerDesk: View {
                     TriageButton(title: "It\u{2019}s real", key: "K", prominent: true) { decide(row, .kept) }
                         .help("It was real. \(name) will say so if it comes back.")
                 }
+            } else if row.finding.status == .kept {
+                toFix(row, file: file)
             } else {
                 HStack(spacing: 8) {
-                    (Text("You ruled this ") + Text(row.finding.status == .kept ? "real" : "not a problem").bold() + Text("."))
+                    (row.finding.status == .fixed
+                     ? Text("\(name) found it ") + Text("fixed").bold() + Text(" in the code.")
+                     : Text("You ruled this ") + Text("not a problem").bold() + Text("."))
                         .font(BrandFonts.sans(13))
                     Spacer(minLength: 8)
                     if let file { CrewOpenButton(file: file) }
@@ -640,6 +665,74 @@ struct CrewLedgerDesk: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LanternPalette.ground, in: RoundedRectangle(cornerRadius: 12))
         .disabled(busy)
+    }
+
+    /// A finding ruled real: who fixes it, and how it gets closed. Claude Code fixes it, in the
+    /// person's own session; the reviewer closes it when it is gone from the code.
+    private func toFix(_ row: Row, file: URL?) -> some View {
+        let id = row.finding.id
+        let handed = handoffs[id]
+        let folder = project(row.finding)
+        let explanation = handed.map {
+            "Handed to Claude Code \(TeamFormat.when($0, now: Date())). \(name) marks it fixed once it\u{2019}s gone from the code."
+        } ?? "Hand it to Claude Code in \(row.finding.project). \(name) looks again on the next review and marks it fixed."
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(handed == nil ? "To fix" : "With Claude Code").font(BrandFonts.sans(13.5, weight: .semibold))
+                Text(explanation)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                if let file { CrewOpenButton(file: file) }
+                Spacer(minLength: 8)
+                // Also for a fix made some other way: the reviewer is the one who says it is gone.
+                if let folder, let recheck {
+                    TriageButton(title: asked.contains(id) ? "Asked" : "Ask \(name) to check", key: "", prominent: false) {
+                        recheck(folder.path)
+                        asked.insert(id)
+                    }
+                    .disabled(asked.contains(id))
+                    .help("\(name) looks at \(row.finding.project) now and marks what is fixed. One run on your plan.")
+                }
+                TriageButton(title: handed == nil ? "Hand off to Claude Code" : "Hand off again", key: "", prominent: handed == nil) {
+                    handOff(row, folder: folder)
+                }
+                .help(folder.map { "Opens Claude Code in \(TeamFormat.homePath($0)) with this finding as its first message." }
+                      ?? "LobsterOne can\u{2019}t find the \(row.finding.project) folder. Copy the brief instead.")
+            }
+            HStack(spacing: 14) {
+                Button(copied == id ? "Copied" : "Copy brief") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(CrewHandoff.brief(row.finding, reviewer: name), forType: .string)
+                    copied = id
+                }
+                .help("The message Claude Code would get, to paste wherever you work")
+                Button("Reopen") { decide(row, .open) }
+                    .help("Back to open. \(name) will raise it again until you rule.")
+                Spacer(minLength: 0)
+            }
+            .buttonStyle(.plain)
+            .font(BrandFonts.sans(12, weight: .semibold))
+            .foregroundStyle(PopoverPalette.brandText)
+            if asked.contains(id) {
+                Text("\(name) is looking now. You\u{2019}ll hear when it\u{2019}s done.")
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.successText)
+            }
+        }
+    }
+
+    private func handOff(_ row: Row, folder: URL?) {
+        problem = nil
+        do {
+            try CrewHandoff.start(row.finding, reviewer: name, folder: folder)
+            CrewHandoffs().record(row.finding.id)
+            handoffs = CrewHandoffs().load()
+        } catch {
+            problem = error.localizedDescription
+        }
     }
 
     /// Arrow keys move through the list; K and D rule. Left out while a reason is being typed,
@@ -709,7 +802,8 @@ struct CrewLedgerDesk: View {
     private static func status(_ status: CrewFinding.Status) -> String {
         switch status {
         case .open: "open"
-        case .kept: "real"
+        case .kept: "to fix"
+        case .fixed: "fixed"
         case .dismissed: "not a problem"
         }
     }
@@ -717,7 +811,8 @@ struct CrewLedgerDesk: View {
     private static func statusSentence(_ status: CrewFinding.Status, name: String) -> String {
         switch status {
         case .open: "Open, waiting for your ruling."
-        case .kept: "Real. \(name) will say so if it comes back."
+        case .kept: "Real, to fix. \(name) looks again on each review and marks it fixed."
+        case .fixed: "Fixed. \(name) found it gone from the code."
         case .dismissed: "Not a problem. \(name) won\u{2019}t raise it again."
         }
     }

@@ -86,11 +86,22 @@ final class CrewRowShotsTests: XCTestCase {
         .background(PopoverPalette.cardHover)
         shot("04-composer", composer, folder, dark: false, height: 200)
         shot("04-composer-dark", composer, folder, dark: true, height: 200)
+        let wrenFindings = [
+            CrewFinding(status: .fixed, date: "2026-12-01", project: "LobsterOne-Mac", place: "Sources/Auth/SignIn.swift:142",
+                        summary: "The session token is written to the debug log when sign-in fails."),
+            CrewFinding(status: .kept, date: "2026-12-07", project: "LobsterOne-Mac", place: "Sources/LobsterOne/UI/TeamView.swift:834",
+                        summary: "The row composer defaults the folder to the first one the crew has used, and Return with Now starts a run at once."),
+        ]
+        let desk = CrewLedgerDesk(team: TeamMonitor(scan: { TeamSnapshot(scannedAt: $0, members: []) }), member: wren, name: "Wren",
+                                  findings: .constant(wrenFindings), locate: { _ in nil },
+                                  project: { _ in URL(fileURLWithPath: "/Users/me/LobsterOne-Mac") }, recheck: { _ in }, reload: {})
+        shot("05-to-fix", desk, folder, dark: false, height: 520, width: 760)
         shot("03-assign-dark", row(ivy, Self.note(0), desk: Self.desk(next: 3 * 86_400), expanded: true), folder, dark: true, height: 300)
     }
 
-    private func shot<V: View>(_ name: String, _ view: V, _ folder: String, dark: Bool, height: CGFloat) {
-        let size = CGSize(width: MenuPopoverView.width, height: height)
+    private func shot<V: View>(_ name: String, _ view: V, _ folder: String, dark: Bool, height: CGFloat,
+                               width: CGFloat = MenuPopoverView.width) {
+        let size = CGSize(width: width, height: height)
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height, alignment: .top)
             .background(LanternPalette.card))
         let window = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: size.width, height: size.height),

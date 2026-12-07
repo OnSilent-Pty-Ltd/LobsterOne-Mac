@@ -9,6 +9,8 @@ nonisolated struct CrewFinding: Identifiable, Equatable, Sendable {
         case kept
         /// The owner disagreed; the reviewer should not raise it again.
         case dismissed
+        /// Was kept, and the reviewer found it gone from the code. The one word a reviewer changes.
+        case fixed
     }
 
     var status: Status
@@ -91,8 +93,49 @@ nonisolated enum CrewFindings {
         """
         Your ledger is \(logPath). After every job, add one line per finding, newest at the bottom, in exactly this form:
         - [open] YYYY-MM-DD | project folder name | file:line | the finding in one sentence
-        The third part is one path and one line number: never a range, never two paths. Give the path alone when no single line applies, and a single hyphen (-) when the finding is about something missing. Never put " | " inside the first three parts. Log only what you would have changed: no praise, no summary, nothing you merely could not check. Create the file if it is not there. Add lines with Edit and never rewrite the file. Never change the word in brackets and never remove a line: the owner marks each finding [kept] or [dismissed]. Read the ledger before you start. Do not add a finding that is already there as [open] or [kept]; if it is still in the code, say that it is still there. Do not raise again, in report or ledger, what was dismissed.
+        The third part is one path and one line number: never a range, never two paths. Give the path alone when no single line applies, and a single hyphen (-) when the finding is about something missing. Never put " | " inside the first three parts. Log only what you would have changed: no praise, no summary, nothing you merely could not check. Create the file if it is not there. Add lines with Edit and never rewrite the file. Never remove a line, and never change the word in brackets but in one case: the owner marks each finding [kept] or [dismissed], and when a [kept] finding is no longer in the code, you change that [kept] to [fixed] and nothing else on the line. Read the ledger before you start. Do not add a finding that is already there as [open] or [kept]; if it is still in the code, say that it is still there. Do not raise again, in report or ledger, what was dismissed.
         """
+    }
+}
+
+extension CrewFindings {
+    /// Added to a scheduled job's prompt when the ledger holds kept findings for that folder, so
+    /// the reviewer closes what was fixed. Older charters forbid any change in the brackets; this
+    /// names the one change allowed.
+    static func recheckRule(project: String, count: Int) -> String {
+        let these = count == 1 ? "1 finding" : "\(count) findings"
+        return "Before you finish: your ledger has \(these) for \(project) that the owner marked [kept], meaning they agreed it should be fixed. "
+            + "Look at each one in the code as it is now. If the problem is gone, change [kept] to [fixed] on that line with Edit and change nothing else on it. "
+            + "This is the only change to a bracketed word you may make. If it is still there, leave the line alone and say in your report that it is still there."
+    }
+
+    /// The ids that went from kept to fixed between two reads of a ledger.
+    static func fixed(before: [CrewFinding], after: [CrewFinding]) -> Set<String> {
+        let kept = Set(before.filter { $0.status == .kept }.map(\.id))
+        return Set(after.filter { $0.status == .fixed && kept.contains($0.id) }.map(\.id))
+    }
+}
+
+/// Findings the person handed to Claude Code to fix, with when. Kept in the app's own folder,
+/// out of the crew's reach: the reviewer says when it is fixed, not this list.
+nonisolated struct CrewHandoffs: Sendable {
+    let url: URL
+
+    init(supportDirectory: URL = CrewInstaller().supportDirectory) {
+        url = supportDirectory.appendingPathComponent("handoffs.json")
+    }
+
+    func load() -> [String: Date] {
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode([String: Date].self, from: data) else { return [:] }
+        return saved
+    }
+
+    func record(_ id: String, at date: Date = Date()) {
+        var saved = load()
+        saved[id] = date
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(saved) { try? data.write(to: url, options: .atomic) }
     }
 }
 

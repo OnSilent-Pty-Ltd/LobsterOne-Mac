@@ -142,6 +142,8 @@ nonisolated struct CrewRun: Identifiable, Codable, Equatable, Sendable {
     var findings: Int?
     /// Why it failed, in a sentence.
     var note: String?
+    /// Kept findings the member marked fixed during the run; nil when none were.
+    var fixed: Int?
 
     var id: String { Self.key(job: job, due: due) }
 
@@ -295,6 +297,7 @@ nonisolated struct CrewJobRunner: Sendable {
         var findings: Int?
         var note: String?
         var report: String
+        var fixed: Int?
     }
 
     var homeDirectory = FileManager.default.homeDirectoryForCurrentUser
@@ -332,8 +335,10 @@ nonisolated struct CrewJobRunner: Sendable {
                 continue
             }
             do {
+                let kept = before?.filter { $0.status == .kept && $0.project == name }.count ?? 0
+                let prompt = kept > 0 ? job.task + "\n\n" + CrewFindings.recheckRule(project: name, count: kept) : job.task
                 let report = try await CrewDigestWriter.run(claudePath: claudePath, arguments: Self.arguments(agent: job.agent),
-                                                            prompt: job.task, directory: URL(fileURLWithPath: folder),
+                                                            prompt: prompt, directory: URL(fileURLWithPath: folder),
                                                             timeout: timeout)
                 reports.append(folders.count > 1 ? "## \(name)\n\n\(report.trimmingCharacters(in: .whitespacesAndNewlines))" : report)
             } catch {
@@ -342,15 +347,21 @@ nonisolated struct CrewJobRunner: Sendable {
         }
         let after = before == nil ? nil : ledger(job.agent)
         let findings = before.map { earlier in max(0, (after ?? earlier).count - earlier.count) }
+        var fixed: Int?
+        if let before, let after {
+            let count = CrewFindings.fixed(before: before, after: after).count
+            if count > 0 { fixed = count }
+        }
         if let before, let after {
             let scheduled = CrewScheduledFindings(supportDirectory: supportDirectory ?? CrewInstaller(homeDirectory: homeDirectory).supportDirectory)
             scheduled.record(Set(after.map(\.id)).subtracting(before.map(\.id)), for: job.agent, ledger: after)
         }
         let report = reports.joined(separator: "\n\n")
         guard failures.isEmpty else {
-            return Outcome(state: .failed, findings: reports.isEmpty ? nil : findings, note: failures.joined(separator: " "), report: report)
+            return Outcome(state: .failed, findings: reports.isEmpty ? nil : findings, note: failures.joined(separator: " "), report: report,
+                           fixed: fixed)
         }
-        return Outcome(state: .done, findings: findings, report: report)
+        return Outcome(state: .done, findings: findings, report: report, fixed: fixed)
     }
 
     /// The findings in the member's ledger; nil when the member keeps none.

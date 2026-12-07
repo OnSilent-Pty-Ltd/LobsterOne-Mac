@@ -70,3 +70,72 @@ struct TeamFormatWordsTests {
         #expect(TeamFormat.found("soon", now: now, calendar: cal) == "Found soon")
     }
 }
+
+struct CrewFixedTests {
+    private func finding(_ status: CrewFinding.Status, _ place: String = "A.swift:1") -> CrewFinding {
+        CrewFinding(status: status, date: "2026-12-07", project: "LobsterOne-Mac", place: place, summary: "The token is logged.")
+    }
+
+    @Test func fixedIsReadAndWrittenLikeTheOthers() {
+        let text = "- [fixed] 2026-12-07 | LobsterOne-Mac | A.swift:1 | The token is logged."
+        #expect(CrewFindings.parse(text).first?.status == .fixed)
+        let kept = "- [kept] 2026-12-07 | LobsterOne-Mac | A.swift:1 | The token is logged."
+        #expect(CrewFindings.setting(.fixed, for: finding(.kept).id, in: kept) == text)
+    }
+
+    @Test func onlyKeptFindingsCountAsFixed() {
+        let before = [finding(.kept), finding(.open, "B.swift:2"), finding(.kept, "C.swift:3")]
+        let after = [finding(.fixed), finding(.fixed, "B.swift:2"), finding(.kept, "C.swift:3")]
+        // An open finding a reviewer marked fixed on its own was never agreed to; it is not counted.
+        #expect(CrewFindings.fixed(before: before, after: after) == [finding(.kept).id])
+    }
+
+    @Test func theChartersRuleNamesTheOneChangeAllowed() {
+        let rule = CrewFindings.instructions(logPath: "~/ledger.md")
+        #expect(rule.contains("change that [kept] to [fixed]"))
+        #expect(CrewFindings.recheckRule(project: "App", count: 2).contains("2 findings for App"))
+    }
+
+    @Test func aFixIsTheNewsWhenThereIsOne() {
+        var run = CrewRun(job: UUID(), due: Date(), state: .done, findings: 0)
+        #expect(CrewJobNotifier.outcome(run, name: "Wren").detail == "Nothing found.")
+        run.fixed = 1
+        #expect(CrewJobNotifier.outcome(run, name: "Wren").detail == "Confirmed 1 fix. Nothing new found.")
+        run.findings = 2
+        run.fixed = 3
+        #expect(CrewJobNotifier.outcome(run, name: "Wren").detail == "Confirmed 3 fixes. 2 findings.")
+    }
+}
+
+struct CrewHandoffTests {
+    @Test func theShellNeverReadsAPathAsCode() {
+        #expect(CrewHandoff.quoted("/Users/me/it's here") == "'/Users/me/it'\\''s here'")
+        let script = CrewHandoff.script(folder: URL(fileURLWithPath: "/p/My App"), brief: URL(fileURLWithPath: "/s/b.txt"),
+                                        claude: "/usr/local/bin/claude")
+        #expect(script.contains("cd -- '/p/My App' || exit 1"))
+        #expect(script.contains("brief=\"$(cat -- '/s/b.txt')\""))
+        #expect(script.hasSuffix("exec '/usr/local/bin/claude' \"$brief\""))
+    }
+
+    @Test func theBriefQuotesTheReviewerAndAsksForACheckFirst() {
+        let finding = CrewFinding(status: .kept, date: "2026-12-07", project: "LobsterOne-Mac", place: "Sources/A.swift:12",
+                                  summary: "(suspected) the token is logged.")
+        let brief = CrewHandoff.brief(finding, reviewer: "Wren")
+        #expect(brief.contains("\"The token is logged.\""))
+        #expect(brief.contains("Where: Sources/A.swift:12"))
+        #expect(brief.contains("First check that it is still true"))
+    }
+
+    @Test func theProjectIsFoundBesideAJobFolder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("handoff-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["App", "Site"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let finding = CrewFinding(status: .kept, date: "2026-12-07", project: "Site", place: "-", summary: "Missing.")
+        #expect(CrewHandoff.projectFolder(finding, near: [root.appendingPathComponent("App").path])?.lastPathComponent == "Site")
+        var elsewhere = finding
+        elsewhere = CrewFinding(status: .kept, date: elsewhere.date, project: "../etc", place: "-", summary: "x")
+        #expect(CrewHandoff.projectFolder(elsewhere, near: [root.appendingPathComponent("App").path]) == nil)
+    }
+}

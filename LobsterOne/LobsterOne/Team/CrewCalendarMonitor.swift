@@ -134,7 +134,7 @@ final class CrewCalendarMonitor: ObservableObject {
         record(CrewRun(job: job.id, due: due, state: .running, started: now()))
         let outcome = await runJob(job)
         let finished = CrewRun(job: job.id, due: due, state: outcome.state, started: file.runs.first { $0.id == key }?.started,
-                               finished: now(), findings: outcome.findings, note: outcome.note)
+                               finished: now(), findings: outcome.findings, note: outcome.note, fixed: outcome.fixed)
         if !outcome.report.isEmpty { store.saveReport(outcome.report, for: finished) }
         record(finished)
     }
