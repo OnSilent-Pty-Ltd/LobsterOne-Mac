@@ -266,6 +266,51 @@ final class APIClient {
         DebugLog.shared.log("OK \(method) \(path)")
     }
 
+    // MARK: - Community library
+
+    /// Sends one request to `/v1/agents/*`. A refusal comes back as `CommunityAPIError`, with the
+    /// API's own message and, for a 400, the field it is about.
+    private func agents(_ path: String, method: String, body: Data? = nil) async throws -> Data {
+        var request = buildRequest(path: path, method: method)
+        request.httpBody = body
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status) else {
+            struct Refusal: Decodable { let error: String?; let field: String? }
+            let refusal = try? JSONDecoder().decode(Refusal.self, from: data)
+            DebugLog.shared.log("Failed \(method) \(path): HTTP \(status)")
+            throw CommunityAPIError(status: status, message: refusal?.error, field: refusal?.field)
+        }
+        DebugLog.shared.log("OK \(method) \(path)")
+        return data
+    }
+
+    func submitAgent(_ body: AgentSubmissionBody) async throws -> AgentSubmissionReceipt {
+        let data = try await agents("/v1/agents/submissions", method: "POST", body: JSONEncoder().encode(body))
+        return try JSONDecoder().decode(AgentSubmissionReceipt.self, from: data)
+    }
+
+    /// Sends a submission again after changes were asked for.
+    func resubmitAgent(id: String, _ body: AgentSubmissionBody) async throws -> AgentSubmissionReceipt {
+        let path = "/v1/agents/submissions/\(Self.pathSegment(id))"
+        let data = try await agents(path, method: "PUT", body: JSONEncoder().encode(body))
+        return try JSONDecoder().decode(AgentSubmissionReceipt.self, from: data)
+    }
+
+    func fetchAgentSubmissions() async throws -> [AgentSubmission] {
+        try JSONDecoder().decode([AgentSubmission].self, from: await agents("/v1/agents/submissions", method: "GET"))
+    }
+
+    func requestAgent(_ text: String) async throws -> AgentRequestReceipt {
+        let data = try await agents("/v1/agents/requests", method: "POST", body: JSONEncoder().encode(["text": text]))
+        return try JSONDecoder().decode(AgentRequestReceipt.self, from: data)
+    }
+
+    /// An id from the API, made safe to put in a path.
+    nonisolated static func pathSegment(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? ""
+    }
+
     func fetchInstanceStatus(apiKey: String) async throws -> InstanceStatusResponse {
         let path = "/v1/instance/status"
         var request = URLRequest(url: URL(string: "\(Self.ingestBaseURL)\(path)")!)

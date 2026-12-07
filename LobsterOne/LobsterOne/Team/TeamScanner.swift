@@ -23,6 +23,9 @@ nonisolated struct TeamMember: Identifiable, Equatable, Sendable {
         let face: String?
         /// "Release reviewer".
         let title: String?
+        /// For a member hired from the community library: its id there, and the version hired.
+        var community: String? = nil
+        var communityVersion: Int? = nil
     }
 
     /// The person's name when the app hired them, else the agent name read as words.
@@ -155,7 +158,9 @@ nonisolated enum TeamScanner {
                                     memoryScope: fields["memory"], charterURL: url, charterModified: modified, notebook: nil)
             if fields[CrewInstaller.markerField] != nil {
                 member.persona = .init(name: fields[CrewInstaller.nameField] ?? title(name),
-                                       face: fields[CrewInstaller.faceField], title: fields[CrewInstaller.titleField])
+                                       face: fields[CrewInstaller.faceField], title: fields[CrewInstaller.titleField],
+                                       community: fields[CrewInstaller.communityField],
+                                       communityVersion: fields[CrewInstaller.versionField].flatMap { Int($0) })
             }
             return member
         }

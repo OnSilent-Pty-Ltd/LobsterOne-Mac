@@ -2,16 +2,18 @@ import AppKit
 import ImageIO
 import SwiftUI
 
-/// The crew's portraits, from Resources/Crew.
+/// The crew's portraits, from Resources/Crew; a library member's, from its verified face on disk.
 enum CrewPortrait {
     private static var cache: [String: CGImage] = [:]
 
     /// The portrait resampled to exactly `pixels` across. Letting the view shrink the full
     /// picture at draw time thins the ink lines to grey; one good resample keeps them dark.
     static func image(_ face: String, pixels: Int) -> CGImage? {
-        let key = "\(face)@\(pixels)"
+        guard let url = url(face) else { return nil }
+        // Keyed by file, so a library member's new face is not hidden behind the old one.
+        let key = "\(url.path)@\(pixels)"
         if let image = cache[key] { return image }
-        guard let url = url(face), let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: pixels,
@@ -22,7 +24,14 @@ enum CrewPortrait {
         return image
     }
 
+    static let communityPrefix = "community-"
+
     static func url(_ face: String) -> URL? {
+        // Only a face the catalog's signature and hash vouched for, by the member's id.
+        if face.hasPrefix(communityPrefix) {
+            let id = String(face.dropFirst(communityPrefix.count))
+            return CommunityRules.isPlainID(id) ? CommunityFaces.shared.url(for: id) : nil
+        }
         // The name comes from a charter file, so only plain lowercase names are looked up.
         guard !face.isEmpty, face.allSatisfy({ $0.isASCII && $0.isLowercase }) else { return nil }
         #if SWIFT_PACKAGE

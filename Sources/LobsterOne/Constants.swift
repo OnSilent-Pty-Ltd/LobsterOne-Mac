@@ -11,6 +11,8 @@ enum Constants {
     static let appURL = "https://app.lobsterone.ai"
     /// The public page about LobsterOne for Teams.
     static let teamsURL = "https://lobsterone.ai/for-teams"
+    /// The signed community catalog, its signatures and its faces.
+    static let communityCatalogBase = URL(string: "https://releases.lobsterone.ai/crew")!
 
     // MARK: - Polling cadences (quota / backend sync)
     static let pollingActiveInterval: TimeInterval = 300   // 5 minutes

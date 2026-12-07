@@ -24,6 +24,13 @@ nonisolated struct CrewRole: Identifiable, Equatable, Sendable {
     let tools: [String]
     /// The charter's instructions, below the frontmatter.
     let instructions: String
+    /// Set for a member hired from the community library: which one, and which version.
+    var community: Community? = nil
+
+    struct Community: Equatable, Sendable {
+        let id: String
+        let version: Int
+    }
 
     enum Pronoun: Sendable {
         case she, he, they
