@@ -96,7 +96,7 @@ struct CrewFindingsTests {
         let report = keeper.check([member], now: day(0))
         let item = try #require(report.attention.first)
         #expect(item.kind == .findings)
-        #expect(item.title == "Bram has 2 findings for you")
+        #expect(item.title == "Bram has 2 tasks for you")
         #expect(item.body == "The guard path is not quoted.")
         #expect(report.notes["release-reviewer"]?.decidedFindings.kept == 1)
         #expect(report.notes["release-reviewer"]?.decidedFindings.total == 2)
@@ -104,7 +104,7 @@ struct CrewFindingsTests {
         let open = try #require(report.notes["release-reviewer"]?.openFindings)
         try CrewFindings.mark(.kept, finding: open[0].id, for: member)
         let one = try #require(keeper.check([member], now: day(0)).attention.first)
-        #expect(one.title == "Bram has 1 finding for you")
+        #expect(one.title == "Bram has 1 task for you")
         #expect(one.id != item.id)
         try CrewFindings.mark(.dismissed, finding: open[1].id, for: member)
         #expect(keeper.check([member], now: day(0)).attention.isEmpty)
@@ -257,7 +257,7 @@ struct CrewDigestWriterTests {
         #expect(brief.contains("### Bram's charter (+2 \u{2212}0)"))
         #expect(brief.contains("+ Be lenient when the change is small."))
         #expect(brief.contains("- Bram: 2 open, 1 kept, 1 dismissed."))
-        #expect(brief.contains("- Bram's charter was edited."))
+        #expect(brief.contains("- Bram's profile was edited."))
     }
 
     @Test func prepareRunsClaudeOnceAndSavesTheDigest() async throws {

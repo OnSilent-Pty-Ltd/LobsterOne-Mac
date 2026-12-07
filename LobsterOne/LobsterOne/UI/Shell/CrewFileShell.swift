@@ -9,9 +9,9 @@ enum CrewFileKind: Hashable, CaseIterable {
 
     var title: String {
         switch self {
-        case .ledger: "Ledger"
-        case .charter: "Charter"
-        case .notebook: "Notebook"
+        case .ledger: "Tasks"
+        case .charter: "Profile"
+        case .notebook: "Memory"
         }
     }
 
@@ -61,7 +61,8 @@ struct CrewFileView: View {
             switch candidate {
             case .ledger: candidate == kind || FileManager.default.fileExists(atPath: CrewFindings.url(for: member).path)
             case .charter: true
-            case .notebook: member.notebook != nil
+            // Reached from a "Memory full" warning; not offered beside the other two.
+            case .notebook: candidate == kind
             }
         }
     }
@@ -154,7 +155,7 @@ struct CrewFileView: View {
     private var content: some View {
         if missing {
             Text(kind == .ledger
-                 ? "\(name) hasn\u{2019}t written a ledger yet. It starts with the first review."
+                 ? "\(name) has no tasks for you yet. They start with the first review."
                  : "This file isn\u{2019}t there any more. It comes back on the next run.")
                 .font(BrandFonts.sans(13.5))
                 .foregroundStyle(PopoverPalette.secondary)

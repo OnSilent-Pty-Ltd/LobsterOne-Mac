@@ -4,8 +4,8 @@ import Testing
 
 struct TeamTriageTests {
     @Test func waitingNamesWhatIsOpenOrNothing() {
-        #expect(TeamFormat.waiting(findings: 36, decisions: 1) == "36 findings \u{00B7} 1 decision")
-        #expect(TeamFormat.waiting(findings: 1, decisions: 0) == "1 finding")
+        #expect(TeamFormat.waiting(findings: 36, decisions: 1) == "36 tasks \u{00B7} 1 decision")
+        #expect(TeamFormat.waiting(findings: 1, decisions: 0) == "1 task")
         #expect(TeamFormat.waiting(findings: 0, decisions: 2) == "2 decisions")
         #expect(TeamFormat.waiting(findings: 0, decisions: 0) == nil)
     }

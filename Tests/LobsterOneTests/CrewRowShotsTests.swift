@@ -1,0 +1,81 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import LobsterOne
+
+/// Renders crew rows to PNG files from sample data, at the popover's width. Runs only when
+/// CREW_SHOTS names a folder.
+@MainActor
+final class CrewRowShotsTests: XCTestCase {
+    static let now = Date()
+
+    static func member(_ name: String, face: String, title: String?, ranAgo: TimeInterval?) -> TeamMember {
+        var member = TeamMember(name: name.lowercased(), description: nil, model: nil, memoryScope: "user",
+                                charterURL: URL(fileURLWithPath: "/tmp/agents/\(name.lowercased()).md"),
+                                charterModified: nil, notebook: nil)
+        if let title { member.persona = .init(name: name, face: face, title: title) }
+        member.usage.runs = 2
+        member.usage.tokens = 123_000
+        member.usage.lastRun = ranAgo.map { now.addingTimeInterval(-$0) }
+        return member
+    }
+
+    static func note(_ count: Int) -> CrewNote {
+        var note = CrewNote()
+        note.findings = (0..<count).map {
+            CrewFinding(status: .open, date: "2026-12-06", project: "LobsterOne-Mac", place: "Sources/App.swift:\(40 + $0)",
+                        summary: "The session token is written to the debug log when sign-in fails.")
+        }
+        note.scheduled = Set(note.findings.map(\.id))
+        note.hasHistory = true
+        return note
+    }
+
+    private func row(_ member: TeamMember, _ note: CrewNote, attention: CrewAttention? = nil, working: Bool = false,
+                     expanded: Bool = false) -> some View {
+        TeamMemberRow(member: member, note: note, attention: attention, isWorking: working, now: Self.now,
+                      isExpanded: expanded, toggle: {}, open: { _ in }, read: { _ in }, remove: {})
+    }
+
+    func testShots() throws {
+        guard let folder = ProcessInfo.processInfo.environment["CREW_SHOTS"] else { throw XCTSkip("CREW_SHOTS not set") }
+        _ = BrandFonts.registered
+        let wren = Self.member("Wren", face: "wren", title: "Security reviewer", ranAgo: 20 * 3600)
+        let ivy = Self.member("Ivy", face: "ivy", title: "Upkeep reviewer", ranAgo: nil)
+        let finn = Self.member("Finn", face: "finn", title: "Copy editor", ranAgo: 60)
+        let mine = Self.member("release-notes", face: "", title: nil, ranAgo: nil)
+        let edited = CrewAttention(kind: .charterEdited, member: "ivy", displayName: "Ivy", face: nil, id: "x")
+        let list = VStack(spacing: 0) {
+            row(wren, Self.note(3))
+            Divider()
+            row(ivy, Self.note(0), attention: edited)
+            Divider()
+            row(finn, Self.note(0), working: true)
+            Divider()
+            row(mine, Self.note(1))
+        }
+        for dark in [false, true] {
+            shot("01-rows" + (dark ? "-dark" : ""), list, folder, dark: dark, height: 260)
+        }
+        shot("02-expanded", row(wren, Self.note(3), expanded: true), folder, dark: false, height: 260)
+        shot("03-expanded-empty", row(ivy, Self.note(0), expanded: true), folder, dark: false, height: 140)
+    }
+
+    private func shot<V: View>(_ name: String, _ view: V, _ folder: String, dark: Bool, height: CGFloat) {
+        let size = CGSize(width: MenuPopoverView.width, height: height)
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height, alignment: .top)
+            .background(LanternPalette.card))
+        let window = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: size.width, height: size.height),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        window.orderFront(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+        window.orderOut(nil)
+    }
+}

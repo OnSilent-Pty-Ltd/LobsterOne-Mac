@@ -185,17 +185,17 @@ nonisolated struct CrewAttention: Identifiable, Equatable, Sendable {
     var title: String {
         switch kind {
         case .guardMissing: "\(displayName)'s guard is gone"
-        case .charterEdited: "\(displayName)'s charter was edited"
-        case .findings: "\(displayName) has \(count == 1 ? "1 finding" : "\(count) findings") for you"
+        case .charterEdited: "\(displayName)'s profile was edited"
+        case .findings: "\(displayName) has \(count == 1 ? "1 task" : "\(count) tasks") for you"
         case .decisions: "\(displayName) has \(count == 1 ? "1 decision" : "\(count) decisions") for you"
-        case .notebookFull: "\(displayName)'s notebook is nearly full"
+        case .notebookFull: "\(displayName)'s memory is nearly full"
         }
     }
 
     var body: String {
         switch kind {
-        case .guardMissing: "The rule that kept \(displayName) to the notebook is no longer in the charter. Nothing stops writes elsewhere."
-        case .charterEdited: "It was changed outside LobsterOne. Have a look, then keep the edit or put the old charter back."
+        case .guardMissing: "The rule that kept \(displayName) to their own memory is no longer in the profile. Nothing stops writes elsewhere."
+        case .charterEdited: "It was changed outside LobsterOne. Have a look, then keep the edit or put the old profile back."
         case .findings, .decisions: detail
         case .notebookFull: "Claude Code reads only the first \(TeamMember.Notebook.lineLimit) lines. Trim it so nothing is forgotten."
         }
