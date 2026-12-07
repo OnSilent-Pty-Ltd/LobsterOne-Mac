@@ -351,6 +351,11 @@ nonisolated struct CrewJobRunner: Sendable {
         if let before, let after {
             let count = CrewFindings.fixed(before: before, after: after).count
             if count > 0 { fixed = count }
+            let kept = before.filter { $0.status == .kept }.count
+            await DebugLog.shared.log("Crew run \(job.agent): \(before.count) findings before, \(after.count) after, \(kept) kept before, "
+                                + "\(after.filter { $0.status == .fixed }.count) fixed after, \(count) newly fixed")
+        } else {
+            await DebugLog.shared.log("Crew run \(job.agent): no ledger read (before \(before == nil ? "missing" : "read"), after \(after == nil ? "missing" : "read"))")
         }
         if let before, let after {
             let scheduled = CrewScheduledFindings(supportDirectory: supportDirectory ?? CrewInstaller(homeDirectory: homeDirectory).supportDirectory)

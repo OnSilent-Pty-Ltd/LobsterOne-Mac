@@ -686,20 +686,20 @@ struct CrewLedgerDesk: View {
                     .foregroundStyle(PopoverPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // The sentence gets the width; the buttons sit on their own line under it.
             if folder == nil {
-                HStack(spacing: 8) {
-                    Text("LobsterOne doesn\u{2019}t know where \(row.finding.project) is on this Mac.")
-                        .font(BrandFonts.sans(12.5))
-                        .foregroundStyle(PopoverPalette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
+                Text("LobsterOne doesn\u{2019}t know where \(row.finding.project) is on this Mac.")
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer(minLength: 0)
                     TriageButton(title: "Choose the folder\u{2026}", key: "", prominent: true) { choose(row.finding.project) }
                         .help("Point at \(row.finding.project) once; it is remembered for every finding about it.")
                 }
             }
             HStack(spacing: 8) {
-                if let file { CrewOpenButton(file: file) }
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
                 // Also for a fix made some other way: the reviewer is the one who says it is gone.
                 if let folder, let recheck {
                     TriageButton(title: asked.contains(id) ? "Asked" : "Ask \(name) to check", key: "", prominent: false) {
@@ -726,6 +726,8 @@ struct CrewLedgerDesk: View {
                 Button("Reopen") { decide(row, .open) }
                     .help("Back to open. \(name) will raise it again until you rule.")
                 Spacer(minLength: 0)
+                // With the quiet links, so the buttons above never squeeze it to its arrow.
+                if let file { CrewOpenButton(file: file) }
             }
             .buttonStyle(.plain)
             .font(BrandFonts.sans(12, weight: .semibold))
