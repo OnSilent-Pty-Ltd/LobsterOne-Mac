@@ -102,9 +102,32 @@ enum SampleFixtures {
                      (418, handle, Double(today.prs))]),
     ]
 
+    /// The popover's departure board: the people around you on each of today's boards,
+    /// three above and three below, as the backend's /v1/leaderboard/daily is cut for it.
+    static let nearYou: [String: DashboardRace] = [
+        "active_seconds": DashboardRace(yourRank: 1, rows: DashboardRace.window(otherRaces["active_seconds"]!.rows + [
+            .init(rank: 6, name: "noor_dev", value: 1_380, isYou: false),
+            .init(rank: 7, name: "kai_builds", value: 1_260, isYou: false),
+        ], span: DashboardDecode.nearYouSpan)),
+        "lines_net": around(rank: 61, value: Double(today.linesNet), step: 40,
+                            names: ["mika_s", "oskar_dev", "priya.n", "leo_ships", "hana_k", "felix_r"]),
+        "commits": around(rank: 152, value: Double(today.commits), step: 1,
+                          names: ["ana_b", "rui_codes", "sam_t", "ines_d", "yuki_m", "omar_h"]),
+        "prs": around(rank: 418, value: Double(today.prs), step: 0,
+                      names: ["jo_west", "elif_k", "marta_p", "ben_o", "zoe_l", "arjun_v"]),
+    ]
+
+    /// Seven rows with you in the middle: three names above you and three below, `step` apart.
+    private static func around(rank: Int, value: Double, step: Double, names: [String]) -> DashboardRace {
+        let above = (1...3).map { i in DashboardRace.Row(rank: rank - i, name: names[3 - i], value: value + Double(i) * step, isYou: false) }.reversed()
+        let below = (1...3).map { i in DashboardRace.Row(rank: rank + i, name: names[2 + i], value: max(value - Double(i) * step, 0), isYou: false) }
+        return DashboardRace(yourRank: rank, rows: Array(above) + [.init(rank: rank, name: handle, value: value, isYou: true)] + below)
+    }
+
     /// The Dashboard and Leaderboard, with the race on Active Time.
     static func dashboard() -> DashboardService {
-        DashboardService(today: today, burn: burn(), state: .ready(boards), raceMetric: "active_seconds", otherRaces: otherRaces)
+        DashboardService(today: today, burn: burn(), state: .ready(boards), raceMetric: "active_seconds", otherRaces: otherRaces,
+                         nearYou: nearYou)
     }
 
     // MARK: - Settings

@@ -1534,6 +1534,7 @@ extension AppDelegate {
     /// `popover`, `popover-crew`, `popover-infra`, or a window page (`dashboard`, `leaderboard`,
     /// `crew`, `hire`, `calendar`, `digest`, `awake`, `cleanup`, `worktrees`, `costs`,
     /// `screensaver`, `sounds`, `settings`, `notifications`, `tools`, `account`, `about`).
+    /// With `LOBSTERONE_SAMPLE_SHOT` set too, the screen is drawn to that file and the app quits.
     private func openSampleScreen() {
         guard let name = ProcessInfo.processInfo.environment["LOBSTERONE_SAMPLE_OPEN"]?.lowercased() else { return }
         let popoverPages: [String: PopoverPage] = ["popover": .claude, "popover-crew": .team, "popover-infra": .aws]
@@ -1549,10 +1550,19 @@ extension AppDelegate {
             if let page = popoverPages[name] {
                 // Unseen crew news would open the popover on Agents instead.
                 self.statusBar.teamMonitor.markNoticed()
+                // The popover reads its page from the app's own settings, which a Debug build
+                // shares with the installed app: put the person's choice back when this one quits.
+                let theirs = UserDefaults.standard.object(forKey: "popoverPage")
+                NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+                    UserDefaults.standard.set(theirs, forKey: "popoverPage")
+                }
                 UserDefaults.standard.set(page.rawValue, forKey: "popoverPage")
                 self.statusBar.showPopover()
             } else if let place = places[name] {
                 AppShellWindow.shared.show(place)
+            }
+            if let path = ProcessInfo.processInfo.environment["LOBSTERONE_SAMPLE_SHOT"] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { SampleSnapshot.writeAndQuit(to: path) }
             }
         }
     }

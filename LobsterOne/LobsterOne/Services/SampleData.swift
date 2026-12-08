@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Sample mode, for screenshots and the product reel: the app shows a made-up account and never
 /// reads the person's own. Debug builds only; in a release build it is always off and the
@@ -85,5 +85,67 @@ nonisolated final class SampleNetworkBlock: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+/// `LOBSTERONE_SAMPLE_SHOT=<file.png>`: once the screen from `LOBSTERONE_SAMPLE_OPEN` is up, draws
+/// the front window into a PNG at twice its size (sharp on a 1x display too), corners rounded and
+/// outside them clear, and quits. Drawn from the app's own views, so it needs no screen recording permission.
+@MainActor enum SampleSnapshot {
+    static func writeAndQuit(to path: String, cornerRadius: CGFloat = 12) {
+        guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 200 }),
+              let content = window.contentView else {
+            DebugLog.shared.log("Sample mode: no window to draw for \(path)")
+            NSApp.terminate(nil)
+            return
+        }
+        // On a 1x display the views draw at 1x. Move the content into an offscreen window that
+        // says it is 2x, with the same frame style, so every layer draws again at 2x.
+        let isPopover = String(describing: type(of: window)).contains("Popover")
+        let style: NSWindow.StyleMask = isPopover ? [.borderless] : window.styleMask
+        let sharp = RetinaWindow(contentRect: content.frame, styleMask: style, backing: .buffered, defer: false)
+        sharp.titlebarAppearsTransparent = window.titlebarAppearsTransparent
+        sharp.titleVisibility = window.titleVisibility
+        sharp.appearance = window.effectiveAppearance
+        window.contentView = NSView()
+        sharp.contentView = content
+        sharp.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        sharp.orderBack(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            defer { NSApp.terminate(nil) }
+            // A window's frame view carries the traffic lights; a popover's is only its arrow.
+            let view = isPopover ? content : (content.superview ?? content)
+            draw(view, to: path, cornerRadius: cornerRadius)
+        }
+    }
+
+    private final class RetinaWindow: NSWindow {
+        override var backingScaleFactor: CGFloat { 2 }
+    }
+
+    private static func draw(_ view: NSView, to path: String, cornerRadius: CGFloat) {
+        let size = view.bounds.size
+        let scale: CGFloat = 2
+        guard let drawn = bitmap(size, scale), let out = bitmap(size, scale),
+              let context = NSGraphicsContext(bitmapImageRep: out) else { return }
+        view.cacheDisplay(in: view.bounds, to: drawn)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        NSBezierPath(roundedRect: NSRect(origin: .zero, size: size), xRadius: cornerRadius, yRadius: cornerRadius).addClip()
+        drawn.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        do {
+            try out.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            DebugLog.shared.log("Sample mode: drew \(Int(size.width))x\(Int(size.height)) pt to \(path)")
+        } catch {
+            DebugLog.shared.log("Sample mode: could not write \(path): \(error.localizedDescription)")
+        }
+    }
+
+    private static func bitmap(_ size: NSSize, _ scale: CGFloat) -> NSBitmapImageRep? {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        rep?.size = size
+        return rep
+    }
 }
 #endif
