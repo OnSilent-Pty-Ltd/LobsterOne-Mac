@@ -10,7 +10,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     private var showingBlockScreen = false
     @Published var quotaState: QuotaState = .empty
     @Published var sourceStatuses: [SourceStatus] = []
-    @Published var unreadNotificationCount: Int = 0
+    /// The bell badge in the menu bar; set through `notificationsUnreadChanged`.
+    @Published private(set) var unreadNotificationCount: Int = 0
+    private var bell = BellBadge()
     @Published var clientPolicy: ClientPolicy = .okDefault
     @Published var sevenDayBurn: SevenDayBurn?
     /// Signed in, and the first status poll has not answered yet: the Code page waits for it
@@ -240,6 +242,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         buildMenu()
         popoverOpen = true
         bannerUnreadCount = unreadNotificationCount
+        bell.popoverOpened()
         if unreadNotificationCount > 0 {
             unreadNotificationCount = 0
             updateDisplay()
@@ -436,6 +439,12 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
                 onNotificationsViewed?()
             }
         }
+    }
+
+    /// The backend's bell total, from the poll, a push or a mark-read.
+    func notificationsUnreadChanged(_ count: Int) {
+        bell.update(unread: count)
+        unreadNotificationCount = bell.shown
     }
 
     /// Soft update nudge wins over notifications; nil hides the banner.
