@@ -381,7 +381,7 @@ struct ComingUpCard: View {
     var body: some View {
         let entries = calendar.comingUp
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text("Coming up")
                         .font(BrandFonts.sans(12, weight: .semibold))
@@ -392,16 +392,15 @@ struct ComingUpCard: View {
                         .foregroundStyle(PopoverPalette.brandText)
                 }
                 if entries.isEmpty {
-                    Text("Nothing planned. Give one of the crew a job for a set day and time.")
+                    Text("Nothing planned")
                         .font(BrandFonts.sans(12.5))
                         .foregroundStyle(PopoverPalette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     ForEach(entries) { entry in row(entry) }
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .lanternGroup()
             .contentShape(RoundedRectangle(cornerRadius: 14))
@@ -410,29 +409,45 @@ struct ComingUpCard: View {
         .accessibilityHint("Opens the crew's calendar")
     }
 
+    /// One line: who (the face), what, and when. The full task and name are the tooltip.
     private func row(_ entry: CrewCalendar.Entry) -> some View {
         let person = CrewCalendar.person(entry.job.agent, members: members)
-        return HStack(spacing: 10) {
-            CrewFace(face: person.face, name: person.name, size: 26)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.job.task)
-                    .font(BrandFonts.sans(13, weight: .medium))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("\(person.name) \u{00B7} \(Self.when(entry.due, now: calendar.today, calendar: calendar.calendar))")
-                    .font(BrandFonts.sans(12))
-                    .foregroundStyle(PopoverPalette.secondary)
-            }
-            Spacer(minLength: 0)
+        let when = Self.when(entry.due, now: calendar.today, calendar: calendar.calendar)
+        return HStack(spacing: 8) {
+            CrewFace(face: person.face, name: person.name, size: 20)
+            Text(entry.job.task)
+                .font(BrandFonts.sans(12.5, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 6)
             if entry.status == .due {
                 TeamPill(text: "Due", tone: .brand)
             } else if entry.status == .running {
                 LanternDots(size: 5)
                     .accessibilityElement()
                     .accessibilityLabel("Running")
+            } else {
+                Text(Self.short(entry.due, now: calendar.today, calendar: calendar.calendar))
+                    .font(BrandFonts.sans(12))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
         }
-        .accessibilityElement(children: .combine)
+        .help("\(person.name): \(entry.job.task), \(when)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(person.name), \(entry.job.task), \(when)")
+    }
+
+    /// "17:30", "Tue 09:00", "Mon 01:00" within the week, "14 Dec" further out.
+    static func short(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        let time = CrewJob.clock(date, calendar: calendar)
+        switch days {
+        case ...0: return time
+        case 1...6: return "\(CrewJob.format(date, "EEE", calendar)) \(time)"
+        default: return CrewJob.format(date, "d MMM", calendar)
+        }
     }
 
     /// "today, 17:30", "tomorrow, 09:00", "Mon 23 Nov, 09:00".

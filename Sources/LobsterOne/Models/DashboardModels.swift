@@ -137,6 +137,15 @@ struct DashboardRace: Equatable {
 
     /// True when you are the only one on today's board.
     var justYou: Bool { rows.count == 1 && rows[0].isYou }
+
+    /// The rows around you: `span` above and `span` below, more on one side when you are near
+    /// the top or the bottom, so the window stays full. Without you, the top of the board.
+    static func window(_ all: [Row], span: Int) -> [Row] {
+        let size = span * 2 + 1
+        guard let you = all.firstIndex(where: \.isYou) else { return Array(all.prefix(size)) }
+        let end = min(all.count, max(you - span, 0) + size)
+        return Array(all[max(0, end - size)..<end])
+    }
 }
 
 /// The week's seven token buckets, shaped for the small chart and the streak dots.
@@ -210,14 +219,36 @@ enum DashboardDecode {
     }
 
     static func race(_ data: Data) throws -> DashboardRace {
+        let (all, yourRank) = try dailyRows(data)
+        var rows = Array(all.prefix(raceRows))
+        if let you = all.first(where: \.isYou), !rows.contains(where: \.isYou) { rows.append(you) }
+        return DashboardRace(yourRank: yourRank, rows: rows)
+    }
+
+    /// How many people the popover's board shows above you, and below.
+    static let nearYouSpan = 3
+
+    /// Today's board cut to the people around you, for the popover.
+    /// The board lists only people above zero today, so with nothing yet you are added at the
+    /// bottom at 0: the board still shows where you stand and who to catch. Not when the
+    /// backend gives you a rank past the rows it sent, as your figure is then not zero.
+    static func nearYou(_ data: Data) throws -> DashboardRace {
+        var (all, yourRank) = try dailyRows(data)
+        if yourRank == nil, !all.contains(where: \.isYou) {
+            let rank = (all.last?.rank ?? 0) + 1
+            all.append(.init(rank: rank, name: "You", value: 0, isYou: true))
+            yourRank = rank
+        }
+        return DashboardRace(yourRank: yourRank, rows: DashboardRace.window(all, span: nearYouSpan))
+    }
+
+    private static func dailyRows(_ data: Data) throws -> ([DashboardRace.Row], Int?) {
         let today = try JSONDecoder().decode(DailyResponse.self, from: data).today
         let all = (today?.entries ?? []).compactMap { entry -> DashboardRace.Row? in
             guard let rank = entry.rank?.int else { return nil }
             return .init(rank: rank, name: entry.name ?? "Someone", value: entry.value?.value ?? 0, isYou: entry.is_you ?? false)
         }
-        var rows = Array(all.prefix(raceRows))
-        if let you = all.first(where: \.isYou), !rows.contains(where: \.isYou) { rows.append(you) }
-        return DashboardRace(yourRank: today?.your_rank?.int ?? all.first(where: \.isYou)?.rank, rows: rows)
+        return (all, today?.your_rank?.int ?? all.first(where: \.isYou)?.rank)
     }
 
     static func personal(_ data: Data) throws -> DashboardPersonal {

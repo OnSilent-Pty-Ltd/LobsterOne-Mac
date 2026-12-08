@@ -266,3 +266,43 @@ private let personal = DashboardPersonal(currentStreak: 29, longestStreak: 38, b
     let signedOut = DashboardService(today: nil, burn: nil, state: .signedOut)
     #expect(signedOut.race("lines_net") == nil)
 }
+
+// MARK: Board near you
+
+private func rows(_ count: Int, you: Int?) -> [DashboardRace.Row] {
+    (1...count).map { .init(rank: $0, name: "user\($0)", value: Double(1000 - $0), isYou: $0 == you) }
+}
+
+@Test func boardNearYouKeepsThreeAboveAndThreeBelow() {
+    #expect(DashboardRace.window(rows(30, you: 12), span: 3).map(\.rank) == [9, 10, 11, 12, 13, 14, 15])
+}
+
+@Test func boardNearYouStaysFullAtTheTopAndBottom() {
+    #expect(DashboardRace.window(rows(30, you: 2), span: 3).map(\.rank) == [1, 2, 3, 4, 5, 6, 7])
+    #expect(DashboardRace.window(rows(30, you: 29), span: 3).map(\.rank) == [24, 25, 26, 27, 28, 29, 30])
+    #expect(DashboardRace.window(rows(4, you: 3), span: 3).map(\.rank) == [1, 2, 3, 4])
+}
+
+@Test func boardWithoutYouShowsTheTop() {
+    #expect(DashboardRace.window(rows(30, you: nil), span: 3).map(\.rank) == [1, 2, 3, 4, 5, 6, 7])
+}
+
+@Test func boardNearYouDecodesTheWindow() throws {
+    let board = try DashboardDecode.nearYou(daily(entries: 40, you: 20))
+    #expect(board.yourRank == 20)
+    #expect(board.rows.map(\.rank) == Array(17...23))
+}
+
+@Test func boardNearYouAddsYouAtZeroWhenTheBoardLeavesYouOut() throws {
+    let board = try DashboardDecode.nearYou(daily(entries: 2, you: nil))
+    #expect(board.rows.map(\.rank) == [1, 2, 3])
+    #expect(board.rows.last?.isYou == true)
+    #expect(board.rows.last?.value == 0)
+    #expect(board.yourRank == 3)
+}
+
+@Test func boardNearYouOnAnEmptyBoardIsJustYou() throws {
+    let board = try DashboardDecode.nearYou(json(#"{"metric":"prs","today":{"your_rank":null,"total_users":0,"entries":[]}}"#))
+    #expect(board.rows.count == 1)
+    #expect(board.rows[0].isYou && board.rows[0].rank == 1)
+}

@@ -174,7 +174,9 @@ struct MenuPopoverView: View {
     private func codePage(now: Date) -> some View {
         let burn = controller.sevenDayBurn.flatMap { $0.totalTokens > 0 ? $0 : nil }
         if realQuota != nil || burn != nil {
-            LauncherUsageCard(quota: realQuota, burn: burn, now: now) { controller.formatResetTime($0, now: now) }
+            LauncherUsageCard(quota: realQuota, burn: burn, now: now,
+                              resetText: { controller.formatResetTime($0, now: now) },
+                              open: { controller.perform(.dashboard) })
                 .padding(.horizontal, hPad)
         } else if controller.awaitingFirstPoll {
             LauncherUsageWaiting()
@@ -182,46 +184,42 @@ struct MenuPopoverView: View {
         }
 
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Open")
-                    .font(BrandFonts.sans(13.5, weight: .bold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text("Click to jump in")
-                    .font(BrandFonts.sans(11.5))
-                    .foregroundStyle(LanternPalette.secondary)
-            }
-            .padding(.horizontal, 16)
-            tiles
+            Text("Open")
+                .font(BrandFonts.sans(13.5, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 16)
+            rows
                 .padding(.horizontal, hPad)
         }
         .padding(.top, 4)
-
-        if !controller.sourceStatuses.isEmpty {
-            toolChips
-                .padding(.top, 2)
-        }
 
         if showScreensaverInvite {
             screensaverInvite
         }
     }
 
-    /// Two to a row. A feature that is off has no tile.
-    private var tiles: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-            LauncherDashboardTile(service: controller.dashboard, todayTokens: controller.quotaState.usedTokens,
-                                  awaitingFirstPoll: controller.awaitingFirstPoll) {
-                controller.perform(.dashboard)
+    /// One card, the leaderboard first and fullest, then a line per feature. A feature that is off has no row.
+    private var rows: some View {
+        VStack(spacing: 0) {
+            LauncherLeaderboardRow(service: controller.dashboard, isOpen: controller.popoverOpen) {
+                controller.perform(.open(.leaderboard))
             }
             if teamEnabled {
-                LauncherCrewTile(team: controller.teamMonitor, calendar: controller.calendarMonitor, open: openCrew)
+                rowDivider
+                LauncherCrewRow(team: controller.teamMonitor, calendar: controller.calendarMonitor, open: openCrew)
             }
             if let awake = controller.awakeModel {
-                LauncherAwakeTile(model: awake) { controller.perform(.awake) }
+                rowDivider
+                LauncherAwakeRow(model: awake) { controller.perform(.awake) }
             }
-            LauncherCleanUpTile(monitor: controller.diskMonitor) { controller.perform(.disk) }
+            rowDivider
+            LauncherCleanUpRow(monitor: controller.diskMonitor) { controller.perform(.disk) }
         }
+        .lanternGroup()
+    }
+
+    private var rowDivider: some View {
+        Rectangle().fill(PopoverPalette.divider).frame(height: 1)
     }
 
     /// Opens Crew where the first thing waiting is dealt with. Findings and a full notebook are
@@ -262,13 +260,17 @@ struct MenuPopoverView: View {
                     .background(isOffline ? PopoverPalette.criticalBackground : PopoverPalette.blush, in: Capsule())
             }
             Spacer(minLength: 4)
-            if let fresh = freshnessText(now: now) {
-                Text(fresh)
-                    .font(BrandFonts.sans(11.5))
-                    .foregroundStyle(LanternPalette.secondary)
-                    .lineLimit(1)
-                    .help("When your usage was last read")
+            HStack(spacing: 2) {
+                if let fresh = freshnessText(now: now) {
+                    Text(fresh)
+                        .font(BrandFonts.sans(11.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .lineLimit(1)
+                        .help("When your usage was last read")
+                }
+                HeaderRefreshButton { controller.perform(refreshAction) }
             }
+            .padding(.trailing, -5)
         }
     }
 
@@ -430,55 +432,6 @@ struct MenuPopoverView: View {
 
     // MARK: - Tools
 
-    private var toolChips: some View {
-        FlowLayout(spacing: 6) {
-            ForEach(controller.sourceStatuses) { source in
-                HStack(spacing: 6) {
-                    Circle().fill(dotColor(source.statusLevel)).frame(width: 7, height: 7)
-                    Text(source.displayName).font(BrandFonts.sans(12, weight: .semibold))
-                    if let detail = chipDetail(source) {
-                        Text(detail)
-                            .font(BrandFonts.mono(11))
-                            .foregroundStyle(LanternPalette.secondary)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(LanternPalette.card, in: Capsule())
-                .overlay(Capsule().strokeBorder(LanternPalette.cardLine))
-                .help(Self.chipHelp(source))
-            }
-        }
-        .padding(.horizontal, hPad)
-    }
-
-    /// Claude Code's quota already shows in the meters, so its chip only repeats a percentage
-    /// when no real quota is available. Other tools (Codex) show their own rate-limit %.
-    /// The status needs no word, the dot says it; hovering the chip spells it out.
-    private func chipDetail(_ source: SourceStatus) -> String? {
-        let pct = controller.displayPercent(for: source)
-        let showsPct = pct > 0 && !(source.id == "claude-code" && realQuota?.fiveHourPct != nil)
-        return showsPct ? "\(Int(pct.rounded()))%" : nil
-    }
-
-    /// The chip's tooltip: the status in a word, then when the tool was last seen.
-    static func chipHelp(_ source: SourceStatus) -> String {
-        let seen = source.lastSeenText
-        switch source.statusLevel {
-        case .active: return "Active. \(seen)"
-        case .waiting: return seen.hasPrefix("Last seen") ? "Waiting. \(seen)" : seen
-        case .disconnected: return "Off"
-        }
-    }
-
-    private func dotColor(_ level: SourceStatus.StatusLevel) -> Color {
-        switch level {
-        case .active: PopoverPalette.seagrass
-        case .waiting: PopoverPalette.dotWaiting
-        case .disconnected: PopoverPalette.dotOff
-        }
-    }
-
     // MARK: - Footer
 
     /// The update or notifications note and the unread messages note, when there are any, then
@@ -497,10 +450,6 @@ struct MenuPopoverView: View {
             }
             HStack(spacing: 6) {
                 LauncherOpenButton { controller.perform(.openApp) }
-                LauncherRoundButton(help: "Refresh (\u{2318}R)") { controller.perform(refreshAction) } label: {
-                    LineGlyph(data: HorizonGlyphs.refresh, size: 16)
-                }
-                .accessibilityLabel("Refresh")
                 moreMenu
             }
         }
@@ -651,66 +600,28 @@ private struct LauncherOpenButton: View {
 }
 
 /// A round white button beside the dark one.
-private struct LauncherRoundButton<Label: View>: View {
-    let help: String
+/// Refresh, small beside the time it updates. It turns once on each click.
+struct HeaderRefreshButton: View {
     let action: () -> Void
-    @ViewBuilder let label: () -> Label
     @State private var hovering = false
+    @State private var turns = 0.0
 
     var body: some View {
-        Button(action: action) {
-            label()
-                .foregroundStyle(LanternPalette.text)
-                .frame(width: 36, height: 36)
-                .background(LanternPalette.card, in: Circle())
-                .overlay(Circle().strokeBorder(hovering ? LanternPalette.cardLineHover : LanternPalette.cardLine))
+        Button {
+            withAnimation(.easeInOut(duration: 0.6)) { turns += 1 }
+            action()
+        } label: {
+            LineGlyph(data: HorizonGlyphs.refresh, size: 13)
+                .rotationEffect(.degrees(turns * 360))
+                .foregroundStyle(hovering ? LanternPalette.text : LanternPalette.secondary)
+                .frame(width: 22, height: 22)
+                .background(hovering ? LanternPalette.rowHover : .clear, in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(LanternPress(depth: 0.92))
+        .buttonStyle(LanternPress(depth: 0.9))
         .onHover { hovering = $0 }
-        .help(help)
+        .help("Refresh (\u{2318}R)")
+        .accessibilityLabel("Refresh")
     }
 }
 
-/// Left-to-right wrapping layout for the tool chips (a third tool must not overflow the width).
-private struct FlowLayout: Layout {
-    var spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
-        let height = rows.last.map { $0.y + $0.height } ?? 0
-        return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for row in arrange(width: bounds.width, subviews: subviews) {
-            var x = bounds.minX
-            for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(at: CGPoint(x: x, y: bounds.minY + row.y), proposal: ProposedViewSize(size))
-                x += size.width + spacing
-            }
-        }
-    }
-
-    private struct Row { var indices: [Int] = []; var y: CGFloat = 0; var width: CGFloat = 0; var height: CGFloat = 0 }
-
-    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
-        var rows: [Row] = [Row()]
-        for (i, sub) in subviews.enumerated() {
-            let size = sub.sizeThatFits(.unspecified)
-            var row = rows[rows.count - 1]
-            let needed = row.indices.isEmpty ? size.width : row.width + spacing + size.width
-            if needed > width && !row.indices.isEmpty {
-                let y = row.y + row.height + spacing
-                rows.append(Row(indices: [i], y: y, width: size.width, height: size.height))
-                continue
-            }
-            row.indices.append(i)
-            row.width = needed
-            row.height = max(row.height, size.height)
-            rows[rows.count - 1] = row
-        }
-        return rows
-    }
-}
