@@ -64,6 +64,15 @@ final class DiskMonitor: ObservableObject {
         isRefreshing = true
         worktrees.showAsLooking()
     }
+
+
+    /// Sample mode: the figures in place, and no look at the disk.
+    func showSample(items: [DiskItem], historyBytes: Int, worktrees snapshot: WorktreeSnapshot, scannedAt: Date) {
+        self.items = items
+        self.historyBytes = historyBytes
+        self.scannedAt = scannedAt
+        worktrees.showSample(snapshot)
+    }
     #endif
 
     func items(_ kind: DiskItem.Kind) -> [DiskItem] { (items ?? []).filter { $0.kind == kind } }
@@ -100,7 +109,7 @@ final class DiskMonitor: ObservableObject {
         async let trees: Void = worktrees.refresh(ifOlderThan: maxAge)
         await refreshItems(ifOlderThan: maxAge, tidying: true)
         await trees
-        if isMeasured { DiskAlertNotifier.check(safeBytes: safeBytes) }
+        if isMeasured, !SampleData.isOn { DiskAlertNotifier.check(safeBytes: safeBytes) }
     }
 
     /// The person read why and pressed Continue: guarded folders may be looked at from now on.
@@ -111,7 +120,7 @@ final class DiskMonitor: ObservableObject {
 
     /// `tidying` lets the look clear what the auto-clean switches cover; the look after a clearing does not, or it would never end.
     private func refreshItems(ifOlderThan maxAge: TimeInterval, tidying: Bool) async {
-        guard !isRefreshing, clearing.isEmpty else { return }
+        guard !isRefreshing, clearing.isEmpty, !SampleData.isOn else { return }
         let current = now()
         if let scannedAt, current.timeIntervalSince(scannedAt) < maxAge { return }
         isRefreshing = true
@@ -186,6 +195,8 @@ final class DiskMonitor: ObservableObject {
         var (count, freed) = (0, 0)
         for (index, item) in chosen.enumerated() {
             let problem = await Task.detached(priority: .userInitiated) { () -> String? in
+                // Sample mode's items are made up: clearing one only takes it off the list.
+                if SampleData.isOn { return nil }
                 do {
                     try DiskScanner.remove(item, places: places, claudeDirectory: claudeDirectory, now: current, access: access)
                     return nil

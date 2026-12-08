@@ -58,6 +58,9 @@ final class WorktreeMonitor: ObservableObject {
     #if DEBUG
     /// For the render test: a look under way that has not come back yet.
     func showAsLooking() { isRefreshing = true }
+
+    /// Sample mode: made-up worktrees, and no look at the disk.
+    func showSample(_ snapshot: WorktreeSnapshot) { self.snapshot = snapshot }
     #endif
 
     /// The popover came into view.
@@ -71,7 +74,7 @@ final class WorktreeMonitor: ObservableObject {
 
     /// `tidying` lets the scan remove what the auto-clean switch covers; the scan after a removal does not, or it would never end.
     private func refresh(ifOlderThan maxAge: TimeInterval, tidying: Bool) async {
-        guard !isRefreshing, removing.isEmpty else { return }
+        guard !isRefreshing, removing.isEmpty, !SampleData.isOn else { return }
         let current = now()
         if let snapshot, current.timeIntervalSince(snapshot.scannedAt) < maxAge { return }
         isRefreshing = true
@@ -139,6 +142,8 @@ final class WorktreeMonitor: ObservableObject {
         var outcome = Outcome()
         for (index, tree) in trees.enumerated() {
             let problem = await Task.detached(priority: .userInitiated) { () -> String? in
+                // Sample mode's worktrees are made up: removing one only takes it off the list.
+                if SampleData.isOn { return nil }
                 do {
                     if tree.state == .orphaned {
                         try WorktreeRemover.trash(tree, claudeDirectory: claudeDirectory, now: current, git: git)
@@ -168,7 +173,7 @@ final class WorktreeMonitor: ObservableObject {
             removing.remove(tree.path)
             progress = (index + 1, trees.count)
         }
-        for root in Set(trees.map(\.repository)) {
+        for root in Set(trees.map(\.repository)) where !SampleData.isOn {
             await Task.detached(priority: .utility) { WorktreeRemover.prune(root, git: git) }.value
         }
         removing = []
@@ -196,6 +201,12 @@ final class WorktreeMonitor: ObservableObject {
     /// The switch shows the new answer at once; the scan that follows confirms it from the file.
     func setSharing(_ on: Bool, in repository: WorktreeSnapshot.Repository) async {
         guard !sharing.contains(repository.root) else { return }
+        if SampleData.isOn {
+            if let index = snapshot?.repositories.firstIndex(where: { $0.root == repository.root }) {
+                snapshot?.repositories[index].shared = on ? repository.shareable : []
+            }
+            return
+        }
         sharing.insert(repository.root)
         defer { sharing.remove(repository.root) }
         let git = git

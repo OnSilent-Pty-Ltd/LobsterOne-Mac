@@ -8,6 +8,11 @@ import ServiceManagement
 struct LobsterOneApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
+    init() {
+        // Sample mode moves the home folder on first look; this makes that the first thing.
+        _ = SampleData.isOn
+    }
+
     var body: some Scene {
         Settings {
             EmptyView()
@@ -54,7 +59,16 @@ struct ClosureAuthRecoveryEnvironment: AuthRecoveryEnvironment, @unchecked Senda
 
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
-    private let statusBar = StatusBarController()
+    private let statusBar: StatusBarController = {
+        #if DEBUG
+        if SampleData.isOn {
+            return StatusBarController(dashboard: SampleFixtures.dashboard(), teamMonitor: SampleFixtures.team(),
+                                       calendarMonitor: SampleFixtures.calendar(),
+                                       diskMonitor: DiskMonitor(worktrees: WorktreeMonitor(defaults: SampleData.defaults)))
+        }
+        #endif
+        return StatusBarController()
+    }()
     /// Holds the Mac awake while agents work, and lets it go when they are done.
     private lazy var awake = AwakeEngine()
     private let activityMonitor = ActivityMonitor()
@@ -75,8 +89,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let liveActivity = LiveActivityWatcher()
     private let dictation = DictationController()
     private lazy var dictationHUD = DictationHUD(controller: dictation)
-    private let awsCosts = AWSCostService()
-    private let actionsUsage = ActionsMonitor()
+    private let awsCosts: AWSCostService = {
+        #if DEBUG
+        if SampleData.isOn { return AWSCostService(defaults: SampleData.defaults, cacheURL: nil) }
+        #endif
+        return AWSCostService()
+    }()
+    private let actionsUsage: ActionsMonitor = {
+        #if DEBUG
+        if SampleData.isOn {
+            SampleData.defaults.set(true, forKey: ActionsMonitor.enabledKey)
+            return ActionsMonitor(defaults: SampleData.defaults, cacheURL: nil)
+        }
+        #endif
+        return ActionsMonitor()
+    }()
     private lazy var screensaverLeaderboard = ScreensaverLeaderboard(keychain: keychainService, auth: authService)
     private var setupWindow: NSWindow?
     private let settingsRouter = SettingsRouter()
@@ -125,6 +152,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        #if DEBUG
+        if SampleData.isOn { return launchWithSampleData() }
+        #endif
         paceNotifier.onOpen = { [weak self] in self?.statusBar.showPopover() }
         townNotifier.install()
         _ = dictationHUD
@@ -1425,3 +1455,106 @@ extension KeychainService {
         return ConfigService().readAPIKey()
     }
 }
+
+#if DEBUG
+// MARK: - Sample mode
+extension AppDelegate {
+    /// The launch in sample mode: the menu bar, the popover and the window on the made-up
+    /// account, and nothing else. No sign-in, polling, updates, login item or uploads.
+    func launchWithSampleData() {
+        SampleData.begin()
+        let now = Date()
+        statusBar.awakeModel = SampleFixtures.awake(now: now)
+        awsCosts.showSample(SampleFixtures.awsLogin, account: "482190375516", accounts: Set(SampleFixtures.awsAccounts.keys),
+                            snapshot: SampleFixtures.awsCosts(now: now))
+        actionsUsage.showSample(SampleFixtures.actions(now: now))
+        statusBar.costMonitor = awsCosts.monitor
+        statusBar.awsConnected = true
+        statusBar.awsLoginCount = 1
+        statusBar.actionsMonitor = actionsUsage
+        statusBar.actionsEnabled = true
+        statusBar.costInMenuBar = awsCosts.showsTotalInMenuBar
+        statusBar.diskMonitor.showSample(items: SampleFixtures.diskItems(now: now), historyBytes: SampleFixtures.historyBytes,
+                                         worktrees: SampleFixtures.worktrees(now: now), scannedAt: now.addingTimeInterval(-4 * 60))
+        statusBar.quotaState = SampleFixtures.quota(now: now)
+        statusBar.sourceStatuses = SampleFixtures.sources(now: now)
+        statusBar.sevenDayBurn = SampleFixtures.burn(now: now)
+        statusBar.clientPolicy = .okDefault
+        SettingsView.screensaverStateOverride = (installed: true, version: AppVersion.marketing,
+                                                 system: ScreensaverSystemState(choice: .lobsterOne, idleSeconds: 300))
+
+        statusBar.onQuit = { NSApp.terminate(nil) }
+        statusBar.onSettings = { [weak self] in self?.showSettings() }
+        statusBar.onShowDiagnostics = { [weak self] in self?.showSettings(tab: .diagnostics) }
+        statusBar.onShowAWSSettings = { [weak self] in self?.showSettings(tab: .aws) }
+        statusBar.onSignOut = { DebugLog.shared.log("Sample mode: sign-out does nothing") }
+        statusBar.onCheckForUpdates = { DebugLog.shared.log("Sample mode: updates are off") }
+        AppShellWindow.shared.parts = { [weak self] in
+            guard let self else { return nil }
+            return ShellParts(
+                dashboard: statusBar.dashboard,
+                awake: statusBar.awakeModel, disk: statusBar.diskMonitor,
+                team: statusBar.teamMonitor, calendar: statusBar.calendarMonitor,
+                crewEnabled: true,
+                settingsRouter: settingsRouter, makeSettings: { self.makeSampleSettingsView() })
+        }
+        statusBar.setup()
+        DebugLog.shared.log("Sample mode: signed in as \(SampleFixtures.email), \(SampleFixtures.plan)")
+        openSampleScreen()
+    }
+
+    /// Settings as the sample account sees it. Nothing on it reaches the network or the Keychain.
+    private func makeSampleSettingsView() -> SettingsView {
+        // Settings lists the tools that are set up; the popover's chips also show the one that's off.
+        let sources = statusBar.sourceStatuses.filter(\.isConfigured)
+        var settingsView = SettingsView(router: settingsRouter, sourceStatuses: sources,
+                                        onDisconnect: { _ in }, onAddTool: { _ in }, onRefreshSources: { sources })
+        settingsView.diagnostics = DiagnosticsView(
+            runChecks: {
+                var checks = DiagnosticCheck.initial()
+                let passed = ["No shell OTEL exports found", "Configured with key rc_7f3a92c1", "Configured with key rc_c40e18b6",
+                              "All 2 key(s) accepted by backend", "All endpoints point to ingest.lobsterone.ai",
+                              "Backend is receiving data from Claude Code, Codex"]
+                for index in checks.indices where index < passed.count { checks[index].status = .passed(passed[index]) }
+                return checks
+            },
+            onFix: { _ in nil },
+            onForceRescan: {})
+        settingsView.dictation = dictation
+        settingsView.account = SampleFixtures.account
+        settingsView.awsCosts = awsCosts
+        settingsView.actionsUsage = actionsUsage
+        settingsView.embedded = true
+        settingsView.onSignOut = { DebugLog.shared.log("Sample mode: sign-out does nothing") }
+        settingsView.onCheckForUpdates = { DebugLog.shared.log("Sample mode: updates are off") }
+        return settingsView
+    }
+
+    /// `LOBSTERONE_SAMPLE_OPEN` opens a screen at launch, for captures made without a click:
+    /// `popover`, `popover-crew`, `popover-infra`, or a window page (`dashboard`, `leaderboard`,
+    /// `crew`, `hire`, `calendar`, `digest`, `awake`, `cleanup`, `worktrees`, `costs`,
+    /// `screensaver`, `sounds`, `settings`, `notifications`, `tools`, `account`, `about`).
+    private func openSampleScreen() {
+        guard let name = ProcessInfo.processInfo.environment["LOBSTERONE_SAMPLE_OPEN"]?.lowercased() else { return }
+        let popoverPages: [String: PopoverPage] = ["popover": .claude, "popover-crew": .team, "popover-infra": .aws]
+        let places: [String: ShellPlace] = [
+            "dashboard": .dashboard, "leaderboard": .leaderboard, "crew": .crew(.overview), "hire": .crew(.hire),
+            "calendar": .crew(.calendar), "digest": .crew(.digest), "awake": .awake(.overview), "cleanup": .cleanUp(.overview),
+            "worktrees": .cleanUp(.worktrees), "costs": .settings(.aws), "screensaver": .settings(.screensaver),
+            "sounds": .settings(.sounds), "settings": .settings(.preferences), "notifications": .settings(.notifications),
+            "tools": .settings(.tools), "account": .settings(.account), "about": .settings(.about),
+        ]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            if let page = popoverPages[name] {
+                // Unseen crew news would open the popover on Agents instead.
+                self.statusBar.teamMonitor.markNoticed()
+                UserDefaults.standard.set(page.rawValue, forKey: "popoverPage")
+                self.statusBar.showPopover()
+            } else if let place = places[name] {
+                AppShellWindow.shared.show(place)
+            }
+        }
+    }
+}
+#endif

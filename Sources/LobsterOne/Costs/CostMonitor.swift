@@ -146,7 +146,16 @@ final class CostMonitor: ObservableObject {
         if let cacheURL { try? FileManager.default.removeItem(at: cacheURL) }
     }
 
+    #if DEBUG
+    /// Sample mode: a month's figures in place. Nothing is fetched while it is on.
+    func showSample(_ snapshot: CostSnapshot) {
+        self.snapshot = snapshot
+        error = nil
+    }
+    #endif
+
     private func fetch(now current: Date, countsAsAttempt: Bool = true) async {
+        if SampleData.isOn { return }
         let fetcher: CostFetching
         do { fetcher = try makeFetcher() }
         catch { self.error = CostError.explain(error); return }

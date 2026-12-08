@@ -711,6 +711,8 @@ struct SettingsView: View {
     }
 
     private func refreshClaudeCodeMod() async {
+        // Sample mode never asks Claude Code, which would be the person's own.
+        if SampleData.isOn { return claudeCodeMod = .installed(version: AppVersion.marketing) }
         claudeCodeMod = await ClaudeCodeMod.live().state()
     }
 
@@ -1971,7 +1973,7 @@ struct AlertPreview: View {
 /// Sounds for coding-agent moments, played by hooks LobsterOne writes into Claude Code's
 /// settings (and Codex's and Vibe's hook files, when chosen). Saved and applied on every change.
 private struct SoundsPane: View {
-    @State private var settings = SoundCueSettings.load()
+    @State private var settings = SoundCueSettings.load(Self.store)
     @State private var ownSounds: Set<SoundCue> = []
     @State private var customSounds: [SoundChoice] = []
     @State private var macSounds: [URL] = []
@@ -1991,6 +1993,14 @@ private struct SoundsPane: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let installer = SoundCueInstaller()
     private let systemSounds = SoundCueInstaller.systemSoundNames()
+
+    /// Where the choices are kept: the app's settings, or sample mode's own.
+    private static var store: UserDefaults {
+        #if DEBUG
+        if SampleData.isOn { return SampleData.defaults }
+        #endif
+        return .standard
+    }
 
     /// Claude Code always; Codex and Vibe when they're on this Mac, or already switched on.
     private var visibleTools: [SoundTool] {
@@ -2609,7 +2619,7 @@ private struct SoundsPane: View {
     }
 
     private func save() {
-        toolErrors = settings.saveAndInstall()
+        toolErrors = settings.saveAndInstall(defaults: Self.store)
         error = nil
         ownSounds = installer.cuesWithOwnSounds()
     }

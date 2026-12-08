@@ -139,6 +139,21 @@ final class AWSCostService: ObservableObject {
 
     var isConnected: Bool { !connections.isEmpty }
 
+    #if DEBUG
+    /// Sample mode: one login that sees every account, already read. Use with sample defaults,
+    /// since it saves the login as any connection is saved.
+    func showSample(_ login: AWSConnection, account: String, accounts: Set<String>, snapshot: CostSnapshot) {
+        connections = [login]
+        save()
+        let who = AWSIdentity(account: account, arn: "arn:aws:sts::\(account):assumed-role/BillingReadOnly/pierre", scope: .allAccounts)
+        identities = [login: who]
+        coverage = [login: accounts]
+        if case .profile(let name) = login { checks = [name: .ready(who)] }
+        profilesCheckedAt = now()
+        monitor.showSample(snapshot)
+    }
+    #endif
+
     func isConnected(_ connection: AWSConnection) -> Bool { connections.contains(connection) }
 
     /// Adds a login and reads its costs. Logins already connected aren't asked again, so
@@ -254,6 +269,7 @@ final class AWSCostService: ObservableObject {
     /// The same free check for a connected login, remembered so its row can name the account.
     @discardableResult
     func identify(_ connection: AWSConnection) async -> Result<AWSIdentity, CostError> {
+        if SampleData.isOn { return .failure(.network) }
         let result = await whoIs(AWSAPI(provider: provider, connection: connection, transport: transport))
         if case .success(let who) = result, connections.contains(connection) {
             identities[connection] = who
@@ -264,6 +280,7 @@ final class AWSCostService: ObservableObject {
     }
 
     private func whoIs(_ api: AWSAPI) async -> Result<AWSIdentity, CostError> {
+        if SampleData.isOn { return .failure(.network) }
         do {
             let who = try await api.callerIdentity()
             return .success(AWSIdentity(account: who.account, arn: who.arn,
@@ -476,7 +493,7 @@ final class AWSCostService: ObservableObject {
     /// opens the browser for them to approve, then retries the failed logins. This is the
     /// only place the app starts a sign-in, and only a click leads here.
     func signInToFailed() {
-        guard signIn != .waiting else { return }
+        guard signIn != .waiting, !SampleData.isOn else { return }
         let failed = connections.filter { fetchProblems[$0] != nil }
         var targets: [AWSProfiles.SignInTarget] = []
         for connection in failed {
@@ -562,6 +579,7 @@ final class AWSCostService: ObservableObject {
     /// Asks STS about every profile, so each row can show whether it would work. Free: STS
     /// bills nothing, and an expired sign-in is only reported, never renewed from here.
     func checkProfiles(force: Bool = false) async {
+        if SampleData.isOn { return }
         let current = now()
         if !force, let last = profilesCheckedAt, current.timeIntervalSince(last) < Self.profileCheckInterval { return }
         profilesCheckedAt = current
@@ -582,6 +600,7 @@ final class AWSCostService: ObservableObject {
     /// Checks one profile, for its row's "Check again". `quietly` keeps the last answer on
     /// screen while a routine re-check runs.
     func check(_ name: String, quietly: Bool = false) async {
+        if SampleData.isOn { return }
         if !quietly || checks[name] == nil { checks[name] = .checking }
         switch await testConnection(.profile(name)) {
         case .success(let who):

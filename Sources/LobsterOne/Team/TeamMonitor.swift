@@ -144,6 +144,10 @@ final class TeamMonitor: ObservableObject {
     /// Only ever started by the person.
     func prepareDigest(claudePath: String? = ClaudeCredentialService.resolveClaudeBinary()) async {
         guard let keeper, !isPreparingDigest else { return }
+        if SampleData.isOn {
+            digestProblem = "Sample mode doesn\u{2019}t run Claude Code, so the digest above stays as it is."
+            return
+        }
         isPreparingDigest = true
         digestProblem = nil
         await refresh()
