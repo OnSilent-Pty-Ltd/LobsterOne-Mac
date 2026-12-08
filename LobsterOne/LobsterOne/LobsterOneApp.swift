@@ -211,6 +211,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusBar.onNotificationsViewed = { [weak self] in
             self?.pollingService.markAllNotificationsRead()
         }
+        statusBar.onPopoverOpened = { [weak self] in
+            self?.pollingService.popoverOpened()
+        }
+        pollingService.onNoUnreadMessages = { [weak self] in
+            self?.townNotifier.removeMessageBanners(threadId: nil)
+        }
         statusBar.onJoinTown = { [weak self] inviteId in
             self?.townNotifier.open(inviteId: inviteId)
         }
@@ -1321,12 +1327,18 @@ extension AppDelegate {
         pushRegistration.didFail(error)
     }
 
-    /// Alert pushes (an invite, a message) and background pushes (`town_clear`) all land here while
-    /// the app runs. Each way the count call then refreshes the popover rows and the badges.
+    /// Alert pushes (an invite, a message) and background pushes (`town_clear`, `dm_read`,
+    /// `dm_count`) all land here while the app runs. Each way the count call then refreshes the
+    /// popover rows and the badges.
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
         if let cleared = PushRegistration.clearedInviteIds(userInfo) {
             townNotifier.remove(inviteIds: cleared)
             statusBar.townInvites.removeAll { cleared.contains($0.inviteId) }
+        } else if let sync = DirectMessageAlert.sync(userInfo) {
+            if sync.kind == .read, let threadId = sync.threadId {
+                townNotifier.removeMessageBanners(threadId: threadId)
+            }
+            if let unread = sync.unread { pollingService.applyPushedMessagesUnread(unread) }
         } else if let inviteId = userInfo["invite_id"] as? String, !inviteId.isEmpty {
             townNotifier.admitPush(inviteId: inviteId)
         }

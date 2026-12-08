@@ -107,12 +107,46 @@ final class PollingService: ObservableObject {
         Task { await fetchNotificationCount() }
     }
 
-    private func fetchNotificationCount() async {
+    /// Called whenever the backend says no messages are unread, by poll or by push, so any
+    /// message banners still showing can go. Every such answer calls it, not only a change to
+    /// zero, so banners left from before a launch or a dropped `dm_read` push go too.
+    var onNoUnreadMessages: (() -> Void)?
+
+    /// The total a `dm_read` or `dm_count` push carried, shown at once; the count call that
+    /// follows it has the last word.
+    func applyPushedMessagesUnread(_ count: Int) {
+        setMessagesUnread(count)
+    }
+
+    /// Popover opens refresh the messages row, but no more than once per `popoverRefreshInterval`.
+    static let popoverRefreshInterval: TimeInterval = 15
+    private var lastPopoverRefresh: Date?
+
+    nonisolated static func popoverRefreshDue(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= popoverRefreshInterval || now < last
+    }
+
+    /// The popover opened. Leaves the bell alone: opening clears its badge until the next poll,
+    /// and fresh figures here would put it straight back.
+    func popoverOpened(now: Date = Date()) {
+        guard Self.popoverRefreshDue(last: lastPopoverRefresh, now: now) else { return }
+        lastPopoverRefresh = now
+        Task { await fetchNotificationCount(updateBell: false) }
+    }
+
+    private func setMessagesUnread(_ count: Int) {
+        let count = max(0, count)
+        if count != messagesUnread { messagesUnread = count }
+        if count == 0 { onNoUnreadMessages?() }
+    }
+
+    private func fetchNotificationCount(updateBell: Bool = true) async {
         do {
             let response = try await apiClient.fetchNotificationCount()
-            unreadNotificationCount = response.unread
+            if updateBell { unreadNotificationCount = response.unread }
             if let invites = response.townInvites { townInvites = invites }
-            if let messages = response.messagesUnread, messages != messagesUnread { messagesUnread = max(0, messages) }
+            if let messages = response.messagesUnread { setMessagesUnread(messages) }
         } catch {
             DebugLog.shared.log("Notification count fetch failed: \(error)")
         }

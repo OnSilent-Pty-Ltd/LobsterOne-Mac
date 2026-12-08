@@ -116,6 +116,25 @@ final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Message banners come straight from APNs, so their identifiers aren't known here: they are
+    /// found among the delivered ones by banner group. One thread's after a `dm_read` push, all of
+    /// them (`threadId` nil) once nothing is unread.
+    func removeMessageBanners(threadId: String?) {
+        guard hasBundle else { return }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let ids = await center.deliveredNotifications()
+                .filter {
+                    DirectMessageAlert.isBanner(threadIdentifier: $0.request.content.threadIdentifier,
+                                                userInfo: $0.request.content.userInfo, threadId: threadId)
+                }
+                .map(\.request.identifier)
+            guard !ids.isEmpty else { return }
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+            DebugLog.shared.log("Removed \(ids.count) message banner(s)")
+        }
+    }
+
     func open(inviteId: String) {
         remove(inviteIds: [inviteId])
         if let url = TownInvite.joinURL(inviteId: inviteId) { onOpen(url) }

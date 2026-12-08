@@ -78,3 +78,63 @@ private func dm(url: String? = nil, thread: String? = nil) -> [AnyHashable: Any]
     #expect(DirectMessageAlert.openURL(dm(thread: "  ")) == nil)
     #expect(DirectMessageAlert.openURL(dm()) == nil)
 }
+
+// MARK: - Silent pushes
+
+private func silent(_ type: String, thread: Any? = "t1", unread: Any? = 3) -> [AnyHashable: Any] {
+    var info: [AnyHashable: Any] = ["aps": ["content-available": 1], "type": type]
+    if let thread { info["thread_id"] = thread }
+    if let unread { info["unread"] = unread }
+    return info
+}
+
+/// As APNs hands it over: parsed from JSON, so numbers are NSNumber.
+private func fromJSON(_ json: String) -> [AnyHashable: Any] {
+    (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [AnyHashable: Any] ?? [:]
+}
+
+@Test func readAndCountPushesParse() {
+    #expect(DirectMessageAlert.sync(silent("dm_read")) == .init(kind: .read, threadId: "t1", unread: 3))
+    #expect(DirectMessageAlert.sync(silent("dm_count", unread: 0)) == .init(kind: .count, threadId: "t1", unread: 0))
+    let json = fromJSON(#"{"aps":{"content-available":1},"type":"dm_read","thread_id":"t9","unread":2}"#)
+    #expect(DirectMessageAlert.sync(json) == .init(kind: .read, threadId: "t9", unread: 2))
+}
+
+@Test func otherPushesAreNotSyncs() {
+    #expect(DirectMessageAlert.sync(dm(thread: "t1")) == nil)
+    #expect(DirectMessageAlert.sync(["town_clear": ["a"]]) == nil)
+    #expect(DirectMessageAlert.sync(["invite_id": "abc"]) == nil)
+    #expect(DirectMessageAlert.sync([:]) == nil)
+}
+
+@Test func oddUnreadIsIgnoredButThePushStillCounts() {
+    for value: Any? in [nil, -1, "4", 2.5, true, NSNull(), [1], 1 << 40] {
+        let sync = DirectMessageAlert.sync(silent("dm_count", unread: value))
+        #expect(sync?.kind == .count)
+        #expect(sync?.unread == nil, "\(String(describing: value))")
+    }
+    for json in [#"{"type":"dm_count","unread":true}"#, #"{"type":"dm_count","unread":1.5}"#,
+                 #"{"type":"dm_count","unread":-2}"#, #"{"type":"dm_count","unread":"3"}"#] {
+        #expect(DirectMessageAlert.sync(fromJSON(json))?.unread == nil, "\(json)")
+    }
+    #expect(DirectMessageAlert.sync(fromJSON(#"{"type":"dm_count","unread":7}"#))?.unread == 7)
+}
+
+@Test func missingOrBlankThreadIsNil() {
+    #expect(DirectMessageAlert.sync(silent("dm_read", thread: nil))?.threadId == nil)
+    #expect(DirectMessageAlert.sync(silent("dm_read", thread: "  "))?.threadId == nil)
+    #expect(DirectMessageAlert.sync(silent("dm_read", thread: 42))?.threadId == nil)
+}
+
+@Test func bannersMatchByThreadGroupOrPayload() {
+    #expect(DirectMessageAlert.isBanner(threadIdentifier: "dm-t1", userInfo: [:], threadId: "t1"))
+    #expect(!DirectMessageAlert.isBanner(threadIdentifier: "dm-t12", userInfo: [:], threadId: "t1"))
+    #expect(!DirectMessageAlert.isBanner(threadIdentifier: "dm-t2", userInfo: dm(thread: "t2"), threadId: "t1"))
+    #expect(DirectMessageAlert.isBanner(threadIdentifier: "", userInfo: dm(thread: "t1"), threadId: "t1"))
+    // A town invite or a pace alert is never a message banner.
+    #expect(!DirectMessageAlert.isBanner(threadIdentifier: "town", userInfo: ["invite_id": "t1"], threadId: "t1"))
+    #expect(!DirectMessageAlert.isBanner(threadIdentifier: "town", userInfo: ["invite_id": "t1"], threadId: nil))
+    // With no thread given, every message banner matches.
+    #expect(DirectMessageAlert.isBanner(threadIdentifier: "dm-t1", userInfo: [:], threadId: nil))
+    #expect(DirectMessageAlert.isBanner(threadIdentifier: "", userInfo: dm(), threadId: nil))
+}

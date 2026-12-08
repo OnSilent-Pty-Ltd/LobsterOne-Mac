@@ -264,6 +264,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             Task { await teamMonitor.menuOpened() }
         }
         Task { await diskMonitor.menuOpened() }
+        onPopoverOpened?()
         // The Dashboard tile leads with today's best rank; the service reads the boards at most every few minutes.
         Task { await dashboard.refresh() }
         NSApp.activate()
@@ -316,6 +317,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     var onAWSPageOpened: (() -> Void)?
     var onAddClaudeCodeBand: (() -> Void)?
     var onNotificationsViewed: (() -> Void)?
+    /// The popover is opening: the app refreshes the messages row (throttled there).
+    var onPopoverOpened: (() -> Void)?
     /// Join from a town invite row: AppDelegate opens the town in the browser.
     var onJoinTown: ((String) -> Void)?
     /// Invoked when the user clicks "Download Now" in the block popover.
