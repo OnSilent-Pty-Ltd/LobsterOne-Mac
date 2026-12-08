@@ -64,6 +64,7 @@ extension SampleData {
 
     /// Fills the sample home. Called at launch, before the stores first read it.
     @MainActor static func begin() {
+        SampleSnapshot.drawAtTwiceIfShooting()
         SampleFixtures.writeHome(realHome: realHome)
         DebugLog.shared.log("Sample mode: home is \(home.path); network off")
     }
@@ -87,38 +88,28 @@ nonisolated final class SampleNetworkBlock: URLProtocol {
     override func stopLoading() {}
 }
 /// `LOBSTERONE_SAMPLE_SHOT=<file.png>`: once the screen from `LOBSTERONE_SAMPLE_OPEN` is up, draws
-/// the front window into a PNG at twice its size (sharp on a 1x display too), corners rounded and
-/// outside them clear, and quits. Drawn from the app's own views, so it needs no screen recording permission.
+/// the front window into a PNG at twice its size (sharp on a 1x display too: see
+/// `drawAtTwiceIfShooting`), corners rounded and outside them clear, and quits. Drawn from the app's own views, so it needs no screen recording permission.
 @MainActor enum SampleSnapshot {
+    /// With a shot asked for, every window says it is 2x from launch, so the views draw at 2x
+    /// even on a 1x display. Called before the first window is made.
+    static func drawAtTwiceIfShooting() {
+        guard ProcessInfo.processInfo.environment["LOBSTERONE_SAMPLE_SHOT"] != nil,
+              let original = class_getInstanceMethod(NSWindow.self, #selector(getter: NSWindow.backingScaleFactor)),
+              let twice = class_getInstanceMethod(NSWindow.self, #selector(getter: NSWindow.sampleTwiceScale)) else { return }
+        method_exchangeImplementations(original, twice)
+    }
+
     static func writeAndQuit(to path: String, cornerRadius: CGFloat = 12) {
+        defer { NSApp.terminate(nil) }
         guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 200 }),
               let content = window.contentView else {
             DebugLog.shared.log("Sample mode: no window to draw for \(path)")
-            NSApp.terminate(nil)
             return
         }
-        // On a 1x display the views draw at 1x. Move the content into an offscreen window that
-        // says it is 2x, with the same frame style, so every layer draws again at 2x.
+        // A window's frame view carries the traffic lights; a popover's is only its arrow.
         let isPopover = String(describing: type(of: window)).contains("Popover")
-        let style: NSWindow.StyleMask = isPopover ? [.borderless] : window.styleMask
-        let sharp = RetinaWindow(contentRect: content.frame, styleMask: style, backing: .buffered, defer: false)
-        sharp.titlebarAppearsTransparent = window.titlebarAppearsTransparent
-        sharp.titleVisibility = window.titleVisibility
-        sharp.appearance = window.effectiveAppearance
-        window.contentView = NSView()
-        sharp.contentView = content
-        sharp.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
-        sharp.orderBack(nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            defer { NSApp.terminate(nil) }
-            // A window's frame view carries the traffic lights; a popover's is only its arrow.
-            let view = isPopover ? content : (content.superview ?? content)
-            draw(view, to: path, cornerRadius: cornerRadius)
-        }
-    }
-
-    private final class RetinaWindow: NSWindow {
-        override var backingScaleFactor: CGFloat { 2 }
+        draw(isPopover ? content : (content.superview ?? content), to: path, cornerRadius: cornerRadius)
     }
 
     private static func draw(_ view: NSView, to path: String, cornerRadius: CGFloat) {
@@ -147,5 +138,8 @@ nonisolated final class SampleNetworkBlock: URLProtocol {
         rep?.size = size
         return rep
     }
+}
+private extension NSWindow {
+    @objc var sampleTwiceScale: CGFloat { 2 }
 }
 #endif

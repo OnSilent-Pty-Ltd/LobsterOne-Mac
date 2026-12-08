@@ -53,7 +53,7 @@ LOBSTERONE_SAMPLE_DATA=1 .build/xcode/Build/Products/Debug/LobsterOne.app/Conten
 
 Add `LOBSTERONE_SAMPLE_OPEN=<screen>` to open a screen at launch: `popover`, `popover-crew`, `popover-infra`, `dashboard`, `leaderboard`, `crew`, `hire`, `calendar`, `digest`, `awake`, `cleanup`, `worktrees`, `costs`, `screensaver`, `sounds`, `settings`, `notifications`, `tools`, `account` or `about`. Quit your installed LobsterOne first, or its menu bar item sits next to the sample one.
 
-Add `LOBSTERONE_SAMPLE_SHOT=<file.png>` as well and the app draws that screen to a 2x PNG, sharp on a 1x display too, then quits. `scripts/sample-shots.sh <dir> [screen ...]` builds Debug and does this for each screen; it needs no screen recording permission.
+Add `LOBSTERONE_SAMPLE_SHOT=<file.png>` as well and the app draws that screen to a 2x PNG, sharp on a 1x display too, then quits. `scripts/sample-shots.sh <dir> [screen ...]` builds Debug and does this for each screen; it needs no screen recording permission. Two pages draw blank this way, Sounds and Crew › Hire; take those from the screen instead.
 
 ## Layout
 
