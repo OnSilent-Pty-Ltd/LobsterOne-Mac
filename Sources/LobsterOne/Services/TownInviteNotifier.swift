@@ -116,6 +116,42 @@ final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Message banners come straight from APNs, so their identifiers aren't known here: they are
+    /// found among the delivered ones by banner group. One thread's after a `dm_read` push, all of
+    /// them (`threadId` nil) once nothing is unread.
+    func removeMessageBanners(threadId: String?) {
+        guard hasBundle else { return }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let ids = await center.deliveredNotifications()
+                .filter {
+                    DirectMessageAlert.isBanner(threadIdentifier: $0.request.content.threadIdentifier,
+                                                userInfo: $0.request.content.userInfo, threadId: threadId)
+                }
+                .map(\.request.identifier)
+            guard !ids.isEmpty else { return }
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+            DebugLog.shared.log("Removed \(ids.count) message banner(s)")
+        }
+    }
+
+    /// Reaction banners also come straight from APNs: all of them go once the bell is at zero.
+    func removeReactionBanners() {
+        guard hasBundle else { return }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let ids = await center.deliveredNotifications()
+                .filter {
+                    ReactionAlert.isBanner(threadIdentifier: $0.request.content.threadIdentifier,
+                                           userInfo: $0.request.content.userInfo)
+                }
+                .map(\.request.identifier)
+            guard !ids.isEmpty else { return }
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+            DebugLog.shared.log("Removed \(ids.count) reaction banner(s)")
+        }
+    }
+
     func open(inviteId: String) {
         remove(inviteIds: [inviteId])
         if let url = TownInvite.joinURL(inviteId: inviteId) { onOpen(url) }
@@ -127,7 +163,8 @@ final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
                                             willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         // The backend already applied the person's choice, quiet hours and the per-thread limit.
-        if DirectMessageAlert.isDirectMessage(notification.request.content.userInfo) {
+        let userInfo = notification.request.content.userInfo
+        if DirectMessageAlert.isDirectMessage(userInfo) || ReactionAlert.isReaction(userInfo) {
             completionHandler([.banner, .list, .sound])
             return
         }
@@ -157,6 +194,14 @@ final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
             let url = DirectMessageAlert.openURL(userInfo)
             Task { @MainActor in
                 if let url { self.onOpen(url) } else { DebugLog.shared.log("Message alert had no usable link; nothing opened") }
+            }
+            completionHandler()
+            return
+        }
+        if ReactionAlert.isReaction(userInfo) {
+            let url = ReactionAlert.openURL(userInfo)
+            Task { @MainActor in
+                if let url { self.onOpen(url) } else { DebugLog.shared.log("Reaction alert had no usable link; nothing opened") }
             }
             completionHandler()
             return

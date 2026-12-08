@@ -46,3 +46,28 @@ import Foundation
     service.isScreensaverShowing = { false }
     #expect(service.currentInterval(secondsSinceLastInput: 3600) == 900)
 }
+
+@Test func popoverRefreshIsThrottledToFifteenSeconds() {
+    let now = Date()
+    #expect(PollingService.popoverRefreshDue(last: nil, now: now))
+    #expect(!PollingService.popoverRefreshDue(last: now, now: now))
+    #expect(!PollingService.popoverRefreshDue(last: now.addingTimeInterval(-14), now: now))
+    #expect(PollingService.popoverRefreshDue(last: now.addingTimeInterval(-15), now: now))
+    // A clock set back doesn't lock it out.
+    #expect(PollingService.popoverRefreshDue(last: now.addingTimeInterval(60), now: now))
+}
+
+@MainActor @Test func pushedMessageCountShowsAndZeroClearsBanners() {
+    let polling = PollingService(activityMonitor: ActivityMonitor(idleThreshold: 1800))
+    var cleared = 0
+    polling.onNoUnreadMessages = { cleared += 1 }
+    polling.applyPushedMessagesUnread(4)
+    #expect(polling.messagesUnread == 4)
+    #expect(cleared == 0)
+    polling.applyPushedMessagesUnread(0)
+    #expect(polling.messagesUnread == 0)
+    #expect(cleared == 1)
+    // Zero again still clears: a banner may have come in since.
+    polling.applyPushedMessagesUnread(0)
+    #expect(cleared == 2)
+}

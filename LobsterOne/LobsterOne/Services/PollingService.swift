@@ -107,20 +107,89 @@ final class PollingService: ObservableObject {
         Task { await fetchNotificationCount() }
     }
 
+    /// Called whenever the backend says no messages are unread, by poll or by push, so any
+    /// message banners still showing can go. Every such answer calls it, not only a change to
+    /// zero, so banners left from before a launch or a dropped `dm_read` push go too.
+    var onNoUnreadMessages: (() -> Void)?
+
+    /// The total a `dm_read` or `dm_count` push carried, shown at once; the count call that
+    /// follows it has the last word.
+    func applyPushedMessagesUnread(_ count: Int) {
+        setMessagesUnread(count)
+    }
+
+    /// Called whenever the backend says nothing on the bell is unread, by poll or by push, so
+    /// reaction banners still showing can go. Like `onNoUnreadMessages`, on every such answer.
+    var onNoUnreadNotifications: (() -> Void)?
+
+    /// The bell total a `reaction` or `bell` push carried, shown at once; the count call that
+    /// follows it has the last word.
+    func applyPushedNotificationsUnread(_ count: Int) {
+        guard Self.bellAnswerUsable(count, markReadOverlapped: markReadsInFlight > 0) else { return }
+        setNotificationsUnread(count)
+    }
+
+    /// Mark-read calls started, and those not yet answered. A count fetched or pushed while one
+    /// is on its way may predate it, so a total above zero from then is dropped; the `bell` push
+    /// the backend sends once it has marked them, or the next poll, has the true figure.
+    private var markReadsStarted = 0
+    private var markReadsInFlight = 0
+
+    nonisolated static func bellAnswerUsable(_ count: Int, markReadOverlapped: Bool) -> Bool {
+        count == 0 || !markReadOverlapped
+    }
+
+    /// Popover opens refresh the count, but no more than once per `popoverRefreshInterval`.
+    nonisolated static let popoverRefreshInterval: TimeInterval = 15
+    private var lastPopoverRefresh: Date?
+
+    nonisolated static func popoverRefreshDue(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= popoverRefreshInterval || now < last
+    }
+
+    /// The popover opened. The bell badge it just cleared stays cleared: `BellBadge` only shows
+    /// a total higher than the one seen on opening.
+    func popoverOpened(now: Date = Date()) {
+        guard Self.popoverRefreshDue(last: lastPopoverRefresh, now: now) else { return }
+        lastPopoverRefresh = now
+        Task { await fetchNotificationCount() }
+    }
+
+    private func setNotificationsUnread(_ count: Int) {
+        let count = max(0, count)
+        if count != unreadNotificationCount { unreadNotificationCount = count }
+        if count == 0 { onNoUnreadNotifications?() }
+    }
+
+    private func setMessagesUnread(_ count: Int) {
+        let count = max(0, count)
+        if count != messagesUnread { messagesUnread = count }
+        if count == 0 { onNoUnreadMessages?() }
+    }
+
     private func fetchNotificationCount() async {
+        let markReadWasInFlight = markReadsInFlight > 0
+        let markReadsBefore = markReadsStarted
         do {
             let response = try await apiClient.fetchNotificationCount()
-            unreadNotificationCount = response.unread
+            let overlapped = markReadWasInFlight || markReadsStarted != markReadsBefore || markReadsInFlight > 0
+            if Self.bellAnswerUsable(response.unread, markReadOverlapped: overlapped) {
+                setNotificationsUnread(response.unread)
+            }
             if let invites = response.townInvites { townInvites = invites }
-            if let messages = response.messagesUnread, messages != messagesUnread { messagesUnread = max(0, messages) }
+            if let messages = response.messagesUnread { setMessagesUnread(messages) }
         } catch {
             DebugLog.shared.log("Notification count fetch failed: \(error)")
         }
     }
 
     func markAllNotificationsRead() {
-        unreadNotificationCount = 0
+        setNotificationsUnread(0)
+        markReadsStarted += 1
+        markReadsInFlight += 1
         Task {
+            defer { markReadsInFlight -= 1 }
             do {
                 try await apiClient.markAllNotificationsRead()
             } catch {
