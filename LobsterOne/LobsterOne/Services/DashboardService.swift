@@ -19,6 +19,10 @@ final class DashboardService: ObservableObject {
     /// when picked, and kept until the boards are next read.
     @Published private(set) var raceMetric = "lines_net"
     @Published private(set) var otherRaces: [String: RaceLoad] = [:]
+    /// The popover's boards, cut to the people around you. Kept apart from the page's race so
+    /// switching one never switches the other.
+    @Published private(set) var nearYou: [String: RaceLoad] = [:]
+    private var nearYouRead: [String: Date] = [:]
 
     enum RaceLoad: Equatable {
         case loading
@@ -42,7 +46,8 @@ final class DashboardService: ObservableObject {
 
     /// For previews and the render test: a page with figures already in place.
     init(today: DashboardToday?, burn: SevenDayBurn?, state: DashboardState, awaitingFirstPoll: Bool = false,
-         raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:]) {
+         raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:],
+         nearYou: [String: DashboardRace] = [:]) {
         self.keychain = KeychainService()
         self.auth = AuthService()
         self.session = .shared
@@ -52,6 +57,8 @@ final class DashboardService: ObservableObject {
         self.awaitingFirstPoll = awaitingFirstPoll
         self.raceMetric = raceMetric
         self.otherRaces = otherRaces.mapValues { .ready($0) }
+        self.nearYou = nearYou.mapValues { .ready($0) }
+        self.nearYouRead = nearYou.mapValues { _ in .distantFuture }
         self.lastFetch = .distantFuture
     }
 
@@ -88,6 +95,35 @@ final class DashboardService: ObservableObject {
         } catch {
             DebugLog.shared.log("Dashboard: race on \(metric) could not be read: \(error.localizedDescription)")
             otherRaces[metric] = .failed
+        }
+    }
+
+    /// Reads today's `metric` board around you, unless it was read in the last `maxAge` seconds.
+    /// A board already in hand stays on show while it is read again, so the flaps only turn
+    /// for what changed.
+    func readNearYou(_ metric: String, maxAge: TimeInterval = 50) async {
+        if let read = nearYouRead[metric], Date().timeIntervalSince(read) < maxAge { return }
+        guard let tokens = try? keychain.getTokens() else { return }
+        nearYouRead[metric] = Date()
+        if nearYou[metric] == nil { nearYou[metric] = .loading }
+        // Read in a task of its own: the popover cancels its polling when the tab changes or it
+        // closes, and that must not cut a read short and leave the board marked as failed.
+        let path = "/v1/leaderboard/daily?metric=\(metric)"
+        let read = Task { try await get(path, idToken: tokens.idToken) }
+        do {
+            nearYou[metric] = .ready(try DashboardDecode.nearYou(try await read.value))
+        } catch is CancellationError {
+            nearYouRead[metric] = nil
+        } catch let error as URLError where error.code == .cancelled {
+            nearYouRead[metric] = nil
+        } catch Failure.unauthorized where !fetching {
+            // The boards' refresh renews the session; the next tick reads this board again.
+            nearYouRead[metric] = nil
+            await refresh(force: true)
+        } catch {
+            DebugLog.shared.log("Dashboard: board near you on \(metric) could not be read: \(error.localizedDescription)")
+            if case .ready = nearYou[metric] { return }
+            nearYou[metric] = .failed
         }
     }
 

@@ -23,6 +23,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// Unread count captured when the popover opened. The live count is cleared on open (the
     /// menu bar badge goes away) but the banner should stay visible while the popover is up.
     @Published private(set) var bannerUnreadCount: Int = 0
+    /// True while the popover is on screen. Its view lives on between opens, so whatever
+    /// polls from it (the Dashboard board) watches this to stop when it closes.
+    @Published private(set) var popoverOpen = false
     /// AWS costs, once connected: the popover gains its AWS page.
     @Published var awsConnected = false
     var costMonitor: CostMonitor?
@@ -235,6 +238,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     func showPopover() {
         guard let popover, let button = statusItem?.button, !popover.isShown else { return }
         buildMenu()
+        popoverOpen = true
         bannerUnreadCount = unreadNotificationCount
         if unreadNotificationCount > 0 {
             unreadNotificationCount = 0
@@ -287,7 +291,10 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     }
 
     nonisolated func popoverDidClose(_ notification: Notification) {
-        Task { @MainActor in self.bannerUnreadCount = 0 }
+        Task { @MainActor in
+            self.bannerUnreadCount = 0
+            self.popoverOpen = false
+        }
     }
 
     /// Opens the app window at a page.

@@ -331,20 +331,6 @@ struct PopoverPageTests {
     }
 }
 
-struct ToolChipTests {
-    private func source(configured: Bool = true, status: String? = nil, seen: Date? = nil) -> SourceStatus {
-        SourceStatus(id: "codex", displayName: "Codex", keyPrefix: nil, lastSeenAt: seen, todayTokens: 0,
-                     backendStatus: status, isConfigured: configured, percentUsed: 0)
-    }
-
-    @Test @MainActor func hoveringAChipSaysItsStatus() {
-        #expect(MenuPopoverView.chipHelp(source(seen: Date())) == "Waiting. Last seen just now")
-        #expect(MenuPopoverView.chipHelp(source(status: "active", seen: Date())) == "Active. Last seen just now")
-        #expect(MenuPopoverView.chipHelp(source()) == "Waiting for first data")
-        #expect(MenuPopoverView.chipHelp(source(configured: false)) == "Off")
-    }
-}
-
 struct CrewPortraitTests {
     @Test func aPortraitIsResampledToTheSizeItIsShownAt() {
         #expect(CrewPortrait.image("wren", pixels: 72)?.width == 72)

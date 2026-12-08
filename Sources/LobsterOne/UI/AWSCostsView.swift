@@ -498,7 +498,8 @@ struct AccountCostRow: View {
                 details.transition(.opacity)
             }
         }
-        .background(background)
+        // A plain rectangle: a bare colour would take the card's rounded corners on every row.
+        .background(background, in: Rectangle())
         .onHover { hovering = $0 }
     }
 

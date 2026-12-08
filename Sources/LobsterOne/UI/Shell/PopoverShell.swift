@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The popover's Code page as a launcher: the limits and the week's spend in one card, then a
-/// tile per feature that opens the app window there. Each tile says one live fact.
+/// row per feature that opens the app window there. Each row says one live fact.
 enum LauncherPalette {
     /// The same cream as `LanternPalette.ground`, as an NSColor for the popover's frame and arrow.
     static let groundNS = PopoverPalette.dynamic(light: 0xF4EFE8, dark: 0x1F1A17)
@@ -37,16 +37,31 @@ struct LauncherGlyph: View {
 
 // MARK: - Usage
 
-/// Session and week side by side, extra usage when it is on, then the last seven days.
+/// The last seven days, then session and week side by side, and extra usage when it is on.
 struct LauncherUsageCard: View {
     let quota: AnthropicQuotaState?
     let burn: SevenDayBurn?
     let now: Date
     let resetText: (Date?) -> String?
+    /// Clicking the card opens the Dashboard.
+    var open: (() -> Void)?
     @State private var hoveredDay: Int?
+    @State private var hoveringCard = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(paceWarnings, id: \.limit) { item in
+                paceBanner(item.warning, limit: item.limit)
+            }
+            card
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let burn, burn.totalTokens > 0 {
+                spend(burn)
+            }
             if let quota, quota.fiveHourPct != nil || quota.sevenDayPct != nil {
                 HStack(alignment: .top, spacing: 14) {
                     if let pct = quota.fiveHourPct {
@@ -60,19 +75,68 @@ struct LauncherUsageCard: View {
                     credits(used: used, limit: limit)
                 }
             }
-            if let burn, burn.totalTokens > 0 {
-                spend(burn)
-            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .lanternGroup()
+        .overlay(RoundedRectangle(cornerRadius: 14)
+            .strokeBorder(open != nil && hoveringCard ? LanternPalette.cardLineHover : .clear)
+            .allowsHitTesting(false))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture { open?() }
+        .onHover { hoveringCard = $0 }
+        .accessibilityAddTraits(open != nil ? .isButton : [])
+        .accessibilityHint(open != nil ? "Opens the Dashboard" : "")
+    }
+
+    // MARK: Pace
+
+    /// Each limit that will run out before it resets, session first.
+    private var paceWarnings: [(limit: SessionPace.Limit, warning: SessionPace.Warning)] {
+        guard let quota else { return [] }
+        let limits: [(SessionPace.Limit, Double?, Date?)] = [
+            (.session, quota.fiveHourPct, quota.fiveHourResetsAt),
+            (.week, quota.sevenDayPct, quota.sevenDayResetsAt),
+        ]
+        return limits.compactMap { limit, pct, resetsAt in
+            guard let pct, let resetsAt,
+                  let warning = SessionPace.warning(percent: pct, resetsAt: resetsAt, now: now, limit: limit) else { return nil }
+            return (limit, warning)
+        }
+    }
+
+    /// A limit that will run out before it resets says so in a strip above the card, where it
+    /// is read first. The full sentence is the tooltip.
+    private func paceBanner(_ warning: SessionPace.Warning, limit: SessionPace.Limit) -> some View {
+        let lines = MenuPopoverView.paceLines(warning)
+        let sentence = MenuPopoverView.paceSentence(warning, limit: limit)
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(spacing: 5) {
+                LineGlyph(data: HorizonGlyphs.warning, size: 12, lineWidth: 2)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                Text("\(limit == .session ? "Session" : "Week") \(lines.cap.prefix(1).lowercased() + lines.cap.dropFirst())")
+                    .font(BrandFonts.sans(12.5, weight: .semibold))
+            }
+            .foregroundStyle(PopoverPalette.warningText)
+            Spacer(minLength: 4)
+            Text(lines.gap)
+                .font(BrandFonts.sans(12))
+                .foregroundStyle(LanternPalette.secondary)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(PopoverPalette.warningBackground, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .help(sentence)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(sentence)
     }
 
     // MARK: Meters
 
-    /// A limit that will run out before it resets says so under its own bar, so warnings never
-    /// stack above the card. When it resets is the tooltip.
+    /// The pace warning sits above the card; the meter keeps it in its tooltip.
     private func meter(_ title: String, _ percent: Double, accent: Color, resetsAt: Date?, limit: SessionPace.Limit) -> some View {
         let warning = resetsAt.flatMap { SessionPace.warning(percent: percent, resetsAt: $0, now: now, limit: limit) }
         let sentence = warning.map { MenuPopoverView.paceSentence($0, limit: limit) }
@@ -89,22 +153,6 @@ struct LauncherUsageCard: View {
                     .foregroundStyle(critical ? PopoverPalette.criticalText : LanternPalette.text)
             }
             LauncherBar(fraction: percent / 100, fill: critical ? PopoverPalette.critical : accent)
-            if let warning {
-                let lines = MenuPopoverView.paceLines(warning)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        LineGlyph(data: HorizonGlyphs.warning, size: 12, lineWidth: 2)
-                        Text(lines.cap).font(BrandFonts.sans(12, weight: .semibold))
-                    }
-                    .foregroundStyle(PopoverPalette.criticalText)
-                    Text(lines.gap)
-                        .font(BrandFonts.sans(11.5))
-                        .foregroundStyle(LanternPalette.secondary)
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .padding(.top, 2)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -245,11 +293,11 @@ struct LauncherBar: View {
     }
 }
 
-// MARK: - Tiles
+// MARK: - Rows
 
-/// One feature: its icon, its name, one fact. `hot` tints it Blush when there is something to do;
-/// `loading` says the fact is still being found, quietly, with the loading dots after it.
-struct LauncherTile: View {
+/// One feature on one line: its icon, its name, one fact, and a chevron. `hot` tints the row Blush
+/// when there is something to do; `loading` says the fact is still being found, with the dots after it.
+struct LauncherRow: View {
     let glyph: String
     let title: String
     let fact: String
@@ -261,31 +309,27 @@ struct LauncherTile: View {
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 10) {
-                LauncherGlyph(data: glyph)
+            HStack(spacing: 10) {
+                LauncherGlyph(data: glyph, size: 16)
                     .foregroundStyle(hot ? PopoverPalette.brandText : LanternPalette.text)
                 Text(title)
                     .font(BrandFonts.sans(13))
                     .foregroundStyle(hot ? LauncherPalette.hotText : LanternPalette.secondary)
                     .lineLimit(1)
-                HStack(alignment: .lastTextBaseline, spacing: 7) {
-                    Text(fact)
-                        .font(BrandFonts.sans(19, weight: .heavy))
-                        .tracking(-0.02 * 19)
-                        .foregroundStyle(hot ? LauncherPalette.hotText : loading ? LanternPalette.secondary : LanternPalette.text)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    if loading { LanternDots(size: 4.5).padding(.bottom, 4) }
-                }
+                Spacer(minLength: 8)
+                if loading { LanternDots(size: 4) }
+                Text(fact)
+                    .font(BrandFonts.sans(13.5, weight: .bold))
+                    .foregroundStyle(hot ? LauncherPalette.hotText : loading ? LanternPalette.secondary : LanternPalette.text)
+                    .lineLimit(1)
+                LauncherChevron(hot: hot, hovering: hovering)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-            .background(hot ? PopoverPalette.blush : LanternPalette.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(hot ? LauncherPalette.hotLine : hovering ? LanternPalette.cardLineHover : LanternPalette.cardLine))
-            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(LauncherRowFill(hot: hot, hovering: hovering))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(LanternPress(depth: 0.97))
+        .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(help ?? "Open \(title)")
         .accessibilityLabel(loading ? "\(title): \(fact), loading" : "\(title): \(fact)")
@@ -293,45 +337,167 @@ struct LauncherTile: View {
     }
 }
 
-/// Your best place on today's boards, else today's own figures from the status poll.
-struct LauncherDashboardTile: View {
-    @ObservedObject var service: DashboardService
-    /// Tokens so far today from the status poll, for when the boards have not been read.
-    let todayTokens: Int
-    /// The status poll has not answered yet, so no tokens may only mean none known so far.
-    var awaitingFirstPoll = false
-    let open: () -> Void
+/// A row's fill: Blush when hot, a tint under the pointer. Always a plain rectangle, so the
+/// rows stay square inside the card's rounded corners.
+struct LauncherRowFill: View {
+    let hot: Bool
+    let hovering: Bool
 
     var body: some View {
-        LauncherTile(glyph: LauncherGlyphs.dashboard, title: "Dashboard", fact: reading ? "Reading" : fact, loading: reading,
-                     help: "Open the Dashboard", open: open)
-    }
-
-    /// Nothing to say yet: the boards are being read, or the poll has not answered, and there is no figure in hand.
-    private var reading: Bool {
-        if case .ready = service.state { return false }
-        if let today = service.today, today.linesNet > 0 || today.tokens > 0 { return false }
-        if todayTokens > 0 { return false }
-        if case .loading = service.state { return true }
-        return awaitingFirstPoll
-    }
-
-    private var fact: String {
-        if case .ready(let boards) = service.state, let best = boards.best {
-            return "#\(best.rank) in \(best.shortTitle)"
-        }
-        if let today = service.today, today.linesNet > 0 {
-            return "\(today.linesNet.formatted()) lines"
-        }
-        let tokens = service.today?.tokens ?? todayTokens
-        if tokens > 0 { return "\(SevenDayBurn.formatTokens(tokens)) tokens" }
-        if case .ready = service.state { return "No rank yet" }
-        return "Your numbers"
+        Rectangle().fill(hot ? PopoverPalette.blush : hovering ? PopoverPalette.cardHover : .clear)
     }
 }
 
-/// Today's jobs, or the crew; whatever needs a look comes first and turns the tile Blush.
-struct LauncherCrewTile: View {
+struct LauncherChevron: View {
+    var hot = false
+    let hovering: Bool
+
+    var body: some View {
+        LineGlyph(data: HorizonGlyphs.chevronDown, size: 11, lineWidth: 2.2)
+            .rotationEffect(.degrees(-90))
+            .foregroundStyle(hot ? LauncherPalette.hotText : PopoverPalette.tertiary)
+            .opacity(hovering ? 1 : 0.6)
+    }
+}
+
+/// The leaderboard gets the most room: today's board around you, as a departure board. Lines,
+/// PRs and active time, switched by the tabs or a sideways swipe; the board on show is read
+/// again each minute while the popover is open, and the flaps turn for whatever moved.
+struct LauncherLeaderboardRow: View {
+    @ObservedObject var service: DashboardService
+    /// The popover is on screen. Its view outlives a close, so this is what stops the reads.
+    var isOpen = true
+    let open: () -> Void
+    @State private var metric = BoardMetric.all[0]
+    /// Each board's last ranks by name, and how each person moved at the last change.
+    @State private var lastRanks: [String: [String: Int]] = [:]
+    @State private var moves: [String: [String: Int]] = [:]
+    @State private var swipe = SwipeTracker()
+    @State private var hoveringTitle = false
+
+    static let readEvery: Duration = .seconds(60)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button(action: open) {
+                    HStack(spacing: 8) {
+                        LauncherGlyph(data: LauncherGlyphs.dashboard, size: 16)
+                        Text("Leaderboard")
+                            .font(BrandFonts.sans(13, weight: .semibold))
+                        LauncherChevron(hovering: hoveringTitle)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringTitle = $0 }
+                .help("Open the leaderboards")
+                Spacer(minLength: 6)
+                tabs
+            }
+
+            DepartureBoard(metric: metric, race: race, message: message, moves: moves[metric] ?? [:])
+                .contentShape(Rectangle())
+                .onTapGesture(perform: open)
+                .gesture(DragGesture(minimumDistance: 14).onEnded { drag in
+                    guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                    step(drag.translation.width < 0 ? 1 : -1)
+                })
+                .onHover { inside in inside ? swipe.start() : swipe.stop() }
+                .help("Swipe sideways for the next board. Click to open the leaderboards.")
+
+            if let note {
+                Text(note)
+                    .font(BrandFonts.sans(12))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .onAppear { swipe.onStep = { step($0) } }
+        .onDisappear { swipe.stop() }
+        .onChange(of: service.nearYou) { _, boards in noteMoves(boards) }
+        .task(id: "\(metric) \(isOpen)") {
+            guard isOpen else { return }
+            while !Task.isCancelled {
+                await service.readNearYou(metric)
+                try? await Task.sleep(for: Self.readEvery)
+            }
+        }
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 2) {
+            ForEach(BoardMetric.all, id: \.self) { item in
+                let on = item == metric
+                Button { select(item) } label: {
+                    Text(BoardMetric.tab(item))
+                        .font(BrandFonts.sans(11.5, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? LanternPalette.onInk : LanternPalette.secondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(on ? LanternPalette.ink : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+
+    private func step(_ by: Int) {
+        let all = BoardMetric.all
+        let index = all.firstIndex(of: metric) ?? 0
+        select(all[(index + by + all.count) % all.count])
+    }
+
+    private func select(_ item: String) {
+        guard item != metric else { return }
+        metric = item
+    }
+
+    private var race: DashboardRace? {
+        if case .ready(let race) = service.nearYou[metric] { return race }
+        return nil
+    }
+
+    /// What the middle line says when there are no rows to show.
+    private var message: String? {
+        if case .signedOut = service.state { return "SIGN IN" }
+        switch service.nearYou[metric] {
+        case .ready(let race): return race.rows.isEmpty ? "NOBODY YET" : nil
+        case .failed: return "NO SIGNAL"
+        case .loading, nil: return "READING"
+        }
+    }
+
+    /// Where you stand: the gap to the place above, or that you are not on this board yet.
+    private var note: String? {
+        guard let race, !race.rows.isEmpty else { return nil }
+        return DashboardRaceBoard.note(race, metric: metric)
+    }
+
+    /// Compares each board with its last read; whoever changed place gets an arrow, which
+    /// stays until the next change on that board.
+    private func noteMoves(_ boards: [String: DashboardService.RaceLoad]) {
+        for (item, load) in boards {
+            guard case .ready(let race) = load else { continue }
+            let ranks = Dictionary(race.rows.map { ($0.name, $0.rank) }, uniquingKeysWith: { first, _ in first })
+            defer { lastRanks[item] = ranks }
+            guard let before = lastRanks[item], before != ranks else { continue }
+            var changed: [String: Int] = [:]
+            for (name, rank) in ranks {
+                if let was = before[name], was != rank { changed[name] = was - rank }
+            }
+            moves[item] = changed
+        }
+    }
+}
+
+/// Today's jobs, or the agents; whatever needs a look comes first and turns the row Blush.
+struct LauncherCrewRow: View {
     @ObservedObject var team: TeamMonitor
     @ObservedObject var calendar: CrewCalendarMonitor
     /// Opens where the first thing needing a look is dealt with.
@@ -340,7 +506,8 @@ struct LauncherCrewTile: View {
     var body: some View {
         let attention = team.report.attention
         let jobs = todaysJobs
-        let members = team.snapshot?.members.count ?? 0
+        // The list shows Aurelia after the members, so she counts too.
+        let members = team.snapshot.map { $0.members.isEmpty ? 0 : $0.members.count + 1 } ?? 0
         // The first read of the crew is under way: "Hire your first" would be a guess.
         let reading = team.snapshot == nil && team.isRefreshing && attention.isEmpty && jobs == 0
         let fact: String = if reading {
@@ -350,12 +517,12 @@ struct LauncherCrewTile: View {
         } else if jobs > 0 {
             jobs == 1 ? "1 job today" : "\(jobs) jobs today"
         } else if members > 0 {
-            "\(members) on the crew"
+            "\(members) agents"
         } else {
             "Hire your first"
         }
-        LauncherTile(glyph: LauncherGlyphs.crew, title: "Crew", fact: fact, hot: !attention.isEmpty, loading: reading,
-                     help: attention.first.map { "\($0.displayName): \(Self.what($0.kind))" } ?? "Open Crew") {
+        LauncherRow(glyph: LauncherGlyphs.crew, title: "Agents", fact: fact, hot: !attention.isEmpty, loading: reading,
+                     help: attention.first.map { "\($0.displayName): \(Self.what($0.kind))" } ?? "Open Agents") {
             open(attention.first)
         }
     }
@@ -377,20 +544,20 @@ struct LauncherCrewTile: View {
 }
 
 /// Off, or what is keeping the Mac awake, in Awake's own words.
-struct LauncherAwakeTile: View {
+struct LauncherAwakeRow: View {
     @ObservedObject var model: AwakeModel
     let open: () -> Void
 
     var body: some View {
         let headline = AwakeHeadline(model)
-        LauncherTile(glyph: LauncherGlyphs.awake, title: "Awake", fact: model.hold.isHolding ? headline.big : "Off",
+        LauncherRow(glyph: LauncherGlyphs.awake, title: "Awake", fact: model.hold.isHolding ? headline.big : "Off",
                      help: model.hold.isHolding ? "\(headline.label) \(headline.big). \(headline.short)" : "Awake: your Mac sleeps as usual",
                      open: open)
     }
 }
 
 /// What can be freed safely, the same figure the Clean up page offers to clear.
-struct LauncherCleanUpTile: View {
+struct LauncherCleanUpRow: View {
     @ObservedObject var monitor: DiskMonitor
     let open: () -> Void
 
@@ -416,7 +583,7 @@ struct LauncherCleanUpTile: View {
         } else {
             "See what your coding agents have left on this Mac, and clear what is safe"
         }
-        LauncherTile(glyph: LauncherGlyphs.cleanUp, title: "Clean up", fact: fact, hot: looked && totals.measured && safe > 0,
+        LauncherRow(glyph: LauncherGlyphs.cleanUp, title: "Clean up", fact: fact, hot: looked && totals.measured && safe > 0,
                      loading: !looked || !totals.measured, help: help, open: open)
     }
 }
