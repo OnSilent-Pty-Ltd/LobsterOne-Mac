@@ -50,14 +50,14 @@ enum SampleFixtures {
         ]
     }
 
-    /// The last seven days: 8.0M tokens, $4.82, today last.
+    /// The last seven days: 8.0M tokens, $819.28 at today's rate (about $0.10 per 1K tokens), today last.
     static func burn(now: Date = Date()) -> SevenDayBurn {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyy-MM-dd"
         let tokens = [900_000, 1_100_000, 1_400_000, 700_000, 1_600_000, 1_980_500, today.tokens]
-        let costs = [0.54, 0.66, 0.84, 0.42, 0.96, 1.21, 0.19]
+        let costs = [92.17, 112.65, 143.37, 71.69, 163.86, 202.82, today.costUsd]
         let days = tokens.indices.map { i in
             SevenDayBurn.Day(date: formatter.string(from: now.addingTimeInterval(Double(i - 6) * 86_400)),
                              tokens: tokens[i], costUsd: costs[i])
