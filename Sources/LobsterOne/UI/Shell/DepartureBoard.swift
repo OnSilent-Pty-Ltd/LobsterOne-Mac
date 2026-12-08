@@ -70,7 +70,7 @@ struct FlapCell: View {
                 .font(BrandFonts.mono(12.5, weight: .semibold))
                 .foregroundStyle(color)
                 .scaleEffect(x: 1, y: open, anchor: .center)
-                .brightness(-(1 - open) * 0.5)
+                .brightness(Double(open - 1) * 0.5)
             Rectangle().fill(BoardPalette.seam).frame(height: 1)
         }
         .frame(width: width, height: height)
