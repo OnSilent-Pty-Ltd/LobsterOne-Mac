@@ -337,6 +337,51 @@ struct LauncherRow: View {
     }
 }
 
+/// The emoji strip under the board for one person: the quick four, yours ringed (press it again
+/// to take it back), and a close button. Same four as the web.
+struct ReactionStrip: View {
+    let name: String
+    let mine: String?
+    let pick: (String?) -> Void
+    let close: () -> Void
+
+    static let quick: [(emoji: String, word: String)] = [("🔥", "Fire"), ("👏", "Applause"), ("🚀", "Rocket"), ("👍", "Thumbs up")]
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("React to \(name.split(separator: " ").first.map(String.init) ?? name)")
+                .font(BrandFonts.sans(12))
+                .foregroundStyle(LanternPalette.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            ForEach(Self.quick, id: \.emoji) { item in
+                let on = mine == item.emoji
+                Button { pick(on ? nil : item.emoji) } label: {
+                    Text(item.emoji)
+                        .font(.system(size: 15))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(on ? PopoverPalette.blush : PopoverPalette.card))
+                        .overlay(Circle().stroke(on ? PopoverPalette.brand : .clear, lineWidth: 1.5))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(on ? "\(item.word): yours, press to take it back" : item.word)
+                .accessibilityLabel(on ? "\(item.word), yours. Take it back" : item.word)
+            }
+            Button(action: close) {
+                Text("✕")
+                    .font(BrandFonts.sans(11, weight: .semibold))
+                    .foregroundStyle(PopoverPalette.tertiary)
+                    .frame(width: 22, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Close")
+            .accessibilityLabel("Close reactions")
+        }
+    }
+}
+
 /// A row's fill: Blush when hot, a tint under the pointer. Always a plain rectangle, so the
 /// rows stay square inside the card's rounded corners.
 struct LauncherRowFill: View {
@@ -374,6 +419,8 @@ struct LauncherLeaderboardRow: View {
     @State private var moves: [String: [String: Int]] = [:]
     @State private var swipe = SwipeTracker()
     @State private var hoveringTitle = false
+    /// The person whose emoji strip is open under the board.
+    @State private var reacting: DashboardRace.Row?
 
     static let readEvery: Duration = .seconds(60)
 
@@ -396,7 +443,10 @@ struct LauncherLeaderboardRow: View {
                 tabs
             }
 
-            DepartureBoard(metric: metric, race: race, message: message, moves: moves[metric] ?? [:])
+            DepartureBoard(metric: metric, race: race, message: message, moves: moves[metric] ?? [:],
+                           reactions: service.boardReactions[metric] ?? BoardReactions(),
+                           reacting: reacting?.userId,
+                           onReactTap: { row in reacting = reacting?.userId == row.userId ? nil : row })
                 .contentShape(Rectangle())
                 .onTapGesture(perform: open)
                 .gesture(DragGesture(minimumDistance: 14).onEnded { drag in
@@ -406,7 +456,18 @@ struct LauncherLeaderboardRow: View {
                 .onHover { inside in inside ? swipe.start() : swipe.stop() }
                 .help("Swipe sideways for the next board. Click to open the leaderboards.")
 
-            if let note {
+            if let reacting {
+                ReactionStrip(
+                    name: reacting.name,
+                    mine: service.boardReactions[metric]?.mine[reacting.userId],
+                    pick: { emoji in
+                        let id = reacting.userId
+                        self.reacting = nil
+                        Task { await service.react(metric, to: id, emoji: emoji) }
+                    },
+                    close: { self.reacting = nil }
+                )
+            } else if let note {
                 Text(note)
                     .font(BrandFonts.sans(12))
                     .foregroundStyle(LanternPalette.secondary)
@@ -423,6 +484,7 @@ struct LauncherLeaderboardRow: View {
             guard isOpen else { return }
             while !Task.isCancelled {
                 await service.readNearYou(metric)
+                await service.readReactions(metric)
                 try? await Task.sleep(for: Self.readEvery)
             }
         }
@@ -456,6 +518,7 @@ struct LauncherLeaderboardRow: View {
     private func select(_ item: String) {
         guard item != metric else { return }
         metric = item
+        reacting = nil
     }
 
     private var race: DashboardRace? {

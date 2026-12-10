@@ -137,6 +137,13 @@ struct DepartureBoard: View {
     /// Shown in the middle line in place of rows: "READING", "SIGN IN", and the like.
     let message: String?
     let moves: [String: Int]
+    /// Today's reactions on this board. Nil leaves the reaction column out.
+    var reactions: BoardReactions? = nil
+    /// The person whose emoji strip is open under the board, by user id.
+    var reacting: String? = nil
+    /// A line's reaction slot was pressed (never yours).
+    var onReactTap: ((DashboardRace.Row) -> Void)? = nil
+    @State private var hoveredSlot: Int?
 
     /// The most lines the board holds: you, and the span above and below.
     static let lines = DashboardDecode.nearYouSpan * 2 + 1
@@ -154,10 +161,13 @@ struct DepartureBoard: View {
     private static let moveGap: CGFloat = 4
     private static let headingHeight: CGFloat = 12
     private static let headingGap: CGFloat = 6
+    /// The reaction slot after the move flap: an emoji and a count.
+    private static let reactionWidth: CGFloat = 36
+    private static let reactionGap: CGFloat = 5
 
     var body: some View {
         GeometryReader { geo in
-            let nameCells = Self.nameCells(width: geo.size.width)
+            let nameCells = Self.nameCells(width: geo.size.width - (reactions == nil ? 0 : Self.reactionWidth + Self.reactionGap))
             VStack(alignment: .leading, spacing: Self.headingGap) {
                 headings(nameCells: nameCells)
                 VStack(alignment: .leading, spacing: Self.lineSpacing) {
@@ -175,6 +185,13 @@ struct DepartureBoard: View {
         .background(BoardPalette.board, in: RoundedRectangle(cornerRadius: 10))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+        .accessibilityActions {
+            if reactions != nil, let onReactTap, message == nil {
+                ForEach(race?.rows.filter { !$0.isYou && !$0.userId.isEmpty } ?? [], id: \.userId) { row in
+                    Button("React to \(row.name)") { onReactTap(row) }
+                }
+            }
+        }
     }
 
     /// RANK, USER and the board's unit, each over its own column.
@@ -237,7 +254,47 @@ struct DepartureBoard: View {
             FlapCell(character: move > 0 ? "\u{25B2}" : move < 0 ? "\u{25BC}" : " ",
                      color: move > 0 ? BoardPalette.up : BoardPalette.down, fill: fill,
                      delay: delay + 0.1, width: Self.cellWidth)
+            if reactions != nil {
+                Spacer().frame(width: Self.reactionGap)
+                reactionSlot(slot, row: row)
+            }
         }
+    }
+
+    /// A line's reactions: the emoji I gave (else the most given) and how many in all, or a
+    /// faint plus under the pointer. Pressing it opens the emoji strip under the board.
+    private func reactionSlot(_ slot: Int, row: DashboardRace.Row?) -> some View {
+        let id = row?.userId ?? ""
+        let counts = reactions?.counts[id] ?? [:]
+        let mine = reactions?.mine[id]
+        let shown = mine ?? counts.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
+        let total = counts.values.reduce(0, +)
+        let canReact = row.map { !$0.isYou && !$0.userId.isEmpty } ?? false
+        let open = canReact && reacting == id
+        return Button {
+            if let row, canReact { onReactTap?(row) }
+        } label: {
+            HStack(spacing: 2) {
+                if total > 0, let shown {
+                    Text(shown).font(.system(size: 11))
+                    Text("\(total)")
+                        .font(BrandFonts.mono(10, weight: .semibold))
+                        .foregroundStyle(mine != nil ? BoardPalette.you : BoardPalette.muted)
+                } else if canReact {
+                    Text("+")
+                        .font(BrandFonts.mono(12, weight: .semibold))
+                        .foregroundStyle(BoardPalette.muted)
+                        .opacity(hoveredSlot == slot || open ? 1 : 0)
+                }
+            }
+            .frame(width: Self.reactionWidth, height: Self.lineHeight)
+            .background(RoundedRectangle(cornerRadius: 4).fill(open || (canReact && hoveredSlot == slot) ? BoardPalette.cell : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canReact)
+        .onHover { hoveredSlot = $0 ? slot : (hoveredSlot == slot ? nil : hoveredSlot) }
+        .help(canReact ? "React to \(row?.name ?? "")" : "")
     }
 
     /// Names in capitals, accents folded so every flap has a plain letter.
@@ -257,7 +314,8 @@ struct DepartureBoard: View {
         guard let race, !race.rows.isEmpty else { return title }
         let lines = race.rows.map { row in
             let move = moves[row.name].map { $0 > 0 ? ", up \($0)" : $0 < 0 ? ", down \(-$0)" : "" } ?? ""
-            return "\(row.rank), \(row.isYou ? "you" : row.name), \(DashboardRaceBoard.amount(metric, row.value))\(move)"
+            let given = reactions?.counts[row.userId]?.map { "\($0.value) \($0.key)" }.sorted().joined(separator: ", ") ?? ""
+            return "\(row.rank), \(row.isYou ? "you" : row.name), \(DashboardRaceBoard.amount(metric, row.value))\(move)\(given.isEmpty ? "" : ", reactions \(given)")"
         }
         return ([title] + lines).joined(separator: ". ")
     }
