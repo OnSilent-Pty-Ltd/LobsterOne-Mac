@@ -120,12 +120,34 @@ struct DashboardRank: Equatable {
 }
 
 /// Today's Lines Shipped board: its top and, if further down, you.
+/// Emoji reactions on one board, shared with the web's boards: by person, emoji → count, and
+/// the emoji I gave each person (one each).
+struct BoardReactions: Equatable {
+    var counts: [String: [String: Int]] = [:]
+    var mine: [String: String] = [:]
+
+    /// The board after I give `emoji` to `userId`, or take mine back with nil.
+    func giving(_ emoji: String?, to userId: String) -> BoardReactions {
+        var next = self
+        var person = next.counts[userId] ?? [:]
+        if let old = next.mine[userId], let n = person[old] {
+            person[old] = n > 1 ? n - 1 : nil
+        }
+        if let emoji { person[emoji, default: 0] += 1 }
+        next.counts[userId] = person.isEmpty ? nil : person
+        next.mine[userId] = emoji
+        return next
+    }
+}
+
 struct DashboardRace: Equatable {
     struct Row: Equatable {
         let rank: Int
         let name: String
         let value: Double
         let isYou: Bool
+        /// The person's id, for reactions. Empty when the API sent none.
+        var userId: String = ""
     }
 
     var yourRank: Int?
@@ -225,6 +247,17 @@ enum DashboardDecode {
         return DashboardRace(yourRank: yourRank, rows: rows)
     }
 
+    /// The reactions on a board: GET /v1/social/kudos/leaderboard.
+    static func reactions(_ data: Data) throws -> BoardReactions {
+        let decoded = try JSONDecoder().decode(ReactionsResponse.self, from: data)
+        return BoardReactions(counts: decoded.reactions ?? [:], mine: decoded.my_reactions ?? [:])
+    }
+
+    private struct ReactionsResponse: Decodable {
+        let reactions: [String: [String: Int]]?
+        let my_reactions: [String: String]?
+    }
+
     /// How many people the popover's board shows above you, and below.
     static let nearYouSpan = 3
 
@@ -246,7 +279,8 @@ enum DashboardDecode {
         let today = try JSONDecoder().decode(DailyResponse.self, from: data).today
         let all = (today?.entries ?? []).compactMap { entry -> DashboardRace.Row? in
             guard let rank = entry.rank?.int else { return nil }
-            return .init(rank: rank, name: entry.name ?? "Someone", value: entry.value?.value ?? 0, isYou: entry.is_you ?? false)
+            return .init(rank: rank, name: entry.name ?? "Someone", value: entry.value?.value ?? 0,
+                         isYou: entry.is_you ?? false, userId: entry.user_id ?? "")
         }
         return (all, today?.your_rank?.int ?? all.first(where: \.isYou)?.rank)
     }
@@ -314,6 +348,7 @@ enum DashboardDecode {
             let name: String?
             let value: Loose?
             let is_you: Bool?
+            let user_id: String?
         }
     }
 

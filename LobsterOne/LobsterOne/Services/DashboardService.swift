@@ -22,6 +22,8 @@ final class DashboardService: ObservableObject {
     /// The popover's boards, cut to the people around you. Kept apart from the page's race so
     /// switching one never switches the other.
     @Published private(set) var nearYou: [String: RaceLoad] = [:]
+    /// Today's reactions on each popover board (the web's Everyone boards for today), by metric.
+    @Published private(set) var boardReactions: [String: BoardReactions] = [:]
     private var nearYouRead: [String: Date] = [:]
 
     enum RaceLoad: Equatable {
@@ -47,7 +49,7 @@ final class DashboardService: ObservableObject {
     /// For previews and the render test: a page with figures already in place.
     init(today: DashboardToday?, burn: SevenDayBurn?, state: DashboardState, awaitingFirstPoll: Bool = false,
          raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:],
-         nearYou: [String: DashboardRace] = [:]) {
+         nearYou: [String: DashboardRace] = [:], boardReactions: [String: BoardReactions] = [:]) {
         self.keychain = KeychainService()
         self.auth = AuthService()
         self.session = .shared
@@ -59,6 +61,7 @@ final class DashboardService: ObservableObject {
         self.otherRaces = otherRaces.mapValues { .ready($0) }
         self.nearYou = nearYou.mapValues { .ready($0) }
         self.nearYouRead = nearYou.mapValues { _ in .distantFuture }
+        self.boardReactions = boardReactions
         self.lastFetch = .distantFuture
     }
 
@@ -124,6 +127,39 @@ final class DashboardService: ObservableObject {
             DebugLog.shared.log("Dashboard: board near you on \(metric) could not be read: \(error.localizedDescription)")
             if case .ready = nearYou[metric] { return }
             nearYou[metric] = .failed
+        }
+    }
+
+    /// The reaction scope the popover's boards share with the web: everyone, today.
+    private static func reactionQuery(_ metric: String) -> String {
+        "scope=global&period=today&metric=\(metric)"
+    }
+
+    /// Reads today's reactions on `metric`'s board. A failed read keeps what was on show.
+    func readReactions(_ metric: String) async {
+        guard let tokens = try? keychain.getTokens() else { return }
+        let path = "/v1/social/kudos/leaderboard?\(Self.reactionQuery(metric))"
+        let read = Task { try await get(path, idToken: tokens.idToken) }
+        do {
+            boardReactions[metric] = try DashboardDecode.reactions(try await read.value)
+        } catch {
+            DebugLog.shared.log("Dashboard: reactions on \(metric) could not be read: \(error.localizedDescription)")
+        }
+    }
+
+    /// Gives `emoji` to `userId` on today's `metric` board, or takes mine back with nil. Shows
+    /// at once; a failed request puts the board back as it was.
+    func react(_ metric: String, to userId: String, emoji: String?) async {
+        guard !userId.isEmpty, let tokens = try? keychain.getTokens() else { return }
+        let before = boardReactions[metric] ?? BoardReactions()
+        boardReactions[metric] = before.giving(emoji, to: userId)
+        var body: [String: String] = ["to_user_id": userId, "scope": "global", "period": "today", "metric": metric]
+        if let emoji { body["emoji"] = emoji }
+        do {
+            try await send(emoji == nil ? "DELETE" : "PUT", "/v1/social/kudos/leaderboard", body: body, idToken: tokens.idToken)
+        } catch {
+            DebugLog.shared.log("Dashboard: reaction on \(metric) failed: \(error.localizedDescription)")
+            boardReactions[metric] = before
         }
     }
 
@@ -207,6 +243,20 @@ final class DashboardService: ObservableObject {
         if status == 401 || status == 403 { throw Failure.unauthorized }
         guard (200...299).contains(status) else { throw Failure.http(status) }
         return data
+    }
+
+    private func send(_ method: String, _ path: String, body: [String: String], idToken: String) async throws {
+        guard let url = URL(string: Constants.apiURL + path) else { throw Failure.http(0) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(AppVersion.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 || status == 403 { throw Failure.unauthorized }
+        guard (200...299).contains(status) else { throw Failure.http(status) }
     }
 
     enum Failure: Error, Equatable {

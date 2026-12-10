@@ -306,3 +306,21 @@ private func rows(_ count: Int, you: Int?) -> [DashboardRace.Row] {
     #expect(board.rows.count == 1)
     #expect(board.rows[0].isYou && board.rows[0].rank == 1)
 }
+
+@Test func boardRowsCarryUserIds() throws {
+    let board = try DashboardDecode.nearYou(json(#"{"metric":"lines_net","today":{"your_rank":2,"entries":[{"rank":1,"name":"Tina","value":517,"is_you":false,"user_id":"u-tina"},{"rank":2,"name":"Pierre","value":122,"is_you":true,"user_id":"u-me"}]}}"#))
+    #expect(board.rows.map(\.userId) == ["u-tina", "u-me"])
+}
+
+@Test func boardReactionsDecodeAndGive() throws {
+    let r = try DashboardDecode.reactions(json(#"{"reactions":{"u-tina":{"🔥":2,"👏":1}},"my_reactions":{"u-tina":"🔥"}}"#))
+    #expect(r.counts["u-tina"] == ["🔥": 2, "👏": 1])
+    #expect(r.mine["u-tina"] == "🔥")
+    let switched = r.giving("🚀", to: "u-tina")
+    #expect(switched.counts["u-tina"] == ["🔥": 1, "👏": 1, "🚀": 1])
+    #expect(switched.mine["u-tina"] == "🚀")
+    let back = BoardReactions(counts: ["u-david": ["👍": 1]], mine: ["u-david": "👍"]).giving(nil, to: "u-david")
+    #expect(back.counts["u-david"] == nil)
+    #expect(back.mine["u-david"] == nil)
+    #expect(try DashboardDecode.reactions(json("{}")) == BoardReactions())
+}
