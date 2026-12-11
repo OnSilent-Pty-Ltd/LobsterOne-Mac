@@ -502,26 +502,27 @@ struct MenuPopoverView: View {
         .buttonStyle(LanternPress(depth: 0.985))
     }
 
+    /// The menu is AppKit's, popped from the mouse-down. A SwiftUI `Menu` here opened and shut
+    /// again on the first click after the popover appeared: that click also made the app active,
+    /// and the activation dismissed the menu it had just opened. Only the second click stuck.
     private var moreMenu: some View {
-        Menu {
-            Button("Settings\u{2026}") { controller.perform(.settings) }
-            Button("Diagnostics & Logs") { controller.perform(.diagnostics) }
-            Button("Check for Updates\u{2026}") { controller.perform(.checkForUpdates) }
-            Divider()
-            Button("Sign Out") { controller.perform(.signOut) }
-            Button("Quit LobsterOne") { controller.perform(.quit) }
-        } label: {
-            Image(nsImage: Self.moreImage)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(width: 36, height: 36)
-        .background(LanternPalette.card, in: Circle())
-        .overlay(Circle().strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
-        .contentShape(Circle())
-        .help("Settings, diagnostics, updates, sign out, quit")
-        .accessibilityLabel("More")
+        Image(nsImage: Self.moreImage)
+            .foregroundStyle(LanternPalette.text)
+            .frame(width: 36, height: 36)
+            .background(LanternPalette.card, in: Circle())
+            .overlay(Circle().strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
+            .overlay(PopUpMenuArea(items: [
+                .init("Settings\u{2026}") { controller.perform(.settings) },
+                .init("Diagnostics & Logs") { controller.perform(.diagnostics) },
+                .init("Check for Updates\u{2026}") { controller.perform(.checkForUpdates) },
+                .separator,
+                .init("Sign Out") { controller.perform(.signOut) },
+                .init("Quit LobsterOne") { controller.perform(.quit) },
+            ]))
+            .help("Settings, diagnostics, updates, sign out, quit")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("More")
+            .accessibilityAddTraits(.isButton)
     }
 
     /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
