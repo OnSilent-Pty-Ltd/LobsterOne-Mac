@@ -20,7 +20,7 @@ final class InboxCardShotsTests: XCTestCase {
             InboxItem(id: "f1", kind: .follower, person: "Lena Brooks", avatarURL: nil, action: "started following you",
                       detail: "Follow back to race them on your Following board.", emoji: "👋", at: ago(9)),
             InboxItem(id: "r1", kind: .rank, person: nil, avatarURL: nil, action: "You're #7 on the weekly Lines board",
-                      detail: "Up 5 places since yesterday. Top 10 now.", emoji: "📈", at: ago(30)),
+                      detail: "Up 5 places. Top 10 now.", emoji: "📈", at: ago(30)),
             InboxItem(id: "n2", kind: .achievement, person: nil, avatarURL: nil, action: "Achievement unlocked: Night Owl",
                       detail: "Shipped code after midnight five nights running", emoji: "🏆", at: ago(65)),
             InboxItem(id: "n3", kind: .reaction, person: "Aiko", avatarURL: nil, action: "gave kudos on your post",

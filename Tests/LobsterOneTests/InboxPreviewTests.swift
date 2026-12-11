@@ -125,7 +125,7 @@ import Testing
       {"id":"f2","type":"new_follower","title":"Dev started following you","description":"","data":{},
        "created_at":"2026-12-11T02:30:00.000Z"},
       {"id":"r1","type":"rank_change","title":"You're #7 on the weekly Lines board",
-       "description":"Up 5 places since yesterday. Top 10 now.",
+       "description":"Up 5 places. Top 10 now.",
        "data":{"lb_scope":"global","lb_period":"7d","lb_metric":"lines_net","rank":7,"previous_rank":12,"tier":10},
        "created_at":"2026-12-11T00:20:00Z"}
     ],"unread_count":3}
@@ -141,5 +141,5 @@ import Testing
     #expect(items[2].kind == .rank)
     #expect(items[2].person == nil)
     #expect(items[2].action == "You're #7 on the weekly Lines board")
-    #expect(items[2].detail == "Up 5 places since yesterday. Top 10 now.")
+    #expect(items[2].detail == "Up 5 places. Top 10 now.")
 }
