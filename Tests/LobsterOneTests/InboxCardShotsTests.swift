@@ -26,8 +26,9 @@ final class InboxCardShotsTests: XCTestCase {
             for dark in [false, true] {
                 let controller = StatusBarController(dashboard: DashboardService(today: nil, burn: nil, state: .loading),
                                                      inbox: InboxService(items: items))
-                controller.notificationsUnreadChanged(notifications)
+                // Messages first: a bell count with no messages yet would prune the message row.
                 controller.messagesUnreadChanged(messages)
+                controller.notificationsUnreadChanged(notifications)
                 shot(dark ? "\(name)-dark" : name, MenuPopoverView(controller: controller), folder, dark: dark)
             }
         }
