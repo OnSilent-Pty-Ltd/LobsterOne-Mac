@@ -48,6 +48,10 @@ final class CloudSessionsSetupTests: XCTestCase {
         let seen = try instance("b", label: "Claude Code cloud", seen: "2026-12-11T01:00:00Z")
         XCTAssertEqual(CloudSessionsSetup.progress(instances: [mac, seen], rememberedKeyId: nil), .receiving)
 
+        // A newer key that never reported doesn't hide an older one that does.
+        let newer = try instance("c", label: "Claude Code cloud")
+        XCTAssertEqual(CloudSessionsSetup.progress(instances: [mac, seen, newer], rememberedKeyId: "c"), .receiving)
+
         let revoked = try instance("b", label: "Claude Code cloud", revoked: "2026-12-11T02:00:00Z")
         XCTAssertEqual(CloudSessionsSetup.progress(instances: [mac, revoked], rememberedKeyId: "b"), .notStarted)
     }
