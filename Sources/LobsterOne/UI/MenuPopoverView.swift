@@ -106,6 +106,9 @@ struct MenuPopoverView: View {
                 .padding(.bottom, 12)
 
             VStack(alignment: .leading, spacing: 12) {
+                if !controller.inbox.items.isEmpty {
+                    inboxCard(now: now)
+                }
                 if pages.count > 1 {
                     PopoverTabs(page: $page, pages: pages, team: controller.teamMonitor,
                                 infraNeedsSignIn: controller.awsNote?.action == .signIn)
@@ -432,18 +435,37 @@ struct MenuPopoverView: View {
 
     // MARK: - Tools
 
+    // MARK: - What's new
+
+    private func inboxCard(now: Date) -> some View {
+        InboxCard(items: controller.inbox.items,
+                  total: max(controller.backendNotificationsUnread + controller.messagesUnread, controller.inbox.items.count),
+                  now: now,
+                  openThread: { id in
+                      if let url = DirectMessageAlert.threadURL(threadId: id) {
+                          controller.perform(.openURL(url))
+                      } else {
+                          controller.perform(.openMessages)
+                      }
+                  },
+                  openNotifications: { controller.perform(.openNotifications) },
+                  openMessages: { controller.perform(.openMessages) })
+            .padding(.horizontal, hPad)
+    }
+
     // MARK: - Footer
 
     /// The update or notifications note and the unread messages note, when there are any, then
     /// the way into the window.
     private var footer: some View {
         VStack(spacing: 8) {
-            if let text = controller.bannerText {
+            // The update nudge always; the plain counts only when the card above could not name them.
+            if let text = controller.bannerText, controller.clientPolicy.level == .soft || controller.inboxFallback {
                 noteRow(text, action: controller.clientPolicy.level == .soft ? "Update" : "View") {
                     controller.perform(.banner)
                 }
             }
-            if controller.messagesUnread > 0 {
+            if controller.messagesUnread > 0, controller.inboxFallback {
                 noteRow(DirectMessageAlert.unreadText(controller.messagesUnread), action: "Read") {
                     controller.perform(.openMessages)
                 }

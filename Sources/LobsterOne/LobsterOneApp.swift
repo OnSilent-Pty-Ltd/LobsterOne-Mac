@@ -330,7 +330,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .sink { [weak self] count in
                 guard let self else { return }
-                self.statusBar.messagesUnread = count
+                self.statusBar.messagesUnreadChanged(count)
                 self.statusBar.updateDisplay()
             }
             .store(in: &cancellables)
@@ -1141,7 +1141,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         townNotifier.removeMessageBanners(threadId: nil)
         townNotifier.removeReactionBanners()
         statusBar.townInvites = []
-        statusBar.messagesUnread = 0
+        statusBar.messagesUnreadChanged(0)
+        statusBar.notificationsUnreadChanged(0)
         configWatcher?.stop()
         configWatcher = nil
         stopAWSCosts()
@@ -1335,7 +1336,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         townNotifier.removeMessageBanners(threadId: nil)
         townNotifier.removeReactionBanners()
         statusBar.townInvites = []
-        statusBar.messagesUnread = 0
+        statusBar.messagesUnreadChanged(0)
+        statusBar.notificationsUnreadChanged(0)
         stopAWSCosts()
 
         let alert = NSAlert()
