@@ -757,16 +757,19 @@ struct SettingsView: View {
         let started = cloudKey != nil || (cloudProgress != nil && cloudProgress != .notStarted)
         VStack(spacing: 0) {
             if started {
-                checklistStep(.done, title: "Paste into your cloud environment",
+                // Only usage arriving proves the paste worked; until then it stays a step to do.
+                checklistStep(cloudProgress == .receiving ? .done : .todo(1), title: "Paste into your cloud environment",
                               detail: cloudKey != nil
                                 ? "Copied. At claude.ai/code, click the cloud button under the message box (it may say Auto). Under Cloud, hover your environment (Default unless you made others) and click the settings icon on its right. Paste into Environment variables."
-                                : "Your cloud key is made. Made a new Mac or lost the variables? Make another.") {
+                                : cloudProgress == .receiving
+                                    ? "Your cloud key is in use."
+                                    : "The app keeps the settings only until this window closes. Not pasted yet? Make a new key: it copies them again and opens claude.ai/code.") {
                     if let cloudKey {
                         PillButton(title: cloudCopied == "env" ? "Copied" : "Copy again", prominent: false) {
                             copyCloud(CloudSessionsSetup.environmentVariables(apiKey: cloudKey), as: "env")
                         }
                     } else {
-                        PillButton(title: cloudBusy ? "Making\u{2026}" : "New key", prominent: false) { makeCloudKey() }
+                        PillButton(title: cloudBusy ? "Making\u{2026}" : "New key and copy", prominent: cloudProgress != .receiving) { makeCloudKey() }
                             .disabled(cloudBusy)
                     }
                 }
@@ -780,7 +783,7 @@ struct SettingsView: View {
             rowDivider
             checklistStep(cloudProgress == .receiving ? .done : .todo(2),
                           title: "Allow \(CloudSessionsSetup.ingestHost)",
-                          detail: "In the same dialog, open Network access, keep Limited and add it to Allowed domains. Then click Save changes.",
+                          detail: "In the same dialog, open Network access, keep Limited and add it to Allowed domains. Then click Save changes. The app can't see this setting, so it ticks when usage arrives.",
                           dimmed: !started) {
                 PillButton(title: cloudCopied == "host" ? "Copied" : "Copy domain", prominent: false) {
                     copyCloud(CloudSessionsSetup.ingestHost, as: "host")
