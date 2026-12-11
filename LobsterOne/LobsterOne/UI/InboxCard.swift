@@ -125,6 +125,12 @@ private struct InboxRow: View {
         if let person = item.person {
             return Text(person).fontWeight(.bold) + Text(" " + item.action)
         }
+        // "You're #7 on the weekly Lines board": the rank is the news, so it is bold.
+        if item.kind == .rank, let hash = item.action.range(of: #"#\d+"#, options: .regularExpression) {
+            return Text(String(item.action[..<hash.lowerBound]))
+                + Text(String(item.action[hash])).fontWeight(.bold)
+                + Text(String(item.action[hash.upperBound...]))
+        }
         let badge = "Achievement unlocked: "
         if item.kind == .achievement, item.action.hasPrefix(badge) {
             return Text(badge) + Text(String(item.action.dropFirst(badge.count))).fontWeight(.bold)
