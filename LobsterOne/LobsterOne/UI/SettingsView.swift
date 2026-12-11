@@ -134,6 +134,7 @@ struct SettingsView: View {
     @State private var cloudBusy = false
     @State private var cloudError: String?
     @State private var cloudCopied: String?
+    @State private var showCloudWalkthrough = false
     @State private var screensaverError: String?
     @State private var screensaverStyle = ScreensaverInstaller.chosenStyle
     @State private var screensaverSystem = ScreensaverSystemState(choice: .unknown, idleSeconds: nil)
@@ -605,6 +606,12 @@ struct SettingsView: View {
             if onMakeCloudKey != nil {
                 section("Claude Code in the cloud") { cloudSteps }
                     .task(id: cloudKey) { await watchCloudProgress() }
+                    .sheet(isPresented: $showCloudWalkthrough) {
+                        CloudSetupWalkthrough(
+                            environmentVariables: cloudKey.map(CloudSessionsSetup.environmentVariables(apiKey:)),
+                            makeNewKey: { makeCloudKey() },
+                            done: { showCloudWalkthrough = false })
+                    }
             }
 
             if let error = addToolError {
@@ -800,6 +807,18 @@ struct SettingsView: View {
                     if started { ProgressView().controlSize(.small) }
                 }
             }
+            rowDivider
+            SettingsRowButton(action: { showCloudWalkthrough = true }) {
+                HStack(spacing: 7) {
+                    Image(systemName: "play.circle")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(PopoverPalette.brand)
+                    Text("Show me where to click")
+                        .font(BrandFonts.sans(14, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
             if let cloudError {
                 rowDivider
                 Text(cloudError)
@@ -824,6 +843,7 @@ struct SettingsView: View {
                 cloudProgress = .waiting
                 copyCloud(CloudSessionsSetup.environmentVariables(apiKey: key), as: "env")
                 NSWorkspace.shared.open(CloudSessionsSetup.environmentsURL)
+                showCloudWalkthrough = true
             } catch {
                 cloudError = "Couldn't make the key: \(error.localizedDescription)"
                 DebugLog.shared.log("Cloud sessions key: \(error.localizedDescription)")
