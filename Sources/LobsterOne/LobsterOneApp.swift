@@ -677,6 +677,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsView.onScreensaverStyleChanged = { [weak self] style in
             self?.screensaverStyleChanged(style)
         }
+        settingsView.onMakeCloudKey = { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await self.makeCloudSessionsKey()
+        }
+        settingsView.onLoadInstances = { [weak self] in
+            guard let self, let idToken = await self.freshIdToken() else { return nil }
+            return try? await APIClient().fetchInstances(bearerToken: idToken)
+        }
         settingsView.onRunSetupGuide = { [weak self] in
             // Closed first: its pages hold what they read when they opened, and the guide changes it.
             AppShellWindow.shared.close()
@@ -700,6 +708,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         return settingsView
+    }
+
+    /// The signed-in person's id token, refreshed when it can be, else the stored one.
+    private func freshIdToken() async -> String? {
+        guard let tokens = try? keychainService.getTokens() else { return nil }
+        if let refreshed = try? await authService.refreshTokens(refreshToken: tokens.refreshToken) {
+            try? keychainService.saveTokens(idToken: refreshed.id_token, refreshToken: tokens.refreshToken)
+            return refreshed.id_token
+        }
+        return tokens.idToken
+    }
+
+    /// A key for Claude Code's cloud sessions, which the person pastes into their cloud
+    /// environment. Its id is kept so Settings can tell when cloud usage arrives; the key isn't.
+    private func makeCloudSessionsKey() async throws -> String {
+        guard let idToken = await freshIdToken() else { throw AuthError.tokenRefreshFailed }
+        let created = try await authService.createAPIKeyWithRetry(
+            apiClient: APIClient(), idToken: idToken,
+            label: CloudSessionsSetup.keyLabel, sourceType: "claude-code")
+        UserDefaults.standard.set(created.id, forKey: CloudSessionsSetup.keyIdDefaultsKey)
+        return created.key
     }
 
     /// Only while the leaderboard design is chosen and the screensaver is installed.
