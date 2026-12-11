@@ -102,3 +102,14 @@ import Testing
     controller.messagesUnreadChanged(0)
     #expect(controller.inbox.items.isEmpty)
 }
+
+@MainActor
+@Test func aZeroThatWasAlreadyZeroKeepsTheCard() {
+    let controller = StatusBarController(dashboard: DashboardService(today: nil, burn: nil, state: .loading), inbox: InboxService(items: [
+        InboxItem(id: "n1", kind: .reaction, person: "B", avatarURL: nil, action: "y", detail: nil, emoji: nil, at: Date()),
+    ]))
+    // The messages total (0) lands before the bell total: nothing was read, so the row stays.
+    controller.messagesUnreadChanged(0)
+    controller.notificationsUnreadChanged(1)
+    #expect(controller.inbox.items.map(\.id) == ["n1"])
+}

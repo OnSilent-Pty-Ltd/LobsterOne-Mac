@@ -460,8 +460,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     func notificationsUnreadChanged(_ count: Int) {
         bell.update(unread: count)
         unreadNotificationCount = bell.shown
+        let before = backendNotificationsUnread
         backendNotificationsUnread = max(0, count)
-        inboxCountsChanged(notificationsRead: count <= 0)
+        inboxCountsChanged(notificationsRead: before > 0 && count <= 0)
     }
 
     /// The backend's own bell total. `unreadNotificationCount` is the badge, which opening the
@@ -470,17 +471,19 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
 
     /// The unread messages total changed: the card follows it.
     func messagesUnreadChanged(_ count: Int) {
+        let before = messagesUnread
         messagesUnread = count
-        inboxCountsChanged(messagesRead: count <= 0)
+        inboxCountsChanged(messagesRead: before > 0 && count <= 0)
     }
 
-    /// Nothing unread clears the card at once. A side that this change brought to zero loses its
-    /// rows; the other side is left alone, since its count may simply not have arrived yet (the
-    /// bell and messages totals come in one after the other). The card is read again while the
-    /// popover is up, and on the next open when it is not.
+    /// A side that this change brought from unread to zero loses its rows, and the card goes
+    /// once both are at zero. A zero that was already zero changes nothing: the other side's
+    /// count may simply not have arrived yet (the bell and messages totals come in one after
+    /// the other). The card is read again while the popover is up, and on the next open when
+    /// it is not.
     private func inboxCountsChanged(notificationsRead: Bool = false, messagesRead: Bool = false) {
         if backendNotificationsUnread == 0 && messagesUnread == 0 {
-            inbox.clear()
+            if notificationsRead || messagesRead { inbox.clear() }
             return
         }
         if notificationsRead || messagesRead {
