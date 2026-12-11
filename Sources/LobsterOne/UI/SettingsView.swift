@@ -127,6 +127,13 @@ struct SettingsView: View {
     @State private var claudeCodeBusy = false
     @State private var claudeCodeError: String?
     @State private var claudeCodeCopied = false
+    /// Cloud sessions: where setup stands (nil until asked), the key made in this window (shown
+    /// nowhere, only copied), and which copy button last fired.
+    @State private var cloudProgress: CloudSessionsSetup.Progress?
+    @State private var cloudKey: String?
+    @State private var cloudBusy = false
+    @State private var cloudError: String?
+    @State private var cloudCopied: String?
     @State private var screensaverError: String?
     @State private var screensaverStyle = ScreensaverInstaller.chosenStyle
     @State private var screensaverSystem = ScreensaverSystemState(choice: .unknown, idleSeconds: nil)
@@ -152,6 +159,10 @@ struct SettingsView: View {
     var diagnostics: DiagnosticsView?
     /// Hold-to-talk dictation, owned by the app. Nil leaves the Dictation section out.
     var dictation: DictationController?
+    /// Makes the cloud sessions key and returns it. Nil leaves the cloud section out.
+    var onMakeCloudKey: (() async throws -> String)?
+    /// The account's instances, to tell when cloud usage arrives. Nil when they can't be read.
+    var onLoadInstances: (() async -> [Instance]?)?
     /// Reopens the setup guide at its first choice. Nil leaves the row out.
     var onRunSetupGuide: (() -> Void)?
     /// Shown inside the app window, whose sidebar picks the tab: no tab bar of its own.
@@ -591,6 +602,11 @@ struct SettingsView: View {
                     Task { await refreshClaudeCodeMod() }
                 }
 
+            if onMakeCloudKey != nil {
+                section("Claude Code in the cloud") { cloudSteps }
+                    .task(id: cloudKey) { await watchCloudProgress() }
+            }
+
             if let error = addToolError {
                 Text(error)
                     .font(BrandFonts.sans(12.5))
@@ -728,6 +744,112 @@ struct SettingsView: View {
             }
             await refreshClaudeCodeMod()
             claudeCodeBusy = false
+        }
+    }
+
+    // MARK: Claude Code in the cloud
+
+    /// Cloud sessions run off this Mac, and only the person can change their cloud environment,
+    /// so the app does the rest: makes the key, copies the variables, opens the page, copies the
+    /// domain, and ticks the last step when the first cloud usage comes in.
+    @ViewBuilder
+    private var cloudSteps: some View {
+        let started = cloudKey != nil || (cloudProgress != nil && cloudProgress != .notStarted)
+        VStack(spacing: 0) {
+            if started {
+                checklistStep(.done, title: "Paste into your cloud environment",
+                              detail: cloudKey != nil
+                                ? "Copied. At claude.ai/code, click the gear beside your environment and paste into Environment variables."
+                                : "Your cloud key is made. Made a new Mac or lost the variables? Make another.") {
+                    if let cloudKey {
+                        PillButton(title: cloudCopied == "env" ? "Copied" : "Copy again", prominent: false) {
+                            copyCloud(CloudSessionsSetup.environmentVariables(apiKey: cloudKey), as: "env")
+                        }
+                    } else {
+                        PillButton(title: cloudBusy ? "Making\u{2026}" : "New key", prominent: false) { makeCloudKey() }
+                            .disabled(cloudBusy)
+                    }
+                }
+            } else {
+                checklistStep(.todo(1), title: "Copy your cloud settings",
+                              detail: "Claude Projects, claude.ai/code and the Claude app's cloud sessions run off this Mac. This makes a key for them, copies the settings and opens claude.ai/code.") {
+                    PillButton(title: cloudBusy ? "Making\u{2026}" : "Copy and open", prominent: true) { makeCloudKey() }
+                        .disabled(cloudBusy)
+                }
+            }
+            rowDivider
+            checklistStep(cloudProgress == .receiving ? .done : .todo(2),
+                          title: "Allow \(CloudSessionsSetup.ingestHost)",
+                          detail: "In the same dialog, under Network access, add it to Allowed domains. Then save.",
+                          dimmed: !started) {
+                PillButton(title: cloudCopied == "host" ? "Copied" : "Copy domain", prominent: false) {
+                    copyCloud(CloudSessionsSetup.ingestHost, as: "host")
+                }
+            }
+            rowDivider
+            if cloudProgress == .receiving {
+                checklistStep(.done, title: "Cloud sessions are counting",
+                              detail: "They show as the \(CloudSessionsSetup.keyLabel) instance.") { EmptyView() }
+            } else {
+                checklistStep(.todo(3), title: "Start a cloud session",
+                              detail: started ? "Waiting for its first tokens. This ticks within a minute of them." : "New sessions pick up the settings; open ones don't.",
+                              dimmed: !started) {
+                    if started { ProgressView().controlSize(.small) }
+                }
+            }
+            if let cloudError {
+                rowDivider
+                Text(cloudError)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.criticalText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func makeCloudKey() {
+        guard !cloudBusy, let onMakeCloudKey else { return }
+        cloudBusy = true
+        cloudError = nil
+        Task {
+            do {
+                let key = try await onMakeCloudKey()
+                cloudKey = key
+                cloudProgress = .waiting
+                copyCloud(CloudSessionsSetup.environmentVariables(apiKey: key), as: "env")
+                NSWorkspace.shared.open(CloudSessionsSetup.environmentsURL)
+            } catch {
+                cloudError = "Couldn't make the key: \(error.localizedDescription)"
+                DebugLog.shared.log("Cloud sessions key: \(error.localizedDescription)")
+            }
+            cloudBusy = false
+        }
+    }
+
+    private func copyCloud(_ text: String, as what: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        cloudCopied = what
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if cloudCopied == what { cloudCopied = nil }
+        }
+    }
+
+    /// Asks once, then every 20 s while waiting for the first cloud usage. Stops with the view.
+    private func watchCloudProgress() async {
+        while !Task.isCancelled {
+            if let instances = await onLoadInstances?() {
+                let remembered = UserDefaults.standard.string(forKey: CloudSessionsSetup.keyIdDefaultsKey)
+                let progress = CloudSessionsSetup.progress(instances: instances, rememberedKeyId: remembered)
+                // A key made in this window counts as started even before the list shows it.
+                if !(progress == .notStarted && cloudKey != nil) { cloudProgress = progress }
+            }
+            guard cloudProgress == .waiting || (cloudKey != nil && cloudProgress != .receiving) else { return }
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
         }
     }
 
