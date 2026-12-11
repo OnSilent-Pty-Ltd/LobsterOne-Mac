@@ -43,11 +43,11 @@ enum CloudSessionsSetup {
         case receiving
     }
 
-    /// The cloud instance is the one this Mac made, or else any active key with the cloud label.
+    /// Receiving when any active cloud key (the one this Mac made, or any with the cloud label) has
+    /// reported: people make a second key and paste the first, so watching only the newest misses it.
     static func progress(instances: [Instance], rememberedKeyId: String?) -> Progress {
-        let active = instances.filter(\.isActive)
-        let cloud = active.first { $0.id == rememberedKeyId } ?? active.first { $0.label == keyLabel }
-        guard let cloud else { return .notStarted }
-        return cloud.lastSeenAt == nil ? .waiting : .receiving
+        let cloud = instances.filter { $0.isActive && ($0.id == rememberedKeyId || $0.label == keyLabel) }
+        if cloud.isEmpty { return .notStarted }
+        return cloud.contains { $0.lastSeenAt != nil } ? .receiving : .waiting
     }
 }
