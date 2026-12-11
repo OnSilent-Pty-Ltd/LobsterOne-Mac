@@ -461,7 +461,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         bell.update(unread: count)
         unreadNotificationCount = bell.shown
         backendNotificationsUnread = max(0, count)
-        inboxCountsChanged()
+        inboxCountsChanged(notificationsRead: count <= 0)
     }
 
     /// The backend's own bell total. `unreadNotificationCount` is the badge, which opening the
@@ -471,18 +471,22 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// The unread messages total changed: the card follows it.
     func messagesUnreadChanged(_ count: Int) {
         messagesUnread = count
-        inboxCountsChanged()
+        inboxCountsChanged(messagesRead: count <= 0)
     }
 
-    /// Nothing unread clears the card at once; otherwise it is read again while the popover is
-    /// up, and on the next open when it is not.
-    private func inboxCountsChanged() {
+    /// Nothing unread clears the card at once. A side that this change brought to zero loses its
+    /// rows; the other side is left alone, since its count may simply not have arrived yet (the
+    /// bell and messages totals come in one after the other). The card is read again while the
+    /// popover is up, and on the next open when it is not.
+    private func inboxCountsChanged(notificationsRead: Bool = false, messagesRead: Bool = false) {
         if backendNotificationsUnread == 0 && messagesUnread == 0 {
             inbox.clear()
-        } else {
-            inbox.prune(notifications: backendNotificationsUnread, messages: messagesUnread)
-            if popoverOpen { refreshInbox() }
+            return
         }
+        if notificationsRead || messagesRead {
+            inbox.prune(notifications: notificationsRead ? 0 : 1, messages: messagesRead ? 0 : 1)
+        }
+        if popoverOpen { refreshInbox() }
     }
 
     private func refreshInbox() {

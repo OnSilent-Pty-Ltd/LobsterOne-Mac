@@ -85,3 +85,20 @@ import Testing
     service.clear()
     #expect(service.items.isEmpty)
 }
+
+@MainActor
+@Test func aCountArrivingDoesNotDropTheOtherSide() {
+    let controller = StatusBarController(dashboard: DashboardService(today: nil, burn: nil, state: .loading), inbox: InboxService(items: [
+        InboxItem(id: "dm-1", kind: .message(threadId: "1"), person: "A", avatarURL: nil, action: "x", detail: nil, emoji: nil, at: Date()),
+        InboxItem(id: "n1", kind: .reaction, person: "B", avatarURL: nil, action: "y", detail: nil, emoji: nil, at: Date()),
+    ]))
+    // The bell total lands before the messages total: the message row stays.
+    controller.notificationsUnreadChanged(3)
+    controller.messagesUnreadChanged(1)
+    #expect(controller.inbox.items.map(\.id) == ["dm-1", "n1"])
+    // The bell is read: only its rows go.
+    controller.notificationsUnreadChanged(0)
+    #expect(controller.inbox.items.map(\.id) == ["dm-1"])
+    controller.messagesUnreadChanged(0)
+    #expect(controller.inbox.items.isEmpty)
+}
