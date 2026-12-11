@@ -759,7 +759,7 @@ struct SettingsView: View {
             if started {
                 checklistStep(.done, title: "Paste into your cloud environment",
                               detail: cloudKey != nil
-                                ? "Copied. At claude.ai/code, click the gear beside your environment and paste into Environment variables."
+                                ? "Copied. At claude.ai/code, click the cloud button under the message box (it may say Auto). Under Cloud, hover your environment (Default unless you made others) and click the settings icon on its right. Paste into Environment variables."
                                 : "Your cloud key is made. Made a new Mac or lost the variables? Make another.") {
                     if let cloudKey {
                         PillButton(title: cloudCopied == "env" ? "Copied" : "Copy again", prominent: false) {
@@ -780,7 +780,7 @@ struct SettingsView: View {
             rowDivider
             checklistStep(cloudProgress == .receiving ? .done : .todo(2),
                           title: "Allow \(CloudSessionsSetup.ingestHost)",
-                          detail: "In the same dialog, under Network access, add it to Allowed domains. Then save.",
+                          detail: "In the same dialog, open Network access, keep Limited and add it to Allowed domains. Then click Save changes.",
                           dimmed: !started) {
                 PillButton(title: cloudCopied == "host" ? "Copied" : "Copy domain", prominent: false) {
                     copyCloud(CloudSessionsSetup.ingestHost, as: "host")
