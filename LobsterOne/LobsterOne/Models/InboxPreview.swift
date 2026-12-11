@@ -7,6 +7,8 @@ struct InboxItem: Identifiable, Equatable {
     enum Kind: Equatable {
         case message(threadId: String)
         case reaction
+        case follower
+        case rank
         case achievement
         case town
         case agent
@@ -114,6 +116,17 @@ struct NotificationListItem: Decodable {
             return InboxItem(id: id, kind: .reaction, person: person,
                              avatarURL: InboxItem.avatar(data?.fromAvatarURL), action: action,
                              detail: detailOrNil, emoji: data?.emoji ?? "👏", at: at)
+        case "new_follower":
+            let suffix = " started following you"
+            var person = name?.isEmpty == false ? name : nil
+            if person == nil, title.hasSuffix(suffix) { person = String(title.dropLast(suffix.count)) }
+            let action = person.map { title.hasPrefix($0) ? String(title.dropFirst($0.count)).trimmingCharacters(in: .whitespaces) : "started following you" }
+            return InboxItem(id: id, kind: .follower, person: person,
+                             avatarURL: InboxItem.avatar(data?.fromAvatarURL), action: action ?? title,
+                             detail: detailOrNil, emoji: "👋", at: at)
+        case "rank_change":
+            return InboxItem(id: id, kind: .rank, person: nil, avatarURL: nil, action: title,
+                             detail: detailOrNil, emoji: "📈", at: at)
         case "achievement":
             let prefix = "Achievement Unlocked: "
             let action = title.hasPrefix(prefix) ? "Achievement unlocked: " + title.dropFirst(prefix.count) : title

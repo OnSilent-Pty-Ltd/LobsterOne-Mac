@@ -17,12 +17,17 @@ final class InboxCardShotsTests: XCTestCase {
                       emoji: "💬", at: ago(2)),
             InboxItem(id: "n1", kind: .reaction, person: "Dev Patel", avatarURL: nil, action: "gave you 🔥",
                       detail: "On the Everyone today leaderboard", emoji: "🔥", at: ago(14)),
+            InboxItem(id: "f1", kind: .follower, person: "Lena Brooks", avatarURL: nil, action: "started following you",
+                      detail: "Follow back to race them on your Following board.", emoji: "👋", at: ago(9)),
+            InboxItem(id: "r1", kind: .rank, person: nil, avatarURL: nil, action: "You're #7 on the weekly Lines board",
+                      detail: "Up 5 places since yesterday. Top 10 now.", emoji: "📈", at: ago(30)),
             InboxItem(id: "n2", kind: .achievement, person: nil, avatarURL: nil, action: "Achievement unlocked: Night Owl",
                       detail: "Shipped code after midnight five nights running", emoji: "🏆", at: ago(65)),
             InboxItem(id: "n3", kind: .reaction, person: "Aiko", avatarURL: nil, action: "gave kudos on your post",
                       detail: "Refactored the billing worker in one session", emoji: "👏", at: ago(190)),
         ]
-        for (name, items, notifications, messages) in [("inbox-full", full, 5, 1), ("inbox-one", [full[1]], 1, 0)] {
+        let social = [full[0], full[2], full[3], full[1]]
+        for (name, items, notifications, messages) in [("inbox-full", social, 7, 1), ("inbox-one", [full[3]], 1, 0)] {
             for dark in [false, true] {
                 let controller = StatusBarController(dashboard: DashboardService(today: nil, burn: nil, state: .loading),
                                                      inbox: InboxService(items: items))

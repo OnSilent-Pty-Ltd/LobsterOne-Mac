@@ -113,3 +113,33 @@ import Testing
     controller.notificationsUnreadChanged(1)
     #expect(controller.inbox.items.map(\.id) == ["n1"])
 }
+
+@MainActor
+@Test func followersAndRankClimbsBecomeRows() throws {
+    let json = """
+    {"notifications":[
+      {"id":"f1","type":"new_follower","title":"Maya Okafor started following you",
+       "description":"Follow back to race them on your Following board.",
+       "data":{"from_user_id":"u1","from_name":"Maya Okafor","from_avatar_url":null,"from_slug":"maya","follows_back":false},
+       "created_at":"2026-12-11T03:00:00.000Z"},
+      {"id":"f2","type":"new_follower","title":"Dev started following you","description":"","data":{},
+       "created_at":"2026-12-11T02:30:00.000Z"},
+      {"id":"r1","type":"rank_change","title":"You're #7 on the weekly Lines board",
+       "description":"Up 5 places since yesterday. Top 10 now.",
+       "data":{"lb_scope":"global","lb_period":"7d","lb_metric":"lines_net","rank":7,"previous_rank":12,"tier":10},
+       "created_at":"2026-12-11T00:20:00Z"}
+    ],"unread_count":3}
+    """
+    let items = try JSONDecoder().decode(NotificationListResponse.self, from: Data(json.utf8)).items
+    #expect(items[0].kind == .follower)
+    #expect(items[0].person == "Maya Okafor")
+    #expect(items[0].action == "started following you")
+    #expect(items[0].emoji == "👋")
+    // An older row without data: the name comes from the title.
+    #expect(items[1].person == "Dev")
+    #expect(items[1].action == "started following you")
+    #expect(items[2].kind == .rank)
+    #expect(items[2].person == nil)
+    #expect(items[2].action == "You're #7 on the weekly Lines board")
+    #expect(items[2].detail == "Up 5 places since yesterday. Top 10 now.")
+}
