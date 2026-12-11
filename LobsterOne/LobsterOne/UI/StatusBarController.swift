@@ -38,6 +38,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     let dashboard: DashboardService
     /// The crew, for the popover's Agents page and its Crew tile.
     let teamMonitor: TeamMonitor
+    /// What the unread notifications and messages are, for the popover's "What's new" card.
+    let inbox: InboxService
     /// The crew's calendar: jobs set for a day and time, and what came of each.
     let calendarMonitor: CrewCalendarMonitor
     /// What coding agents have left on disk, for the popover's tile and the Disk window.
@@ -47,6 +49,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     var awakeModel: AwakeModel?
     private var crewWatcher: CrewWatcher?
     private var crewSubscriptions: Set<AnyCancellable> = []
+    private var inboxSubscriptions: Set<AnyCancellable> = []
     /// Shows a dot in the menu bar while a crew member needs attention.
     static let crewInMenuBarKey = "crewInMenuBar"
     /// Said on the AWS page when the list may not be the whole bill.
@@ -58,12 +61,18 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
 
     /// The parts are passed in only by the render test, which draws the popover with sample ones.
     init(dashboard: DashboardService? = nil, teamMonitor: TeamMonitor? = nil,
-         calendarMonitor: CrewCalendarMonitor? = nil, diskMonitor: DiskMonitor? = nil) {
+         calendarMonitor: CrewCalendarMonitor? = nil, diskMonitor: DiskMonitor? = nil,
+         inbox: InboxService? = nil) {
         self.dashboard = dashboard ?? DashboardService()
+        self.inbox = inbox ?? InboxService()
         self.teamMonitor = teamMonitor ?? TeamMonitor()
         self.calendarMonitor = calendarMonitor ?? CrewCalendarMonitor()
         self.diskMonitor = diskMonitor ?? DiskMonitor()
         super.init()
+        // The popover draws the card from this controller, so the card's rows redraw it too.
+        self.inbox.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &inboxSubscriptions)
     }
 
     func setup() {
@@ -267,6 +276,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             Task { await teamMonitor.menuOpened() }
         }
         Task { await diskMonitor.menuOpened() }
+        refreshInbox()
         onPopoverOpened?()
         // The Dashboard tile leads with today's best rank; the service reads the boards at most every few minutes.
         Task { await dashboard.refresh() }
@@ -363,6 +373,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         /// The Team page's nudge: adds the band to Claude Code, then shows Settings, Tools.
         case addClaudeCodeBand
         case openURL(URL)
+        /// The web's notifications page; the bell's notifications count as seen.
+        case openNotifications
         /// Opens a file a crew member named, in the editor for source code rather than the file's
         /// own app, so a script or `.command` file is read, never run.
         case openSource(URL)
@@ -429,6 +441,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             } else {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
+        case .openNotifications:
+            NSWorkspace.shared.open(URL(string: "\(Constants.appURL)/notifications")!)
+            onNotificationsViewed?()
         case .banner:
             // The update nudge runs the same Sparkle flow as Check for Updates, so the
             // update installs in place instead of sending the person to a download page.
@@ -445,6 +460,46 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     func notificationsUnreadChanged(_ count: Int) {
         bell.update(unread: count)
         unreadNotificationCount = bell.shown
+        let before = backendNotificationsUnread
+        backendNotificationsUnread = max(0, count)
+        inboxCountsChanged(notificationsRead: before > 0 && count <= 0)
+    }
+
+    /// The backend's own bell total. `unreadNotificationCount` is the badge, which opening the
+    /// popover clears while the notifications stay unread until they are seen.
+    @Published private(set) var backendNotificationsUnread = 0
+
+    /// The unread messages total changed: the card follows it.
+    func messagesUnreadChanged(_ count: Int) {
+        let before = messagesUnread
+        messagesUnread = count
+        inboxCountsChanged(messagesRead: before > 0 && count <= 0)
+    }
+
+    /// A side that this change brought from unread to zero loses its rows, and the card goes
+    /// once both are at zero. A zero that was already zero changes nothing: the other side's
+    /// count may simply not have arrived yet (the bell and messages totals come in one after
+    /// the other). The card is read again while the popover is up, and on the next open when
+    /// it is not.
+    private func inboxCountsChanged(notificationsRead: Bool = false, messagesRead: Bool = false) {
+        if backendNotificationsUnread == 0 && messagesUnread == 0 {
+            if notificationsRead || messagesRead { inbox.clear() }
+            return
+        }
+        if notificationsRead || messagesRead {
+            inbox.prune(notifications: notificationsRead ? 0 : 1, messages: messagesRead ? 0 : 1)
+        }
+        if popoverOpen { refreshInbox() }
+    }
+
+    private func refreshInbox() {
+        let notifications = backendNotificationsUnread, messages = messagesUnread
+        Task { await inbox.refresh(notifications: notifications, messages: messages) }
+    }
+
+    /// Unread notifications or messages that the card could not name: the plain count rows show.
+    var inboxFallback: Bool {
+        inbox.items.isEmpty && (bannerUnreadCount > 0 || messagesUnread > 0)
     }
 
     /// Soft update nudge wins over notifications; nil hides the banner.
