@@ -280,7 +280,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         onPopoverOpened?()
         // The Dashboard tile leads with today's best rank; the service reads the boards at most every few minutes.
         Task { await dashboard.refresh() }
-        NSApp.activate()
+        // The forceful form: macOS 14's plain activate() is only a request, and an app left
+        // inactive here takes the popover's first click as an activation instead of a press.
+        NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         tintPopoverFrame()
