@@ -29,7 +29,8 @@ final class CleanUpShotsTests: XCTestCase {
     }
 
     private func shot(_ name: String, _ disk: DiskMonitor, _ page: DiskView.Page, _ folder: String, dark: Bool) {
-        let size = CGSize(width: AppWindow.size.width - AppShellView.sidebarWidth - 1, height: AppWindow.size.height)
+        // The overview scrolls; it is drawn tall enough to show all of it.
+        let size = CGSize(width: AppWindow.size.width - AppShellView.sidebarWidth - 1, height: page == .overview ? 1320 : AppWindow.size.height)
         let view = DiskView(monitor: disk, page: .constant(page), ask: { _ in })
             .font(DiskFont.sans(14))
             .foregroundStyle(PopoverPalette.text)
