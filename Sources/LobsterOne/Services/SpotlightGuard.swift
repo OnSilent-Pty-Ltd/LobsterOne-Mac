@@ -53,7 +53,8 @@ nonisolated enum SpotlightGuard {
         func add(_ kind: Folder.Kind, _ title: String, _ candidates: [String]) {
             let paths = candidates.filter { fileManager.fileExists(atPath: $0) }
             guard !paths.isEmpty else { return }
-            folders.append(Folder(kind: kind, paths: paths, title: title, detail: paths.map { abbreviated($0, home: home) }.joined(separator: ", ")))
+            let detail = paths.count == 1 ? abbreviated(paths[0], home: home) : "\(abbreviated(paths[0], home: home)) and \(paths.count - 1) more"
+            folders.append(Folder(kind: kind, paths: paths, title: title, detail: detail))
         }
         add(.worktrees, "Other tools' worktrees", WorktreeScanner.toolFolders(home: home).keys.sorted())
         add(.packages, "npm and pnpm stores", [home + "/Library/pnpm", home + "/.pnpm-store", home + "/.npm"])

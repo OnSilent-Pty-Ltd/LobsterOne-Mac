@@ -59,10 +59,12 @@ private struct SpeedNote: View {
 
 struct SpotlightPane: View {
     @ObservedObject var monitor: MacSpeedMonitor
+    /// Below this a folder costs Spotlight next to nothing, and gets no button.
+    static let worthIt = 1_000
 
     var body: some View {
         let folders = monitor.spotlight ?? []
-        let indexed = folders.filter { ($0.indexed ?? 0) > 0 }
+        let indexed = folders.filter { ($0.indexed ?? 0) >= SpotlightPane.worthIt }
         return VStack(alignment: .leading, spacing: 16) {
             DiskPaneHeader(title: "Spotlight",
                            about: "macOS re-indexes every file an agent touches. Where nobody searches, that's CPU and battery for nothing. Your files stay exactly where they are.") {
@@ -126,7 +128,7 @@ struct SpotlightPane: View {
             DiskTile(symbol: folder.symbol)
             VStack(alignment: .leading, spacing: 2) {
                 Text(folder.title).font(DiskFont.sans(14, weight: .medium)).lineLimit(1)
-                Text(folder.detail).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1).truncationMode(.middle)
+                Text(folder.detail).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 8)
             if folder.isClear {
@@ -135,7 +137,7 @@ struct SpotlightPane: View {
                 SpeedFigure(text: folder.indexed.map { SpeedFormat.count($0) + " files" })
             }
             HStack(spacing: 0) {
-                if !folder.isClear, folder.indexed != nil {
+                if (folder.indexed ?? 0) >= Self.worthIt {
                     DiskLink(title: "Leave out") { monitor.leaveOut([folder]) }
                 }
             }
@@ -222,13 +224,13 @@ struct BackupsPane: View {
         let measured = shown.allSatisfy { $0.bytes != nil }
         let repos = Set(folders.compactMap(\.repository)).count
         let where_ = repos > 0 ? "\(folders.count) \(folders.count == 1 ? "folder" : "folders") in \(repos) \(repos == 1 ? "repo" : "repos")"
-            : folders.map { SpotlightGuard.abbreviated($0.path) }.joined(separator: ", ")
+            : folders.count == 1 ? SpotlightGuard.abbreviated(folders[0].path) : "\(folders.count) folders"
         let busy = folders.contains { monitor.changing.contains($0.path) }
         return HStack(spacing: 12) {
             DiskTile(symbol: group.symbol)
             VStack(alignment: .leading, spacing: 2) {
                 Text(group.title).font(DiskFont.sans(14, weight: .medium)).lineLimit(1)
-                Text(where_ + " \u{00B7} " + group.back).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1).truncationMode(.middle)
+                Text(where_ + " \u{00B7} " + group.back).font(DiskFont.sans(12)).foregroundStyle(PopoverPalette.secondary).lineLimit(1).truncationMode(.head)
             }
             Spacer(minLength: 8)
             if open.isEmpty { DiskChip(text: "Skipped", tone: .good, tick: true) }
@@ -264,7 +266,7 @@ struct ICloudPane: View {
                 DiskEmpty(art: .parcel, title: "Nothing synced",
                           text: "None of the repositories your agents work in sit in a folder iCloud syncs.")
             } else {
-                SpeedProblem(text: "\(repositories.count) \(repositories.count == 1 ? "repo" : "repos")\(trees > 0 ? " and \(trees) \(trees == 1 ? "worktree" : "worktrees")" : "") \(repositories.count + trees == 1 ? "is" : "are") synced. Moving them out is the fix. LobsterOne won't move them for you, because open sessions and editors point at these paths.")
+                SpeedProblem(text: "\(repositories.count) \(repositories.count == 1 ? "repo" : "repos")\(trees > 0 ? " and \(trees) \(trees == 1 ? "worktree" : "worktrees")" : "") \(repositories.count + trees == 1 ? "is" : "are") synced. Moving them out is the fix. The app won't move them for you, because open sessions and editors point at these paths.")
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(spacing: 0) {
@@ -279,7 +281,7 @@ struct ICloudPane: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("1. Finish or stop the sessions running in it.")
                                 Text("2. Drag the folder to ~/Code, or anywhere outside Desktop, Documents and iCloud Drive.")
-                                Text("3. Run git worktree repair in it if it has worktrees.")
+                                (Text("3. Run ") + Text("git worktree repair").font(BrandFonts.mono(12.5)) + Text(" in it if it has worktrees."))
                                 Text("Or copy the prompt on its row and paste it into Claude Code.").foregroundStyle(PopoverPalette.secondary)
                             }
                             .font(DiskFont.sans(13))

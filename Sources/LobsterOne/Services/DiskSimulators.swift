@@ -69,7 +69,7 @@ nonisolated extension DiskScanner {
                     : lastUsed.map({ now.timeIntervalSince($0) < simulatorWindow }) ?? true ? .kept("Recent")
                     : .clearable
                 let detail = !available ? "Can't run: \(system ?? "its iOS version") is no longer installed"
-                    : booted == nil ? "Never booted" : nil
+                    : booted == nil ? "Made, never booted" : nil
                 var item = DiskItem(path: path, kind: .simulator, title: [device.name, system].compactMap { $0 }.joined(separator: " \u{00B7} "),
                                     detail: detail, state: state, lastUsed: lastUsed)
                 if let data = device.dataPathSize { item.bytes = data + (device.logPathSize ?? 0) }

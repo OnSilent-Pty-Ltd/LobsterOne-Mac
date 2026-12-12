@@ -469,7 +469,7 @@ struct DiskView: View {
         if let synced = monitor.speed.icloud, !synced.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(synced.count == 1 ? "\(synced[0].name) sits in \(synced[0].place), which iCloud syncs" : "\(synced.count) repos sit in folders iCloud syncs")
+                    Text(synced.count == 1 ? "Your repo \u{201C}\(synced[0].name)\u{201D} sits in \(synced[0].place), which iCloud syncs" : "\(synced.count) repos sit in folders iCloud syncs")
                         .font(DiskFont.sans(13.5, weight: .semibold))
                     Text("Every file an agent writes gets uploaded. That slows builds and the whole Mac.")
                         .font(DiskFont.sans(12.5))
