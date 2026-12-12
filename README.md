@@ -40,6 +40,21 @@ The source exists twice: `Sources/LobsterOne/` for the package and `LobsterOne/L
 
 The screensaver is built separately with `ScreenSaver/build.sh`.
 
+### Sample data
+
+For screenshots and videos, a Debug build can run on a made-up account (Pierre, on Max 5x) instead of yours:
+
+```bash
+xcodebuild -project LobsterOne/LobsterOne.xcodeproj -scheme LobsterOne -configuration Debug -derivedDataPath .build/xcode build
+LOBSTERONE_SAMPLE_DATA=1 .build/xcode/Build/Products/Debug/LobsterOne.app/Contents/MacOS/LobsterOne
+```
+
+`-SampleData YES` as a launch argument does the same. In sample mode the app's home folder is a fresh one in the temporary folder, every web request fails, and nothing signs in, polls, updates or uploads; the menu bar, popover, window and Settings show fixed figures from `Services/SampleFixtures.swift`. Release builds leave all of it out.
+
+Add `LOBSTERONE_SAMPLE_OPEN=<screen>` to open a screen at launch: `popover`, `popover-crew`, `popover-infra`, `dashboard`, `leaderboard`, `crew`, `hire`, `calendar`, `digest`, `awake`, `cleanup`, `worktrees`, `costs`, `screensaver`, `sounds`, `settings`, `notifications`, `tools`, `account` or `about`. Quit your installed LobsterOne first, or its menu bar item sits next to the sample one.
+
+Add `LOBSTERONE_SAMPLE_SHOT=<file.png>` as well and the app draws that screen to a 2x PNG, sharp on a 1x display too, then quits. `scripts/sample-shots.sh <dir> [screen ...]` builds Debug and does this for each screen; it needs no screen recording permission. Two pages draw blank this way, Sounds and Crew › Hire; take those from the screen instead.
+
 ## Layout
 
 ```

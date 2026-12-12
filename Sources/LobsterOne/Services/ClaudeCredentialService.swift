@@ -128,6 +128,8 @@ final class ClaudeCredentialService {
     /// Locates the claude binary. GUI apps don't inherit the user's shell PATH,
     /// so check common install locations before falling back to a PATH lookup.
     nonisolated static func resolveClaudeBinary() -> String? {
+        // Sample mode never starts Claude Code: it would sign in with the person's own account.
+        if SampleData.isOn { return nil }
         let home = NSHomeDirectory()
         let candidates = [
             "\(home)/.local/bin/claude",

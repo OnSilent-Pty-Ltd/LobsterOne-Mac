@@ -69,7 +69,16 @@ final class ActionsMonitor: ObservableObject {
         if let cacheURL { try? FileManager.default.removeItem(at: cacheURL) }
     }
 
+    #if DEBUG
+    /// Sample mode: a month's figures in place. Nothing is fetched while it is on.
+    func showSample(_ snapshot: ActionsSnapshot) {
+        self.snapshot = snapshot
+        error = nil
+    }
+    #endif
+
     private func fetch(now current: Date) async {
+        if SampleData.isOn { return }
         isRefreshing = true
         lastAttempt = current
         defer { isRefreshing = false }

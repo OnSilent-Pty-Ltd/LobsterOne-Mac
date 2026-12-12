@@ -85,6 +85,7 @@ final class DashboardService: ObservableObject {
     private var racesInFlight: Set<String> = []
 
     private func readRace(_ metric: String) async {
+        if SampleData.isOn { return }
         guard let tokens = try? keychain.getTokens() else { return }
         racesInFlight.insert(metric)
         defer { racesInFlight.remove(metric) }
@@ -165,7 +166,7 @@ final class DashboardService: ObservableObject {
 
     /// Reads the boards unless they were read in the last few minutes.
     func refresh(force: Bool = false) async {
-        if fetching { return }
+        if fetching || SampleData.isOn { return }
         if !force, let lastFetch, Date().timeIntervalSince(lastFetch) < Self.minimumInterval { return }
         guard let tokens = try? keychain.getTokens() else {
             state = .signedOut
