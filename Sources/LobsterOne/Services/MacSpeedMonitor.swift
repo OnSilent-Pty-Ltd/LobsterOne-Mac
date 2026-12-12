@@ -116,14 +116,13 @@ final class MacSpeedMonitor: ObservableObject {
 
     // MARK: What the person starts
 
-    /// Opens Search Privacy with the folders shown in Finder, then counts them again a little later
-    /// and once more after that, so a folder the person added shows as left out without a press.
-    func leaveOut(_ folders: [SpotlightGuard.Folder]) {
-        SpotlightGuard.openSearchPrivacy(showing: folders.flatMap(\.paths))
-        DebugLog.shared.log("Speed: opened Search Privacy for \(folders.map(\.title).joined(separator: ", "))")
+    /// The person went through the walkthrough for these folders: count them again a little later
+    /// and a few times after, so one they added shows as Not indexed without a press.
+    func watch(_ folders: [SpotlightGuard.Folder]) {
+        DebugLog.shared.log("Speed: walked through Search Privacy for \(folders.map(\.title).joined(separator: ", "))")
         let ids = Set(folders.map(\.id))
         Task { [weak self] in
-            for wait in [30, 90, 240] {
+            for wait in [10, 30, 90, 240] {
                 try? await Task.sleep(for: .seconds(wait))
                 guard let self else { return }
                 await self.count(only: ids)

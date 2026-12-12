@@ -59,6 +59,9 @@ private struct SpeedNote: View {
 
 struct SpotlightPane: View {
     @ObservedObject var monitor: MacSpeedMonitor
+    /// The folders the walkthrough is open for.
+    @State private var walking: [SpotlightGuard.Folder] = []
+    @State private var showingWalkthrough = false
     /// Below this a folder costs Spotlight next to nothing, and gets no button.
     static let worthIt = 1_000
 
@@ -69,7 +72,7 @@ struct SpotlightPane: View {
             DiskPaneHeader(title: "Spotlight",
                            about: "macOS re-indexes every file an agent touches. Where nobody searches, that's CPU and battery for nothing. Your files stay exactly where they are.") {
                 if !indexed.isEmpty {
-                    DiskPill(title: indexed.count == 1 ? "Leave it out" : "Leave all \(indexed.count) out", filled: true) { monitor.leaveOut(indexed) }
+                    DiskPill(title: indexed.count == 1 ? "Leave it out" : "Leave all \(indexed.count) out", filled: true) { walk(indexed) }
                 }
             }
             if monitor.spotlight == nil {
@@ -89,13 +92,25 @@ struct SpotlightPane: View {
                             }
                         }
                         .lanternGroup()
-                        SpeedNote(text: "Leave out opens Spotlight's Search Privacy list and shows the folder in Finder: drag it into the list, or press + and pick it. macOS asks for your password. LobsterOne counts again by itself to confirm, and never turns Spotlight off for the whole Mac. Remove a folder from that list to put it back in search.")
+                        SpeedNote(text: "Leave out shows you, step by step, how to add a folder to Spotlight's Search Privacy list. LobsterOne counts again by itself to confirm, and never turns Spotlight off for the whole Mac.")
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .sheet(isPresented: $showingWalkthrough) {
+            SpotlightWalkthrough(folders: walking) {
+                showingWalkthrough = false
+                monitor.watch(walking)
+            }
+        }
+    }
+
+    private func walk(_ folders: [SpotlightGuard.Folder]) {
+        walking = folders
+        showingWalkthrough = true
+        NSWorkspace.shared.open(SpotlightGuard.settingsURL)
     }
 
     private func meter(_ folders: [SpotlightGuard.Folder]) -> some View {
@@ -138,7 +153,7 @@ struct SpotlightPane: View {
             }
             HStack(spacing: 0) {
                 if (folder.indexed ?? 0) >= Self.worthIt {
-                    DiskLink(title: "Leave out") { monitor.leaveOut([folder]) }
+                    DiskLink(title: "Leave out") { walk([folder]) }
                 }
             }
             .frame(width: 78, alignment: .trailing)

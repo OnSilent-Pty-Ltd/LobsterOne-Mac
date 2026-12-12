@@ -37,6 +37,9 @@ final class WorktreeMonitor: ObservableObject {
     /// Why worktrees from the last removal are still here, by name; cleared by the next one.
     @Published private(set) var kept: [String] = []
 
+    /// Hides the "left as it was" note once the person has read it.
+    func dismissKept() { kept = [] }
+
     private let claudeDirectory: URL
     private let git: WorktreeGit?
     private let now: () -> Date

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 /// The folders agents churn through, and how much of them Spotlight indexes. macOS re-indexes every
@@ -7,8 +6,8 @@ import Foundation
 ///
 /// macOS keeps the only list Spotlight obeys (System Settings, Spotlight, Search Privacy) where no
 /// app can write without root, and the old `.metadata_never_index` marker is ignored on current
-/// macOS. So the app finds the folders, opens Search Privacy with the folder shown in Finder to drag
-/// in, and counts again to confirm: Spotlight drops a folder's entries once it is on the list.
+/// macOS. So the app finds the folders, walks the person through Search Privacy (`SpotlightWalkthrough`),
+/// and counts again to confirm: Spotlight drops a folder's entries once it is on the list.
 /// Spotlight itself is never turned off for the whole Mac.
 nonisolated enum SpotlightGuard {
     /// What Spotlight runs as.
@@ -104,14 +103,6 @@ nonisolated enum SpotlightGuard {
                   processes.contains(URL(fileURLWithPath: String(parts[1])).lastPathComponent) else { return total }
             return total + share
         }
-    }
-
-    /// Opens Search Privacy and shows the folders in Finder, ready to drag into its list.
-    @MainActor
-    static func openSearchPrivacy(showing paths: [String]) {
-        NSWorkspace.shared.open(settingsURL)
-        let urls = paths.map { URL(fileURLWithPath: $0) }
-        if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
     }
 
     static func abbreviated(_ path: String, home: String = NSHomeDirectory()) -> String {
