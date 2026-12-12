@@ -563,7 +563,7 @@ struct DiskItemsPane: View {
     /// Whether the many small ones are listed one by one.
     @State private var showingSmall = false
     /// The person's own cut: everything under 50 MB folds into one row, on every list page.
-    @AppStorage("diskHideUnder50MB") private var hidingUnder50 = false
+    @AppStorage("diskHideUnder50MB") private var hidingUnder50 = true
 
     /// Below this an item gets no row of its own once there are several: a list of "4 KB" lines hides the ones that matter.
     private static let small = 1_000_000
