@@ -89,7 +89,7 @@ struct SpotlightPane: View {
                             }
                         }
                         .lanternGroup()
-                        SpeedNote(text: "Leave out opens Spotlight's Search Privacy list and shows the folder in Finder: drag it into the list, or press + and pick it. macOS asks for your password. LobsterOne counts again by itself to confirm, and never turns Spotlight off for the whole Mac. Remove a folder from that list to put it back in search.")
+                        SpeedNote(text: "Leave out opens Spotlight settings and shows the folder in Finder. In Settings, click Search Privacy… at the bottom, then drag the folder into the list (or press + and pick it). LobsterOne counts again by itself to confirm, and never turns Spotlight off for the whole Mac.")
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
