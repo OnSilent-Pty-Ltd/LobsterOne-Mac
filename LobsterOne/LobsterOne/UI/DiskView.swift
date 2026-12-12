@@ -343,12 +343,23 @@ struct DiskView: View {
         }
         let kept = monitor.kept + monitor.worktrees.kept
         if !kept.isEmpty, !monitor.isWorking {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(kept.count == 1 ? "1 was left as it was" : "\(kept.count) were left as they were")
-                    .font(DiskFont.sans(13, weight: .semibold))
-                ForEach(kept, id: \.self) { line in
-                    Text(line).font(DiskFont.sans(12.5)).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(kept.count == 1 ? "1 was left as it was" : "\(kept.count) were left as they were")
+                        .font(DiskFont.sans(13, weight: .semibold))
+                    ForEach(kept, id: \.self) { line in
+                        Text(line).font(DiskFont.sans(12.5)).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                Spacer(minLength: 8)
+                Button {
+                    monitor.dismissKept()
+                    monitor.worktrees.dismissKept()
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
             }
             .foregroundStyle(PopoverPalette.warningText)
             .padding(.horizontal, 14)

@@ -35,6 +35,9 @@ final class DiskMonitor: ObservableObject {
     @Published private(set) var progress: (done: Int, total: Int)?
     /// Why items from the last clearing are still here; cleared by the next one.
     @Published private(set) var kept: [String] = []
+
+    /// Hides the "left as it was" note once the person has read it.
+    func dismissKept() { kept = [] }
     @Published var notice: Notice?
     /// When the last full look finished.
     @Published private(set) var scannedAt: Date?
