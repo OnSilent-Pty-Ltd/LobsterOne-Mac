@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// A clear area that pops an AppKit menu below itself on mouse-down. Laid over a SwiftUI label
-/// in the menu bar popover, where a SwiftUI `Menu` closes again on the click that activates the
-/// app: `popUp` runs its own tracking loop, so the activation that lands meanwhile can't end it.
+/// in the menu bar popover, where a menu opened by the click that also activates the app is shut
+/// again by that activation. This one waits for the app to be active before it opens.
 struct PopUpMenuArea: NSViewRepresentable {
     struct Item {
         let title: String
@@ -40,7 +40,39 @@ struct PopUpMenuArea: NSViewRepresentable {
         /// The first click into the popover opens the menu instead of only focusing the window.
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+        private var activationObserver: NSObjectProtocol?
+
         override func mouseDown(with event: NSEvent) {
+            // A menu bar app is often still inactive when its popover takes the first click: the
+            // popover's own activate() is only a request on macOS 14. The click then activates the
+            // app, and AppKit ends any menu tracking that is under way when that happens, so the
+            // menu flashed and shut. Finish the activation first, then pop the menu.
+            guard !NSApp.isActive else { return popUpMenu() }
+            activationObserver.map(NotificationCenter.default.removeObserver)
+            activationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.popUpAfterActivation() }
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            // If the activation never reports back, open the menu anyway.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.popUpAfterActivation()
+            }
+        }
+
+        private func popUpAfterActivation() {
+            guard let observer = activationObserver else { return }
+            NotificationCenter.default.removeObserver(observer)
+            activationObserver = nil
+            // One more turn of the run loop lets the activation's own window shuffling settle.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window?.isVisible == true else { return }
+                self.popUpMenu()
+            }
+        }
+
+        private func popUpMenu() {
             let menu = NSMenu()
             menu.autoenablesItems = false
             for item in items {
