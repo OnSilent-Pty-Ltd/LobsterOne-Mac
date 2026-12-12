@@ -562,15 +562,21 @@ struct DiskItemsPane: View {
     let ask: (DiskQuestion) -> Void
     /// Whether the many small ones are listed one by one.
     @State private var showingSmall = false
+    /// The person's own cut: everything under 50 MB folds into one row, on every list page.
+    @AppStorage("diskHideUnder50MB") private var hidingUnder50 = false
 
     /// Below this an item gets no row of its own once there are several: a list of "4 KB" lines hides the ones that matter.
     private static let small = 1_000_000
+    private static let fifty = 50_000_000
 
     var body: some View {
         let items = DiskFormat.sorted(monitor.items(kind))
         let clearable = items.filter { $0.state == .clearable }
-        let small = items.filter { ($0.bytes ?? Self.small) < Self.small }
-        let folded = small.count >= 5 && !showingSmall
+        // Unmeasured ones stay in view: they may well be big.
+        let cut = hidingUnder50 ? Self.fifty : Self.small
+        let small = items.filter { ($0.bytes ?? cut) < cut }
+        let folds = hidingUnder50 ? !small.isEmpty : small.count >= 5
+        let folded = hidingUnder50 || (folds && !showingSmall)
         let shown = folded ? items.filter { item in !small.contains { $0.path == item.path } } : items
         return VStack(alignment: .leading, spacing: 16) {
             DiskPaneHeader(title: DiskFormat.title(kind), about: DiskFormat.about(kind)) {
@@ -586,13 +592,20 @@ struct DiskItemsPane: View {
             } else if items.isEmpty {
                 DiskEmpty(art: DiskFormat.art(kind), title: "Nothing here", text: "When there is something to clear, it is listed on this page.")
             } else {
+                Toggle("Hide under 50 MB", isOn: $hidingUnder50)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(DiskFont.sans(12))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.bottom, -8)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
                             if index > 0 { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
                             row(item)
                         }
-                        if small.count >= 5 {
+                        if folds {
                             if !shown.isEmpty { Rectangle().fill(PopoverPalette.divider).frame(height: 1) }
                             smallRow(small, folded: folded)
                         }
@@ -651,8 +664,13 @@ struct DiskItemsPane: View {
         let small = all.filter { $0.state == .clearable }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(all.count) small ones").font(DiskFont.sans(13.5, weight: .medium))
-                DiskLink(title: folded ? "Show them" : "Hide them") { showingSmall.toggle() }
+                if hidingUnder50 {
+                    Text(all.count == 1 ? "1 under 50 MB" : "\(all.count) under 50 MB").font(DiskFont.sans(13.5, weight: .medium))
+                    DiskLink(title: "Show them") { hidingUnder50 = false }
+                } else {
+                    Text("\(all.count) small ones").font(DiskFont.sans(13.5, weight: .medium))
+                    DiskLink(title: folded ? "Show them" : "Hide them") { showingSmall.toggle() }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(WorktreeFormat.size(DiskMonitor.bytes(all)))
