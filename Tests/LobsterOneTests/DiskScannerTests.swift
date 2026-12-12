@@ -9,7 +9,8 @@ private final class FakeDisk {
     var claude: URL { URL(fileURLWithPath: base + "/claude") }
     /// Every place inside the throwaway folder, so a test can never reach the real ones.
     var places: DiskScanner.Places {
-        DiskScanner.Places(scratch: scratch, stores: [], derivedData: base + "/DerivedData", npx: base + "/npx")
+        DiskScanner.Places(scratch: scratch, stores: [], derivedData: base + "/DerivedData", npx: base + "/npx",
+                           simulators: base + "/Simulators", simctl: nil)
     }
     private let fm = FileManager.default
 

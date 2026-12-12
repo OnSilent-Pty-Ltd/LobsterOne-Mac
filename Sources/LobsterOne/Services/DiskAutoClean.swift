@@ -5,7 +5,7 @@ import Foundation
 /// Every switch is off until the person turns it on; nothing here widens what counts as safe.
 nonisolated enum DiskAutoClean {
     enum Target: String, CaseIterable, Sendable {
-        case worktrees, scratch, version, build, npx
+        case worktrees, scratch, version, build, npx, simulator
 
         init(_ kind: DiskItem.Kind) {
             switch kind {
@@ -13,6 +13,7 @@ nonisolated enum DiskAutoClean {
             case .version: self = .version
             case .build: self = .build
             case .npx: self = .npx
+            case .simulator: self = .simulator
             }
         }
     }
