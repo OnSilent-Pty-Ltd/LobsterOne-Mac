@@ -22,6 +22,8 @@ final class DiskMonitor: ObservableObject {
     }
 
     let worktrees: WorktreeMonitor
+    /// Spotlight, Time Machine and iCloud, for the "Keep this Mac fast" pages.
+    let speed: MacSpeedMonitor
     /// Everything but the worktrees; nil until the first scan.
     @Published private(set) var items: [DiskItem]?
     /// `~/.claude/projects`. Shown, never cleared: it is the person's record, and Claude Code expires it itself.
@@ -44,17 +46,20 @@ final class DiskMonitor: ObservableObject {
     /// Sizes by path, good while the item's last use has not moved.
     private var sizes: [String: (lastUsed: Date?, bytes: Int)] = [:]
     private var forwarding: AnyCancellable?
+    private var speedForwarding: AnyCancellable?
 
     init(worktrees: WorktreeMonitor? = nil, claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
          places: DiskScanner.Places = DiskScanner.Places(),
          now: @escaping () -> Date = Date.init) {
         let worktrees = worktrees ?? WorktreeMonitor()
         self.worktrees = worktrees
+        self.speed = MacSpeedMonitor(claudeDirectory: claudeDirectory, defaults: worktrees.defaults)
         self.claudeDirectory = claudeDirectory
         self.places = places
         self.now = now
         // Views watch this one object; a change in the worktrees is a change here.
         forwarding = worktrees.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        speedForwarding = speed.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     #if DEBUG
@@ -67,7 +72,9 @@ final class DiskMonitor: ObservableObject {
     #endif
 
     func items(_ kind: DiskItem.Kind) -> [DiskItem] { (items ?? []).filter { $0.kind == kind } }
-    var clearable: [DiskItem] { (items ?? []).filter { $0.state == .clearable } }
+    /// What "Clear it all" takes. Simulators are left to their own page: one can hold an app's data
+    /// someone still wants, so they go only when the person asks for them there.
+    var clearable: [DiskItem] { (items ?? []).filter { $0.state == .clearable && $0.kind != .simulator } }
     /// True once the worktrees, every item and the history have a size.
     var isMeasured: Bool {
         (worktrees.snapshot?.isMeasured ?? false) && items?.allSatisfy { $0.bytes != nil } == true && historyBytes != nil
@@ -98,8 +105,10 @@ final class DiskMonitor: ObservableObject {
 
     func refresh(ifOlderThan maxAge: TimeInterval = 0) async {
         async let trees: Void = worktrees.refresh(ifOlderThan: maxAge)
+        async let fast: Void = speed.refresh(ifOlderThan: max(maxAge, 30))
         await refreshItems(ifOlderThan: maxAge, tidying: true)
         await trees
+        await fast
         if isMeasured { DiskAlertNotifier.check(safeBytes: safeBytes) }
     }
 
@@ -107,6 +116,7 @@ final class DiskMonitor: ObservableObject {
     func allowAccess() async {
         await worktrees.allowAccess()
         await refreshItems(ifOlderThan: 0, tidying: false)
+        await speed.refresh()
     }
 
     /// `tidying` lets the look clear what the auto-clean switches cover; the look after a clearing does not, or it would never end.
@@ -135,7 +145,7 @@ final class DiskMonitor: ObservableObject {
         scannedAt = current
         guard tidying else { return }
         isRefreshing = false
-        for kind in [DiskItem.Kind.scratch, .version, .build, .npx] {
+        for kind in [DiskItem.Kind.scratch, .version, .build, .npx, .simulator] {
             let target = DiskAutoClean.Target(kind)
             guard let days = DiskAutoClean.days(target, defaults: defaults) else { continue }
             let due = Self.dueForAutoClean(items(kind), days: days, now: current)

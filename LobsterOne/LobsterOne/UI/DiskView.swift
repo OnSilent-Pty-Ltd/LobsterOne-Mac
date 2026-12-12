@@ -8,6 +8,7 @@ nonisolated enum DiskFormat {
         case .version: "Old tool versions"
         case .build: "Xcode build folders"
         case .npx: "Tools run with npx"
+        case .simulator: "Simulators"
         }
     }
 
@@ -17,6 +18,7 @@ nonisolated enum DiskFormat {
         case .version: "Copies of Claude Code that updates left behind."
         case .build: "Xcode builds for checkouts that no longer exist."
         case .npx: "Tools npx fetched and has not used for a month."
+        case .simulator: "Simulators nobody has booted for a month, and iOS runtimes no simulator uses."
         }
     }
 
@@ -26,6 +28,7 @@ nonisolated enum DiskFormat {
         case .version: .stack
         case .build: .hammer
         case .npx: .parcel
+        case .simulator: .stack
         }
     }
 
@@ -37,6 +40,7 @@ nonisolated enum DiskFormat {
             case .version: "Old"
             case .build: "Project gone"
             case .npx: "Not used lately"
+            case .simulator: DiskScanner.cannotRun(item) ? "Can't run" : "Not used lately"
             }
         case .kept(let why): why
         }
@@ -48,6 +52,7 @@ nonisolated enum DiskFormat {
         case .version: count == 1 ? "1 old version" : "\(count) old versions"
         case .build: count == 1 ? "1 build folder" : "\(count) build folders"
         case .npx: count == 1 ? "1 tool" : "\(count) tools"
+        case .simulator: count == 1 ? "1 simulator or runtime" : "\(count) simulators and runtimes"
         }
     }
 
@@ -58,6 +63,7 @@ nonisolated enum DiskFormat {
         case .version: "The current version, and any that is running, stay."
         case .build: "Xcode builds again from the source if the project ever comes back."
         case .npx: "npx fetches a tool again the next time it is asked for."
+        case .simulator: "Xcode makes a fresh simulator whenever one is asked for, and downloads a runtime again from Settings, Components. Apps and data inside a cleared simulator go with it."
         }
     }
 
@@ -86,7 +92,7 @@ struct DiskTotals {
         let items = monitor.items ?? []
         safe = WorktreeSnapshot.bytes(snapshot?.merged ?? []) + DiskMonitor.bytes(monitor.clearable)
         look = WorktreeSnapshot.bytes(snapshot?.other ?? [])
-        kept = WorktreeSnapshot.bytes(snapshot?.inUse ?? []) + DiskMonitor.bytes(items.filter { $0.state != .clearable })
+        kept = WorktreeSnapshot.bytes(snapshot?.inUse ?? []) + DiskMonitor.bytes(items.filter { $0.state != .clearable || $0.kind == .simulator })
             + (monitor.historyBytes ?? 0)
         measured = monitor.isMeasured
     }
@@ -235,18 +241,22 @@ struct DiskTile: View {
 /// Clean up's pages in the app window: a scene first, then a page per kind of leftover and the
 /// settings that keep it small.
 struct DiskView: View {
-    enum Page: Hashable { case overview, worktrees, items(DiskItem.Kind), automation, sharing, history }
+    enum Page: Hashable { case overview, worktrees, items(DiskItem.Kind), automation, sharing, history, spotlight, backups, icloud }
 
     @ObservedObject var monitor: DiskMonitor
     @Binding var page: Page
     let ask: (DiskQuestion) -> Void
 
-    static let kinds: [DiskItem.Kind] = [.scratch, .version, .build, .npx]
+    static let kinds: [DiskItem.Kind] = [.scratch, .version, .build, .npx, .simulator]
 
     var body: some View {
         if page == .overview {
-            overview
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // The "Keep this Mac fast" cards take the page past the window's height.
+            ScrollView {
+                overview
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 banners
@@ -268,6 +278,9 @@ struct DiskView: View {
         case .automation: DiskAutomationPane(monitor: monitor, ask: ask)
         case .sharing: DiskSharingPane(monitor: monitor.worktrees)
         case .history: DiskHistoryPane(monitor: monitor)
+        case .spotlight: SpotlightPane(monitor: monitor.speed)
+        case .backups: BackupsPane(monitor: monitor.speed)
+        case .icloud: ICloudPane(monitor: monitor.speed)
         }
     }
 
@@ -277,6 +290,7 @@ struct DiskView: View {
         case .version: "square.stack.3d.up"
         case .build: "hammer"
         case .npx: "shippingbox"
+        case .simulator: "iphone"
         }
     }
 
@@ -286,6 +300,7 @@ struct DiskView: View {
         case .version: "Old versions"
         case .build: "Build folders"
         case .npx: "npx tools"
+        case .simulator: "Simulators"
         }
     }
 
@@ -362,7 +377,7 @@ struct DiskView: View {
             piles.append(Pile(id: "worktrees", title: "Worktrees", caption: "Checkouts your agents left behind, already merged.",
                               art: .branches, bytes: WorktreeSnapshot.bytes(snapshot.merged), page: .worktrees))
         }
-        for kind in Self.kinds {
+        for kind in Self.kinds where kind != .simulator {
             let clearable = monitor.items(kind).filter { $0.state == .clearable }
             guard clearable.allSatisfy({ $0.bytes != nil }) else { continue }
             piles.append(Pile(id: "\(kind)", title: Self.short(kind), caption: DiskFormat.about(kind),
@@ -404,6 +419,7 @@ struct DiskView: View {
 
             VStack(alignment: .leading, spacing: 16) {
                 banners
+                icloudBanner
                 if piles.isEmpty {
                     LanternSectionHeader(title: "Keep it small")
                     HStack(alignment: .top, spacing: 12) {
@@ -437,10 +453,78 @@ struct DiskView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 }
+                fast
             }
             .padding(.horizontal, 32)
             .padding(.top, 22)
             .padding(.bottom, 28)
+        }
+    }
+
+    // MARK: Keep this Mac fast
+
+    /// Repositories iCloud uploads, said above the cards since it is the one thing here only the person can fix.
+    @ViewBuilder
+    private var icloudBanner: some View {
+        if let synced = monitor.speed.icloud, !synced.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(synced.count == 1 ? "Your repo \u{201C}\(synced[0].name)\u{201D} sits in \(synced[0].place), which iCloud syncs" : "\(synced.count) repos sit in folders iCloud syncs")
+                        .font(DiskFont.sans(13.5, weight: .semibold))
+                    Text("Every file an agent writes gets uploaded. That slows builds and the whole Mac.")
+                        .font(DiskFont.sans(12.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button { page = .icloud } label: {
+                    Text("See which").font(DiskFont.sans(13, weight: .semibold)).underline()
+                }
+                .buttonStyle(.plain)
+            }
+            .foregroundStyle(PopoverPalette.warningText)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PopoverPalette.warningBackground, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    /// Four cards, two by two: Spotlight, Backups, iCloud, Simulators.
+    private var fast: some View {
+        let speed = monitor.speed
+        let simulators = monitor.items(.simulator).filter { $0.state == .clearable }
+        let simulatorBytes = simulators.allSatisfy { $0.bytes != nil } ? DiskMonitor.bytes(simulators) : nil
+        let spotlightTag: (String, Bool)? = speed.spotlight.flatMap { folders in
+            guard !folders.isEmpty else { return nil }
+            return speed.indexedTotal.map { $0 == 0 ? ("NOT INDEXED", true) : ("\(SpeedFormat.short($0)) FILES", false) }
+        }
+        let backupTag: (String, Bool)? = speed.backups.flatMap { folders in
+            guard !folders.isEmpty else { return nil }
+            if folders.allSatisfy(\.skipped) { return ("ALL SKIPPED", true) }
+            return speed.backupBytes.map { (WorktreeFormat.size($0).uppercased(), false) }
+        }
+        let icloudTag: (String, Bool)? = speed.icloud.map { $0.isEmpty ? ("CLEAR", true) : ("\($0.count) \($0.count == 1 ? "REPO" : "REPOS")", false) }
+        return VStack(alignment: .leading, spacing: 12) {
+            LanternSectionHeader(title: "Keep this Mac fast")
+            HStack(alignment: .top, spacing: 12) {
+                card("Spotlight", "Stop macOS indexing every file your agents write.", .bubbles, spotlightTag) { page = .spotlight }
+                card("Backups", "Keep node_modules and build output out of Time Machine.", .clock, backupTag) { page = .backups }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 12) {
+                card("iCloud", "Find code that iCloud uploads on every change.", .parcel, icloudTag) { page = .icloud }
+                card("Simulators", "Simulators and old iOS runtimes nothing uses.", .stack,
+                     simulatorBytes.map { $0 > 0 ? (WorktreeFormat.size($0).uppercased(), false) : ("CLEAR", true) }) { page = .items(.simulator) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func card(_ title: String, _ caption: String, _ art: DiskArt.Kind, _ tag: (String, Bool)?, open: @escaping () -> Void) -> some View {
+        LanternCard(title: title, caption: caption, open: open) {
+            DiskArt(kind: art, width: 54)
+        } accessory: {
+            if let tag { LanternTag(text: tag.0, good: tag.1) }
         }
     }
 
