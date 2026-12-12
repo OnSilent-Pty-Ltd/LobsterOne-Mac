@@ -605,14 +605,33 @@ struct DiskSidebarPages: View {
     @Binding var page: DiskView.Page
 
     var body: some View {
-        ShellPages(pages: Self.pages, page: $page)
+        VStack(alignment: .leading, spacing: 0) {
+            ShellPages(pages: Self.cleanUp, page: $page)
+            Text("Keep it fast")
+                .font(BrandFonts.sans(10.5, weight: .bold))
+                .tracking(0.6)
+                .textCase(.uppercase)
+                .foregroundStyle(PopoverPalette.tertiary)
+                .padding(.leading, 37)
+                .padding(.top, 4)
+                .padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+            ShellPages(pages: Self.fast, page: $page)
+        }
     }
 
-    @MainActor static var pages: [(DiskView.Page, String)] {
+    @MainActor static var cleanUp: [(DiskView.Page, String)] {
         [(.overview, "Overview"), (.worktrees, "Worktrees")]
-            + DiskView.kinds.map { (.items($0), DiskView.short($0)) }
+            + DiskView.kinds.filter { $0 != .simulator }.map { (.items($0), DiskView.short($0)) }
             + [(.automation, "Automation"), (.sharing, "Sharing"), (.history, "History")]
     }
+
+    /// Things macOS does behind the agents' backs.
+    @MainActor static var fast: [(DiskView.Page, String)] {
+        [(.spotlight, "Spotlight"), (.backups, "Backups"), (.icloud, "iCloud"), (.items(.simulator), "Simulators")]
+    }
+
+    @MainActor static var pages: [(DiskView.Page, String)] { cleanUp + fast }
 }
 
 /// When the disk was last checked, and a way to check again.

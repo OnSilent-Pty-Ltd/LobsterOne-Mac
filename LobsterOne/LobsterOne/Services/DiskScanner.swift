@@ -1,9 +1,10 @@
 import Foundation
 
 /// Something an agent tool left on disk, other than a worktree: a session's scratch folder, an
-/// installed version of the tool, an Xcode build folder for a checkout that is gone, or a tool npx fetched.
+/// installed version of the tool, an Xcode build folder for a checkout that is gone, a tool npx fetched,
+/// or a simulator (see `DiskSimulators.swift`).
 nonisolated struct DiskItem: Identifiable, Equatable, Sendable {
-    enum Kind: String, Sendable { case scratch, version, build, npx }
+    enum Kind: String, Sendable { case scratch, version, build, npx, simulator }
 
     enum State: Equatable, Sendable {
         /// Nothing is using it, and what it holds can be made again.
@@ -285,6 +286,9 @@ nonisolated enum DiskScanner {
         var stores = DiskScanner.defaultStores()
         var derivedData = DiskScanner.defaultDerivedData
         var npx = DiskScanner.defaultNpxRoot
+        /// CoreSimulator's devices folder, and the `simctl` to read and delete them with; nil skips simulators.
+        var simulators = DiskScanner.defaultSimulatorRoot
+        var simctl: String? = DiskScanner.findSimctl()
     }
 
     /// Everything but worktrees, in one pass.
@@ -292,6 +296,7 @@ nonisolated enum DiskScanner {
                      access: DiskAccess = .standard()) -> [DiskItem] {
         scratch(root: places.scratch, claudeDirectory: claudeDirectory, now: now) + versions(stores: places.stores)
             + builds(derivedData: places.derivedData, now: now, access: access) + npx(root: places.npx, now: now)
+            + simulators(root: places.simulators, simctl: places.simctl, now: now)
     }
 
     // MARK: - Clearing
@@ -299,11 +304,13 @@ nonisolated enum DiskScanner {
     enum Failure: LocalizedError, Equatable {
         case notKnown
         case changed
+        case simctlFailed
 
         var errorDescription: String? {
             switch self {
             case .notKnown: "It is not where the app looks for leftovers."
             case .changed: "It has come into use since it was checked."
+            case .simctlFailed: "Xcode could not delete it. Is Simulator using it?"
             }
         }
     }
@@ -318,9 +325,14 @@ nonisolated enum DiskScanner {
         case .version: versions(stores: places.stores, running: running ?? runningPrograms(), fileManager: fileManager)
         case .build: builds(derivedData: places.derivedData, now: now, access: access, fileManager: fileManager)
         case .npx: npx(root: places.npx, running: running ?? runningCommands(), now: now, fileManager: fileManager)
+        case .simulator: simulators(root: places.simulators, simctl: places.simctl, now: now, fileManager: fileManager)
         }
         guard let found = fresh.first(where: { $0.path == item.path }) else { throw Failure.notKnown }
         guard found.state == .clearable else { throw Failure.changed }
+        if found.kind == .simulator, let simctl = places.simctl {
+            try deleteSimulator(found, simctl: simctl)
+            return
+        }
         try fileManager.removeItem(atPath: found.path)
     }
 

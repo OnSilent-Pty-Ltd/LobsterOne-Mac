@@ -28,7 +28,7 @@ struct DiskAutoCleanRow: View {
     }
 
     /// npx only calls a tool unused after 30 days, so shorter waits would do nothing there.
-    private var choices: [Int] { target == .npx ? DiskAutoClean.choices.filter { $0 >= 30 } : DiskAutoClean.choices }
+    private var choices: [Int] { target == .npx || target == .simulator ? DiskAutoClean.choices.filter { $0 >= 30 } : DiskAutoClean.choices }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -146,6 +146,7 @@ struct DiskAutomationPane: View {
         case .version: "Old tool versions"
         case .build: "Orphaned build folders"
         case .npx: "Unused npx tools"
+        case .simulator: "Simulators"
         }
     }
 }
