@@ -28,6 +28,11 @@ final class MacSpeedMonitor: ObservableObject {
         self.defaults = defaults
     }
 
+    #if DEBUG
+    /// For the render test: a repository in a synced folder, which a Mac without the setting cannot show.
+    func showSynced(_ repositories: [ICloudCheck.Repository]) { icloud = repositories }
+    #endif
+
     var autoSkip: Bool {
         get { defaults.bool(forKey: Self.autoSkipKey) }
         set {
