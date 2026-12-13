@@ -8,13 +8,19 @@ private actor FakeClaude {
     var installed = false
     var enabled = true
     var refuseInstall: String?
+    var refuseUpdate: String?
+    /// The version Claude Code runs, from its own copy; the folder's may be newer.
+    var running = "0.8.0"
 
     func run(_ arguments: [String]) -> ClaudeCodeMod.Output {
         calls.append(arguments)
         switch Array(arguments.prefix(3)) {
         case ["plugin", "list", "--json"]:
-            let rows = installed ? #"[{"id":"lobsterone@lobsterone","version":"0.8.0","folderVersion":"0.8.0","enabled":\#(enabled)}]"# : "[]"
+            let rows = installed ? #"[{"id":"lobsterone@lobsterone","version":"\#(running)","folderVersion":"0.8.0","enabled":\#(enabled)}]"# : "[]"
             return .init(status: 0, stdout: rows, stderr: "")
+        case ["plugin", "update", ClaudeCodeMod.pluginID]:
+            if let refuseUpdate { return .init(status: 1, stdout: #"{"error":"\#(refuseUpdate)"}"#, stderr: "") }
+            return .init(status: 0, stdout: #"{"outcome":"ok","updateOutcome":"updated"}"#, stderr: "")
         case ["plugin", "marketplace", "add"]:
             return .init(status: 0, stdout: #"{"ok":true}"#, stderr: "")
         case ["plugin", "install", ClaudeCodeMod.pluginID]:
@@ -39,6 +45,10 @@ private actor FakeClaude {
     }
 
     func refuse(_ words: String) { refuseInstall = words }
+    func refuseUpdates(_ words: String) { refuseUpdate = words }
+    func setRunning(_ version: String) { running = version }
+
+    var updates: Int { calls.filter { $0.starts(with: ["plugin", "update"]) }.count }
 }
 
 /// A bundled mod, an empty place to install it and a portrait, in a fresh temporary folder.
@@ -141,6 +151,55 @@ private func mod(_ fake: FakeClaude?, _ f: (bundled: URL, installed: URL, portra
     #expect(try m.refreshFiles() == true)
     #expect(ClaudeCodeMod.version(at: f.installed) == "0.9.0")
     #expect(try m.refreshFiles() == false)
+}
+
+@Test func claudeCodeTakesUpNewerFilesOnlyWhenItsOwnCopyIsOlder() async throws {
+    let f = try folders(version: "0.9.0")
+    let fake = FakeClaude()
+    let m = mod(fake, f)
+    // Never added: nothing to take up.
+    #expect(try await m.catchUp() == false)
+    #expect(await fake.updates == 0)
+
+    try await m.install()   // Claude Code's fake copy stays at 0.8.0, older than the 0.9.0 files.
+    #expect(await fake.calls.contains(["plugin", "update", ClaudeCodeMod.pluginID, "--scope", "user", "--yes", "--json"]))
+
+    await fake.setRunning("0.9.0")
+    #expect(try await m.catchUp() == false)
+    #expect(await fake.updates == 1)
+}
+
+@Test func addingAgainUpdatesAnInstallThatKeptOlderFiles() async throws {
+    let f = try folders()
+    let fake = FakeClaude()
+    let m = mod(fake, f)
+    try await m.install()
+    #expect(await fake.updates == 0)   // Fresh install: Claude Code's copy is the folder's.
+
+    let newer = try folders(version: "0.9.0")
+    let again = ClaudeCodeMod(bundledURL: newer.bundled, installedURL: f.installed, portraits: [f.portrait],
+                              claude: { arguments in await fake.run(arguments) })
+    try await again.install()   // "already installed", yet Claude Code still runs 0.8.0.
+    #expect(await fake.updates == 1)
+}
+
+@Test func aRefusedUpdateIsReportedInClaudeCodesOwnWords() async throws {
+    let f = try folders(version: "0.9.0")
+    let fake = FakeClaude()
+    let m = mod(fake, f)
+    await fake.setRunning("0.9.0")
+    try await m.install()
+    await fake.setRunning("0.8.0")
+    await fake.refuseUpdates("Plugin not found in marketplace")
+
+    await #expect(throws: ClaudeCodeMod.Failure.claudeSaid("Plugin not found in marketplace")) {
+        try await m.catchUp()
+    }
+}
+
+@Test func withoutClaudeCodeThereIsNothingToTakeUp() async throws {
+    let f = try folders()
+    #expect(try await mod(nil, f).catchUp() == false)
 }
 
 @Test func aBuildWithoutTheModSaysSoWhenNothingIsInstalled() async throws {
