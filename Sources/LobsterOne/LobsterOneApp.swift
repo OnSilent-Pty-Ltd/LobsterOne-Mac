@@ -165,6 +165,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             DebugLog.shared.log("Claude Code band update failed: \(error.localizedDescription)")
         }
+        // Claude Code runs its own copy of the band, so it is told to take up newer files: this
+        // launch's, or an earlier one's it missed. It asks claude, which takes a moment: off the main thread.
+        if FileManager.default.fileExists(atPath: ClaudeCodeMod.installedURL.path) {
+            Task.detached {
+                let line: String?
+                do {
+                    line = try await ClaudeCodeMod.live().catchUp() ? "Claude Code took up this build's band" : nil
+                } catch {
+                    line = "Claude Code didn't take up this build's band: \(error.localizedDescription)"
+                }
+                if let line { await MainActor.run { DebugLog.shared.log(line) } }
+            }
+        }
         screensaverSnapshot.style = ScreensaverInstaller.chosenStyle
 
         // So is a Paseo plugin this app installed. It asks Paseo, which takes a moment: off the main thread.

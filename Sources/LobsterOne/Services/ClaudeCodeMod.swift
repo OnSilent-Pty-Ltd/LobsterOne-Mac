@@ -7,8 +7,9 @@ import Foundation
 /// `Contents/Library/ClaudeCode/lobsterone`. Adding copies it to Application Support, with the
 /// crew portraits beside it, then has Claude Code read it from there as a plugin, through the
 /// `claude plugin` commands, so Claude Code's own records stay the truth: what Settings shows is
-/// what `claude plugin list` says. An app update copies newer files over that folder; Claude Code
-/// reads a folder plugin live, so open sessions pick them up with `/reload-plugins`.
+/// what `claude plugin list` says. An app update copies newer files over that folder. Claude Code
+/// runs a plugin from its own copy under `~/.claude/plugins/cache`, not from that folder, so the
+/// app then has it take the new files up with `claude plugin update`; sessions get them on restart.
 struct ClaudeCodeMod: Sendable {
     static let pluginID = "lobsterone@lobsterone"
     static let marketplaceName = "lobsterone"
@@ -141,6 +142,8 @@ struct ClaudeCodeMod: Sendable {
         if case .switchedOff = await state() {
             try await turnOn()
         }
+        // Added before, so the install above had nothing to do: Claude Code may still run older files.
+        try await catchUp()
     }
 
     /// Turns the mod back on after it was switched off in Claude Code.
@@ -177,6 +180,21 @@ struct ClaudeCodeMod: Sendable {
               let bundled = Self.version(at: bundledURL),
               Self.isNewer(bundled, than: Self.version(at: installedURL)) else { return false }
         try copyFiles()
+        return true
+    }
+
+    /// Has Claude Code take up the files in Application Support when its own copy is older.
+    /// New files alone change nothing: Claude Code keeps running the version it copied at install.
+    /// Costs one `plugin list` when there's nothing to do. True when Claude Code updated.
+    @discardableResult
+    func catchUp() async throws -> Bool {
+        guard let claude, let files = Self.version(at: installedURL),
+              let entry = Self.entry(in: await claude(["plugin", "list", "--json"]).stdout),
+              Self.isNewer(files, than: entry["version"] as? String) else { return false }
+        let updated = await claude(["plugin", "update", Self.pluginID, "--scope", "user", "--yes", "--json"])
+        if updated.status != 0 {
+            throw Failure.claudeSaid(Self.words(updated))
+        }
         return true
     }
 
