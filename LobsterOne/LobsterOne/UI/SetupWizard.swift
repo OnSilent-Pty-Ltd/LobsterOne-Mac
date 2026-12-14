@@ -257,7 +257,7 @@ struct SetupWizard: View {
                 Text("·")
                     .foregroundStyle(PopoverPalette.secondary)
                 Button("Sign up") {
-                    if let url = URL(string: "\(Constants.appURL)/auth/signup") {
+                    if let url = URL(string: "\(Constants.appURL)/auth/signup?from=mac-app") {
                         NSWorkspace.shared.open(url)
                     }
                 }
