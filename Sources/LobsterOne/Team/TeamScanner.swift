@@ -297,7 +297,7 @@ nonisolated enum TeamScanner {
             var stamp: Date?
             for event in ClaudeJSONLParser.parseLine(Data(line)) {
                 switch event.kind {
-                case .assistantUsage(let lineModel, let input, let output, _, _):
+                case .assistantUsage(let lineModel, let input, let output, _, _, _):
                     usage = (input + output, lineModel)
                 case .metadata(_, _, let timestamp, _, _):
                     stamp = timestamp.flatMap(parseTimestamp)
