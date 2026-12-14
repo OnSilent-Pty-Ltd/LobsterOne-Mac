@@ -302,11 +302,12 @@ final class ClaudeSessionScanner: ObservableObject {
 
             for parsed in events {
                 switch parsed.kind {
-                case .assistantUsage(let model, let input, let output, let cacheRead, let cacheCreation):
+                case .assistantUsage(let model, let input, let output, let cacheRead, let cacheCreation, let cacheCreation1h):
                     state.inputTokens += input
                     state.outputTokens += output
                     state.cacheReadTokens += cacheRead
                     state.cacheCreationTokens += cacheCreation
+                    state.cacheCreation1hTokens = (state.cacheCreation1hTokens ?? 0) + cacheCreation1h
                     if let model {
                         state.primaryModel = model
                         var record = state.modelUsage[model] ?? ModelTokenRecord()
@@ -314,6 +315,7 @@ final class ClaudeSessionScanner: ObservableObject {
                         record.outputTokens += output
                         record.cacheReadTokens += cacheRead
                         record.cacheCreationTokens += cacheCreation
+                        record.cacheCreation1hTokens = (record.cacheCreation1hTokens ?? 0) + cacheCreation1h
                         record.messageCount += 1
                         state.modelUsage[model] = record
                     }
@@ -450,7 +452,8 @@ final class ClaudeSessionScanner: ObservableObject {
                 model: model,
                 input_tokens: record.inputTokens, output_tokens: record.outputTokens,
                 cache_read_tokens: record.cacheReadTokens, cache_creation_tokens: record.cacheCreationTokens,
-                message_count: record.messageCount
+                message_count: record.messageCount,
+                cache_creation_1h_tokens: record.cacheCreation1hTokens ?? 0
             )
         }
         return SessionImportItem(
@@ -476,7 +479,8 @@ final class ClaudeSessionScanner: ObservableObject {
             execution_turns: state.executionTurns,
             tool_calls: toolCalls,
             model_usage: modelUsage,
-            entrypoint: state.entrypoint
+            entrypoint: state.entrypoint,
+            cache_creation_1h_tokens: state.cacheCreation1hTokens ?? 0
         )
     }
 
@@ -550,7 +554,16 @@ final class ClaudeSessionScanner: ObservableObject {
             cache = ClaudeScannerCache()
             return
         }
-        cache = decoded
+        cache = Self.upgraded(decoded)
+        if cache.version != decoded.version { saveCache() }
+    }
+
+    /// An older cache counted cache writes without their lifetime. It is emptied, keeping the
+    /// worktree projects, so every session still on disk is read again and re-sent with the
+    /// split; the server keeps the higher cost of the two uploads.
+    nonisolated static func upgraded(_ cache: ClaudeScannerCache) -> ClaudeScannerCache {
+        guard (cache.version ?? 1) < ClaudeScannerCache.currentVersion else { return cache }
+        return ClaudeScannerCache(worktreeProjects: cache.worktreeProjects)
     }
 
     private func saveCache() {

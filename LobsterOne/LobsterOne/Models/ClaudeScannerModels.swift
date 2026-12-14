@@ -3,6 +3,10 @@ import Foundation
 // MARK: - Scanner Cache (persisted to disk)
 
 struct ClaudeScannerCache: Codable {
+    /// Bumped when a scan must read every file again to send something new. nil is version 1.
+    /// 2: cache writes split by lifetime (1-hour writes cost 2x input, 5-minute 1.25x).
+    static let currentVersion = 2
+    var version: Int? = ClaudeScannerCache.currentVersion
     var lastScanUnixMs: Int64 = 0
     var files: [String: ClaudeFileState] = [:]
     /// Project folders that are another tool's worktrees, to the project name of their repository.
@@ -20,6 +24,8 @@ struct ClaudeFileState: Codable {
     var outputTokens: Int = 0
     var cacheReadTokens: Int = 0
     var cacheCreationTokens: Int = 0
+    /// The part of cacheCreationTokens written to the 1-hour cache. Optional so older caches decode.
+    var cacheCreation1hTokens: Int?
     var firstPrompt: String?
     /// Token count at last upload — used to detect changed sessions
     var lastUploadedTokens: Int = 0
@@ -56,6 +62,7 @@ struct ModelTokenRecord: Codable {
     var outputTokens: Int = 0
     var cacheReadTokens: Int = 0
     var cacheCreationTokens: Int = 0
+    var cacheCreation1hTokens: Int?
     var messageCount: Int = 0
 }
 
@@ -91,6 +98,8 @@ struct SessionImportItem: Encodable {
     let model_usage: [ModelUsageImportItem]?
     /// What started the session ("cli", "t3-code"); left out when the transcript does not say.
     var entrypoint: String? = nil
+    /// The part of cache_creation_tokens written to the 1-hour cache, priced at 2x input.
+    var cache_creation_1h_tokens: Int = 0
 }
 
 struct ToolCallImportItem: Encodable {
@@ -107,6 +116,7 @@ struct ModelUsageImportItem: Encodable {
     let cache_read_tokens: Int
     let cache_creation_tokens: Int
     let message_count: Int
+    var cache_creation_1h_tokens: Int = 0
 }
 
 // MARK: - JSONL Parser
@@ -114,7 +124,7 @@ struct ModelUsageImportItem: Encodable {
 enum ClaudeJSONLParser {
     struct ParsedLine {
         enum Kind {
-            case assistantUsage(model: String?, input: Int, output: Int, cacheRead: Int, cacheCreation: Int)
+            case assistantUsage(model: String?, input: Int, output: Int, cacheRead: Int, cacheCreation: Int, cacheCreation1h: Int)
             case toolUse(id: String?, name: String, filePath: String?, timestamp: String?)
             case toolResult(toolUseId: String, isError: Bool)
             case humanPrompt(text: String, timestamp: String?)
@@ -155,7 +165,8 @@ enum ClaudeJSONLParser {
                     input: usage["input_tokens"] as? Int ?? 0,
                     output: usage["output_tokens"] as? Int ?? 0,
                     cacheRead: usage["cache_read_input_tokens"] as? Int ?? 0,
-                    cacheCreation: usage["cache_creation_input_tokens"] as? Int ?? 0
+                    cacheCreation: usage["cache_creation_input_tokens"] as? Int ?? 0,
+                    cacheCreation1h: (usage["cache_creation"] as? [String: Any])?["ephemeral_1h_input_tokens"] as? Int ?? 0
                 )))
             }
 
