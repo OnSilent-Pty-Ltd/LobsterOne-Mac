@@ -81,3 +81,51 @@ private func writeMeta(_ dir: URL, prompt: Int, completion: Int, cost: Double, m
     let again = MistralVibeSessionScanner.processFolder(url: dir, state: &state)
     #expect(again.deltas.isEmpty)
 }
+
+
+// MARK: - Session log folder
+
+@Test func vibeSessionLogDirDefaultsToLogsSession() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    #expect(MistralVibeSessionScanner.sessionLogDir(home: home).path
+        == home.appendingPathComponent(".vibe/logs/session").path)
+}
+
+@Test(arguments: [
+    ("~/vibe-logs", "vibe-logs"),
+    ("/tmp/vibe-abs", nil),
+])
+func vibeSessionLogDirReadsSaveDir(saveDir: String, homeRelative: String?) throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: home.appendingPathComponent(".vibe"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let toml = "active_model = \"devstral\"\n\n[session_logging]\nsave_dir = \"\(saveDir)\"\n"
+    try toml.write(to: home.appendingPathComponent(".vibe/config.toml"), atomically: true, encoding: .utf8)
+
+    let expected = homeRelative.map { home.appendingPathComponent($0).path } ?? saveDir
+    #expect(MistralVibeSessionScanner.sessionLogDir(home: home).path == expected)
+}
+
+@Test func vibeSessionLogDirIgnoresEmptySaveDir() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: home.appendingPathComponent(".vibe"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    try "[session_logging]\nsave_dir = \"\"\n".write(to: home.appendingPathComponent(".vibe/config.toml"), atomically: true, encoding: .utf8)
+
+    #expect(MistralVibeSessionScanner.sessionLogDir(home: home).path
+        == home.appendingPathComponent(".vibe/logs/session").path)
+}
+
+@Test func vibeDiscoversFoldersInVibesRealLayout() throws {
+    // Vibe 3.x: ~/.vibe/logs/session/session_<date>_<time>_<id8>/meta.json
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let dir = MistralVibeSessionScanner.sessionLogDir(home: home)
+    let folder = dir.appendingPathComponent("session_20261214_120000_a1b2c3d4")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try "{}".write(to: folder.appendingPathComponent("meta.json"), atomically: true, encoding: .utf8)
+
+    #expect(MistralVibeSessionScanner.discoverSessionFolders(sessionsDir: dir).map(\.lastPathComponent)
+        == [folder.lastPathComponent])
+}

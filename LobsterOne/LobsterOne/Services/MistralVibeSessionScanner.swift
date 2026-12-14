@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import TOMLKit
 
 /// Per-folder cumulative state tracked across scans for one Vibe session.
 struct VibeFolderState: Codable {
@@ -24,7 +25,7 @@ struct VibeParseResult {
     var deltas: [VibeMetricDelta] = []
 }
 
-/// Scans `~/.vibe/sessions/session_*/` folders, computes per-folder cumulative
+/// Scans Vibe's session log folders (`~/.vibe/logs/session/session_*/` by default), computes per-folder cumulative
 /// deltas from `meta.json` (+ LoC from `messages.jsonl`), and forwards them to
 /// the ingest endpoint as OTLP/JSON DELTA metrics. Mirrors `CodexSessionScanner`.
 @MainActor
@@ -48,8 +49,8 @@ final class MistralVibeSessionScanner: ObservableObject {
         activityMonitor: ActivityMonitor = ActivityMonitor(),
         clientPolicy: ClientPolicyService? = nil,
         ingestURL: String = Constants.ingestURL,
-        sessionsDir: URL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".vibe/sessions"),
+        sessionsDir: URL = MistralVibeSessionScanner.sessionLogDir(
+            home: FileManager.default.homeDirectoryForCurrentUser),
         cachePath: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("LobsterOne/mistral-vibe-scanner-cache.json")
     ) {
@@ -147,6 +148,24 @@ final class MistralVibeSessionScanner: ObservableObject {
     }
 
     // MARK: - Folder Discovery
+
+    /// Where Vibe saves its session logs: `[session_logging] save_dir` in `~/.vibe/config.toml`
+    /// when set, otherwise `~/.vibe/logs/session` (Vibe's `SESSION_LOG_DIR`).
+    nonisolated static func sessionLogDir(home: URL) -> URL {
+        let vibeHome = home.appendingPathComponent(".vibe")
+        let configURL = vibeHome.appendingPathComponent("config.toml")
+        if let raw = try? String(contentsOf: configURL, encoding: .utf8),
+           let table = try? TOMLTable(string: raw),
+           let saveDir = table["session_logging"]?.table?["save_dir"]?.string,
+           !saveDir.trimmingCharacters(in: .whitespaces).isEmpty {
+            if saveDir == "~" { return home }
+            if saveDir.hasPrefix("~/") { return home.appendingPathComponent(String(saveDir.dropFirst(2))) }
+            if saveDir.hasPrefix("/") { return URL(fileURLWithPath: saveDir) }
+            // Vibe resolves a relative path against its working directory; we can't, so use the default.
+        }
+        return vibeHome.appendingPathComponent("logs/session")
+    }
+
 
     nonisolated static func discoverSessionFolders(sessionsDir: URL) -> [URL] {
         let fm = FileManager.default
