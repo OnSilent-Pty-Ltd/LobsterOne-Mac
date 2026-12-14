@@ -330,6 +330,24 @@ import TOMLKit
     #expect(config.isVibeInstalled() == true)
 }
 
+@Test(arguments: [".vibe/logs/session", ".vibe/sessions"])
+func isVibeInstalledDetectsVibeFolders(folder: String) throws {
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: tmpDir.appendingPathComponent(folder), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    #expect(ConfigService(homeDirectory: tmpDir).isVibeInstalled() == true)
+}
+
+@Test func isVibeInstalledDetectsConfigToml() throws {
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: tmpDir.appendingPathComponent(".vibe"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    try "active_model = \"devstral\"\n".write(to: tmpDir.appendingPathComponent(".vibe/config.toml"), atomically: true, encoding: .utf8)
+
+    #expect(ConfigService(homeDirectory: tmpDir).isVibeInstalled() == true)
+}
+
 @Test func isVibeInstalledFalseWithoutSessionsDir() throws {
     let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)

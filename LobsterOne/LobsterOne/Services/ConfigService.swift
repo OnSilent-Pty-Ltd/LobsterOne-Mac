@@ -184,8 +184,16 @@ final class ConfigService {
     // MARK: - Mistral Vibe
 
     func isVibeInstalled() -> Bool {
-        let vibeDir = homeDirectory.appendingPathComponent(".vibe/sessions")
-        if FileManager.default.fileExists(atPath: vibeDir.path) { return true }
+        // Vibe writes ~/.vibe/config.toml and ~/.vibe/logs/session on first run; .vibe/sessions is
+        // where this check used to look. A GUI app's PATH rarely holds `vibe`, so the files come first.
+        let vibeHome = homeDirectory.appendingPathComponent(".vibe")
+        for marker in ["config.toml", "logs/session", "sessions"]
+        where FileManager.default.fileExists(atPath: vibeHome.appendingPathComponent(marker).path) {
+            return true
+        }
+        if FileManager.default.fileExists(atPath: MistralVibeSessionScanner.sessionLogDir(home: homeDirectory).path) {
+            return true
+        }
         // Check if vibe command is available
         let process = Process()
         process.launchPath = "/usr/bin/env"
