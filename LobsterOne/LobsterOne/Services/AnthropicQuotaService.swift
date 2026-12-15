@@ -8,6 +8,8 @@ import Foundation
 @MainActor
 final class AnthropicQuotaService: ObservableObject {
     @Published var state: AnthropicQuotaState = .empty
+    /// Claude Code's own login, from the last read. Set on every fetch, so it ticks with the poll.
+    @Published private(set) var signInState: ClaudeSignInState = .unknown
 
     private let credentialService = ClaudeCredentialService()
     private let apiClient = AnthropicAPIClient()
@@ -30,6 +32,13 @@ final class AnthropicQuotaService: ObservableObject {
         state.source == .oauthAPI && now.timeIntervalSince(state.lastUpdated) < keepRealReadingFor
     }
 
+    /// What was last reported to `/v1/usage/claude-login`, and when.
+    private var lastLoginReport: ClaudeLoginPayload?
+    private var lastLoginReportAt: Date?
+    /// The endpoint may not be deployed yet; a 404 is logged once per launch, not every hour.
+    private var loggedLoginReport404 = false
+    nonisolated static let loginReportInterval: TimeInterval = 60 * 60
+
     private func noteSource(_ note: String) {
         guard note != lastSourceNote else { return }
         lastSourceNote = note
@@ -46,7 +55,10 @@ final class AnthropicQuotaService: ObservableObject {
         // Delegates a CLI-side token refresh when the stored token is expired
         // (e.g. overnight with no claude session), so we stay on real quota
         // instead of degrading to the ~P90 estimate.
-        guard let creds = await credentialService.readCredentialsRefreshingIfNeeded() else {
+        let read = await credentialService.readCredentialsRefreshingIfNeeded()
+        signInState = credentialService.signInState
+        if let client = lobsterClient, let key = apiKey { reportSignIn(signInState, client: client, apiKey: key, now: now) }
+        guard let creds = read else {
             state.source = .robocogP90
             noteSource("Quota source: estimate (~), no valid Claude token")
             return
@@ -83,6 +95,41 @@ final class AnthropicQuotaService: ObservableObject {
                 DebugLog.shared.log("Anthropic API failed: \(msg), falling back to P90")
                 state.source = .robocogP90
                 noteSource("Quota source: estimate (~), Anthropic usage API failed: \(msg)")
+            }
+        }
+    }
+
+    /// The person signed in to Claude Code again (or tried): the next read goes to the Keychain.
+    func forgetCredentials() {
+        credentialService.invalidateCache()
+    }
+
+    // MARK: - Claude Code sign-in report
+
+    /// True when the state differs from the last one sent, or an hour has passed since.
+    nonisolated static func loginReportDue(_ payload: ClaudeLoginPayload, last: ClaudeLoginPayload?, lastAt: Date?, now: Date) -> Bool {
+        guard let last, let lastAt else { return true }
+        return payload != last || now.timeIntervalSince(lastAt) >= loginReportInterval
+    }
+
+    /// Fire-and-forget. Sends only the state and when the login ends, never a token, and nothing
+    /// for `.unknown` (no Claude Code here).
+    private func reportSignIn(_ signIn: ClaudeSignInState, client: APIClient, apiKey: String, now: Date) {
+        guard let value = signIn.reportValue else { return }
+        let payload = ClaudeLoginPayload(state: value, endsAt: signIn.endsAt)
+        guard Self.loginReportDue(payload, last: lastLoginReport, lastAt: lastLoginReportAt, now: now) else { return }
+        lastLoginReport = payload
+        lastLoginReportAt = now
+        Task {
+            do {
+                try await client.postClaudeLogin(payload, apiKey: apiKey)
+                DebugLog.shared.log("Claude Code sign-in state sent to backend: \(value)")
+            } catch APIError.httpError(statusCode: 404, _) {
+                guard !loggedLoginReport404 else { return }
+                loggedLoginReport404 = true
+                DebugLog.shared.log("Claude Code sign-in report: backend has no /v1/usage/claude-login yet (404); trying hourly")
+            } catch {
+                DebugLog.shared.log("Claude Code sign-in report failed: \(error)")
             }
         }
     }

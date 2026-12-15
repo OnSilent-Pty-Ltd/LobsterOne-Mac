@@ -28,6 +28,10 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// True while the popover is on screen. Its view lives on between opens, so whatever
     /// polls from it (the Dashboard board) watches this to stop when it closes.
     @Published private(set) var popoverOpen = false
+    /// Claude Code's own login, for the popover's sign-in line.
+    @Published var claudeSignIn: ClaudeSignInState = .unknown
+    /// True while `claude auth login` waits for the browser.
+    @Published var claudeSigningIn = false
     /// AWS costs, once connected: the popover gains its AWS page.
     @Published var awsConnected = false
     var costMonitor: CostMonitor?
@@ -331,6 +335,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// however recent the figures are.
     var onAWSPageOpened: (() -> Void)?
     var onAddClaudeCodeBand: (() -> Void)?
+    /// Sign in from the popover's Claude Code line: AppDelegate runs `claude auth login`.
+    var onClaudeSignIn: (() -> Void)?
     var onNotificationsViewed: (() -> Void)?
     /// The popover is opening: the app refreshes the messages row (throttled there).
     var onPopoverOpened: (() -> Void)?
@@ -374,6 +380,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case awsCancelSignIn
         /// The Team page's nudge: adds the band to Claude Code, then shows Settings, Tools.
         case addClaudeCodeBand
+        /// Runs `claude auth login`; the popover stays open to show it waiting for the browser.
+        case claudeSignIn
         case openURL(URL)
         /// The web's notifications page; the bell's notifications count as seen.
         case openNotifications
@@ -386,7 +394,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// open in front instead of behind a still-open popover.
     func perform(_ action: PopoverAction) {
         let staysOpen: Bool = switch action {
-        case .refresh, .refreshCosts, .refreshTeam, .removeCrew, .awsSignIn, .awsCancelSignIn: true
+        case .refresh, .refreshCosts, .refreshTeam, .removeCrew, .awsSignIn, .awsCancelSignIn, .claudeSignIn: true
         default: false
         }
         if !staysOpen { popover?.performClose(nil) }
@@ -434,6 +442,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case .awsSignIn: onAWSSignIn?()
         case .awsCancelSignIn: onAWSCancelSignIn?()
         case .addClaudeCodeBand: onAddClaudeCodeBand?()
+        case .claudeSignIn: onClaudeSignIn?()
         case .openURL(let url): NSWorkspace.shared.open(url)
         case .openSource(let url):
             let editor = NSWorkspace.shared.urlForApplication(toOpen: .sourceCode)

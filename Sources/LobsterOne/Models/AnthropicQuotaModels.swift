@@ -48,12 +48,19 @@ struct ClaudeCredentialsFile: Decodable {
     let claudeAiOauth: ClaudeOAuthCredentials?
 }
 
-struct ClaudeOAuthCredentials: Decodable {
+nonisolated struct ClaudeOAuthCredentials: Decodable {
     let accessToken: String
     let refreshToken: String?
     let expiresAt: Int64
     let subscriptionType: String?
     let rateLimitTier: String?
+    /// Epoch ms when the CLI's login itself ends; past it no refresh helps, only a new login.
+    var refreshTokenExpiresAt: Int64? = nil
+    /// Set by the CLI when it blanked the tokens because the login ended, e.g. "time_limit".
+    var loginEnded: String? = nil
+
+    /// The CLI blanks the tokens but keeps the rest when a login ends, so an empty token is not usable.
+    var hasTokens: Bool { !accessToken.isEmpty }
 
     var isExpired: Bool {
         Date() >= Date(timeIntervalSince1970: Double(expiresAt) / 1000.0)
@@ -79,6 +86,83 @@ struct ClaudeOAuthCredentials: Decodable {
         if days > 0 { return "\(days)d \(hours)h" }
         if hours > 0 { return "\(hours)h \(mins)m" }
         return "\(mins)m"
+    }
+}
+
+// MARK: - Claude Code sign-in
+
+/// Where Claude Code's own login stands. The CLI renews its access token by itself, but the
+/// login under it has a hard end (`refreshTokenExpiresAt`); past it only `claude auth login` helps.
+nonisolated enum ClaudeSignInState: Equatable {
+    case ok(endsAt: Date?)
+    /// Less than `endingSoonWindow` left.
+    case endingSoon(endsAt: Date)
+    /// `since` is the login's own end date, still ahead if the CLI dropped the login early.
+    case ended(since: Date?)
+    /// No Claude Code credentials at all. The person may simply not use Claude Code: say nothing.
+    case unknown
+
+    static let endingSoonWindow: TimeInterval = 24 * 60 * 60
+
+    init(_ creds: ClaudeOAuthCredentials?, now: Date = Date()) {
+        guard let creds else { self = .unknown; return }
+        let endsAt = creds.refreshTokenExpiresAt.flatMap { $0 > 0 ? Date(timeIntervalSince1970: Double($0) / 1000) : nil }
+        if let endsAt, endsAt <= now {
+            self = .ended(since: endsAt)
+        } else if !creds.hasTokens {
+            // Blank tokens with the CLI's own marker mean the login ended; blank without it is not ours to explain.
+            self = creds.loginEnded != nil ? .ended(since: endsAt) : .unknown
+        } else if let endsAt, endsAt.timeIntervalSince(now) < Self.endingSoonWindow {
+            self = .endingSoon(endsAt: endsAt)
+        } else {
+            self = .ok(endsAt: endsAt)
+        }
+    }
+
+    /// When the login ends or ended, as far as the credentials say.
+    var endsAt: Date? {
+        switch self {
+        case .ok(let date): date
+        case .endingSoon(let date): date
+        case .ended(let date): date
+        case .unknown: nil
+        }
+    }
+
+    var isEnded: Bool { if case .ended = self { true } else { false } }
+
+    /// The word the backend stores; nil for `.unknown`, which is never sent.
+    var reportValue: String? {
+        switch self {
+        case .ok: "ok"
+        case .endingSoon: "ending_soon"
+        case .ended: "ended"
+        case .unknown: nil
+        }
+    }
+}
+
+/// Body of `POST /v1/usage/claude-login`. Only the state and when the login ends, never a token.
+nonisolated struct ClaudeLoginPayload: Encodable, Equatable {
+    let state: String
+    let endsAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case state
+        case endsAt = "ends_at"
+    }
+
+    // Written out so a missing end goes as `null` rather than being left out.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(state, forKey: .state)
+        if let endsAt {
+            let formatter = ISO8601DateFormatter()
+            formatter.timeZone = TimeZone(identifier: "UTC")
+            try container.encode(formatter.string(from: endsAt), forKey: .endsAt)
+        } else {
+            try container.encodeNil(forKey: .endsAt)
+        }
     }
 }
 

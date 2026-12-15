@@ -21,39 +21,71 @@ final class ClaudeCredentialService {
         self.credentialsPath = (home as NSString).appendingPathComponent(".claude/.credentials.json")
     }
 
+    /// Where Claude Code's login stands, as of the last read. Set on every read, cached or not.
+    private(set) var signInState: ClaudeSignInState = .unknown
+
+    /// The token we last logged as loaded, so re-reads near the login's end don't fill the log.
+    private var lastLoggedLoadedAt: Int64?
+
     /// Returns valid (non-expired) OAuth credentials, or nil.
-    func readCredentials() -> ClaudeOAuthCredentials? {
-        // Serve from cache if token is still valid
+    func readCredentials(now: Date = Date()) -> ClaudeOAuthCredentials? {
+        // Serve from cache while the token is valid and the login is far from its end. Near or past
+        // the end, go to source every time so a new `claude auth login` shows on the next poll.
         if let cached = cachedCredentials, !cached.isExpiredOrExpiringSoon {
-            return cached
+            let state = ClaudeSignInState(cached, now: now)
+            if case .ok = state {
+                noteSignIn(state, cached)
+                return cached
+            }
         }
+        cachedCredentials = nil
 
         // Tier 1: Try credentials file (fastest, no subprocess)
         if let creds = readFromFile() {
-            if creds.isExpired {
-                logExpired(creds, source: "credentials file")
-                return nil
-            }
-            cachedCredentials = creds
-            DebugLog.shared.log("Claude credentials loaded from file (sub=\(creds.subscriptionType ?? "nil"), tier=\(creds.rateLimitTier ?? "nil"), \(creds.expiryDescription()))")
-            return creds
+            return use(creds, source: "credentials file", now: now)
         }
 
         // Tier 2: Try keychain via /usr/bin/security CLI (no ACL prompt)
         if let creds = readFromKeychain() {
-            if creds.isExpired {
-                logExpired(creds, source: "Keychain")
-                return nil
-            }
-            cachedCredentials = creds
-            DebugLog.shared.log("Claude credentials loaded from Keychain (sub=\(creds.subscriptionType ?? "nil"), tier=\(creds.rateLimitTier ?? "nil"), \(creds.expiryDescription()))")
-            return creds
+            return use(creds, source: "Keychain", now: now)
         }
 
+        noteSignIn(.unknown, nil)
         // Log what we found at each tier for debugging
         let fileExists = FileManager.default.fileExists(atPath: credentialsPath)
         DebugLog.shared.log("No Claude credentials found — file exists: \(fileExists), path: \(credentialsPath)")
         return nil
+    }
+
+    /// Notes the sign-in state of what was read, and hands it back only if its token can be used.
+    private func use(_ creds: ClaudeOAuthCredentials, source: String, now: Date) -> ClaudeOAuthCredentials? {
+        noteSignIn(ClaudeSignInState(creds, now: now), creds)
+        // Blank tokens: the login ended, which `noteSignIn` has already logged.
+        guard creds.hasTokens else { return nil }
+        if creds.isExpired {
+            logExpired(creds, source: source)
+            return nil
+        }
+        cachedCredentials = creds
+        if creds.expiresAt != lastLoggedLoadedAt {
+            lastLoggedLoadedAt = creds.expiresAt
+            DebugLog.shared.log("Claude credentials loaded from \(source) (sub=\(creds.subscriptionType ?? "nil"), tier=\(creds.rateLimitTier ?? "nil"), \(creds.expiryDescription()))")
+        }
+        return creds
+    }
+
+    /// Logs a change of sign-in state once. Never logs token values.
+    private func noteSignIn(_ state: ClaudeSignInState, _ creds: ClaudeOAuthCredentials?) {
+        guard state != signInState else { return }
+        signInState = state
+        let ends = state.endsAt.map { ISO8601DateFormatter().string(from: $0) } ?? "unknown"
+        switch state {
+        case .ok: DebugLog.shared.log("Claude Code sign-in: ok, login ends \(ends)")
+        case .endingSoon: DebugLog.shared.log("Claude Code sign-in: ends soon, at \(ends)")
+        case .ended:
+            DebugLog.shared.log("Claude Code sign-in: ended (loginEnded=\(creds?.loginEnded ?? "nil"), ends \(ends)); delegated refresh paused until it signs in again")
+        case .unknown: break
+        }
     }
 
     private func logExpired(_ creds: ClaudeOAuthCredentials, source: String) {
@@ -85,6 +117,9 @@ final class ClaudeCredentialService {
     /// to do this too, but stopped refreshing around CLI 2.1.3xx.
     func readCredentialsRefreshingIfNeeded() async -> ClaudeOAuthCredentials? {
         if let creds = readCredentials() { return creds }
+        // The login itself is over: the CLI can't refresh, only a new login helps. Reads go on
+        // every poll, so a new login is picked up without this.
+        if signInState.isEnded { return nil }
 
         guard Date().timeIntervalSince(lastDelegatedRefreshAttempt) >= delegatedRefreshCooldown else {
             return nil
@@ -280,15 +315,12 @@ final class ClaudeCredentialService {
     private func parseCredentials(from data: Data) -> ClaudeOAuthCredentials? {
         do {
             let file = try JSONDecoder().decode(ClaudeCredentialsFile.self, from: data)
-            guard let oauth = file.claudeAiOauth, !oauth.accessToken.isEmpty else {
+            // Kept even with blank tokens: an ended login still says when and why it ended.
+            guard let oauth = file.claudeAiOauth else {
                 // Log what keys are present to diagnose team/business account differences
                 if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     let keys = json.keys.sorted().joined(separator: ", ")
                     DebugLog.shared.log("Credentials file parsed but no claudeAiOauth — top-level keys: [\(keys)]")
-                    if let oauth = json["claudeAiOauth"] as? [String: Any] {
-                        let oauthKeys = oauth.keys.sorted().joined(separator: ", ")
-                        DebugLog.shared.log("claudeAiOauth present but empty/invalid — keys: [\(oauthKeys)]")
-                    }
                 }
                 return nil
             }

@@ -70,6 +70,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let screensaverSnapshot = ScreensaverSnapshotWriter()
     private let paceNotifier = PaceNotifier()
     private lazy var townNotifier = TownInviteNotifier(pace: paceNotifier)
+    private let claudeSignIn = ClaudeSignIn()
+    private let claudeSignInNotifier = ClaudeSignInNotifier()
     private let pushRegistration = PushRegistration()
     private let updateGate = UpdateInstallGate()
     private let liveActivity = LiveActivityWatcher()
@@ -221,6 +223,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.showSettings(tab: .tools)
             }
         }
+        statusBar.onClaudeSignIn = { [weak self] in self?.claudeSignIn.start() }
+        // Re-read the Keychain and poll once the CLI is done, so the popover recovers on its own.
+        claudeSignIn.onFinished = { [weak self] in
+            self?.anthropicQuotaService.forgetCredentials()
+            self?.pollingService.refreshNow()
+        }
+        claudeSignIn.$isWaiting
+            .receive(on: RunLoop.main)
+            .sink { [weak self] waiting in self?.statusBar.claudeSigningIn = waiting }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: ClaudeSignInNotifier.signInRequested)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.claudeSignIn.start() }
+            .store(in: &cancellables)
+        // Set on every quota fetch, so this runs once a poll: the popover line and the reminders.
+        anthropicQuotaService.$signInState
+            .receive(on: RunLoop.main)
+            .sink { [weak self] state in
+                guard let self else { return }
+                if self.statusBar.claudeSignIn != state { self.statusBar.claudeSignIn = state }
+                self.claudeSignInNotifier.evaluate(state, active: self.isPersonAtMac())
+            }
+            .store(in: &cancellables)
         statusBar.onNotificationsViewed = { [weak self] in
             self?.pollingService.markAllNotificationsRead()
         }
@@ -513,6 +538,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await anthropicQuotaService.fetch(syncTo: client, apiKey: apiKey)
         }
+    }
+
+    /// Awake with input in the last 10 minutes: the morning reminder waits for this.
+    private func isPersonAtMac() -> Bool {
+        !activityMonitor.isSleeping
+            && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved) < 10 * 60
     }
 
     private func startConfigWatcher() {
