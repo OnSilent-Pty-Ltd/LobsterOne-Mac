@@ -174,7 +174,7 @@ private func ledger(_ sent: Set<Notifier.Stage> = [], endedNoticeAt: Date? = nil
     #expect(Notifier.text(.twoHours, endsAt: at(11), now: at(10, 20), calendar: calendar).title == "Claude Code sign-in ends in 40 minutes")
     let ended = Notifier.text(.ended, endsAt: nil, now: now, calendar: calendar)
     #expect(ended.title == "Claude Code signed out")
-    #expect(ended.body == "Your usage limits are paused until you sign in again.")
+    #expect(ended.body == "Sign in again to keep your usage limits in LobsterOne.")
 }
 
 @Test func loginOutputLinksStayOutOfTheLog() {

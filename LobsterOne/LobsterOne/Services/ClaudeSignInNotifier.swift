@@ -101,7 +101,7 @@ final class ClaudeSignInNotifier {
             return ("Claude Code sign-in ends in \(roughly(left))",
                     "Sign in again to keep your usage limits in LobsterOne.")
         case .ended:
-            return ("Claude Code signed out", "Your usage limits are paused until you sign in again.")
+            return ("Claude Code signed out", "Sign in again to keep your usage limits in LobsterOne.")
         case .nextMorning:
             return ("Claude Code is still signed out", "Your usage limits are paused until you sign in again.")
         }
