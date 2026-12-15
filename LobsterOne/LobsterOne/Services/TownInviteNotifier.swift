@@ -45,6 +45,7 @@ final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
                                    options: []),
             // Categories are set as one list, so the crew's reminder buttons are registered here too.
             CrewJobNotifier.category,
+            ClaudeSignInNotifier.category,
         ])
     }
 
@@ -185,7 +186,7 @@ final class TownInviteNotifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        if CrewJobNotifier.handle(response) {
+        if CrewJobNotifier.handle(response) || ClaudeSignInNotifier.handle(response) {
             completionHandler()
             return
         }

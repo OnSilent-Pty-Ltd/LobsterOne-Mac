@@ -194,6 +194,26 @@ final class APIClient {
         }
     }
 
+    /// Where Claude Code's login stands. Errors are thrown without logging: the caller knows
+    /// whether a 404 (endpoint not deployed yet) is worth a line.
+    func postClaudeLogin(_ payload: ClaudeLoginPayload, apiKey: String) async throws {
+        let path = "/v1/usage/claude-login"
+        var request = URLRequest(url: URL(string: "\(baseURL)\(path)")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(AppVersion.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.httpBody = try JSONEncoder().encode(payload)
+
+        let (_, response) = try await session.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse,
+              (200...299).contains(httpResponse.statusCode) else {
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            throw APIError.httpError(statusCode: statusCode, path: path)
+        }
+    }
+
     func postCodexQuotaSnapshot(_ payload: CodexQuotaSnapshotPayload, apiKey: String) async throws {
         let path = "/v1/usage/quota"
         var request = URLRequest(url: URL(string: "\(baseURL)\(path)")!)

@@ -114,7 +114,7 @@ struct MenuPopoverView: View {
                                 infraNeedsSignIn: controller.awsNote?.action == .signIn)
                         .padding(.horizontal, hPad)
                 }
-                if let note = connectionNote {
+                if let note = connectionNote(now: now) {
                     statusRow(note)
                 }
                 ForEach(controller.townInvites.filter { $0.isLive(at: now) }) { invite in
@@ -297,7 +297,8 @@ struct MenuPopoverView: View {
 
     /// Nil while offline or not connected: the row under the header says why instead.
     private func freshnessText(now: Date) -> String? {
-        guard !isOffline, isConnected else { return nil }
+        // A signed-out Claude Code means the limits are stale however fresh the poll: the row says so.
+        guard !isOffline, isConnected, !controller.claudeSignIn.isEnded else { return nil }
         let seconds = Int(now.timeIntervalSince(controller.quotaState.lastUpdated))
         if seconds < 60 { return "Just now" }
         let minutes = seconds / 60
@@ -309,21 +310,44 @@ struct MenuPopoverView: View {
 
     private struct ConnectionNote {
         let text: String
-        let action: String
+        /// Nil while there is nothing to press, e.g. waiting for the browser.
+        let action: String?
         let perform: StatusBarController.PopoverAction
+        /// Red, for what is broken now; otherwise the brand's blush.
+        var critical = false
     }
 
     /// Offline says why and tries again; with nothing connected yet, it leads to the tools. While
-    /// the first poll is on its way nothing is known to be wrong, so it says nothing.
-    private var connectionNote: ConnectionNote? {
+    /// the first poll is on its way nothing is known to be wrong, so it says nothing. Then Claude
+    /// Code's own login, when it is ending or has ended.
+    private func connectionNote(now: Date) -> ConnectionNote? {
         if isOffline {
-            return ConnectionNote(text: controller.quotaState.offlineReason, action: "Try again", perform: .refresh)
+            return ConnectionNote(text: controller.quotaState.offlineReason, action: "Try again", perform: .refresh, critical: true)
         }
         if !isConnected, !controller.awaitingFirstPoll {
             return ConnectionNote(text: "Connect Claude Code or Codex to see your usage here.", action: "Set up",
                                   perform: .open(.settings(.tools)))
         }
-        return nil
+        if controller.claudeSigningIn {
+            return ConnectionNote(text: "Waiting for browser\u{2026}", action: nil, perform: .claudeSignIn)
+        }
+        switch controller.claudeSignIn {
+        case .endingSoon(let endsAt):
+            return ConnectionNote(text: "Claude Code sign-in ends in \(Self.timeLeft(until: endsAt, now: now)).",
+                                  action: "Sign in", perform: .claudeSignIn)
+        case .ended:
+            // The last token can outlive the login by a few hours; the limits are still real then.
+            return ConnectionNote(text: realQuota == nil ? "Claude Code signed out. Limits paused." : "Claude Code signed out.", action: "Sign in",
+                                  perform: .claudeSignIn, critical: true)
+        case .ok, .unknown:
+            return nil
+        }
+    }
+
+    /// "5 h" or "40 min", in the same words as the freshness line.
+    static func timeLeft(until date: Date, now: Date) -> String {
+        let minutes = max(1, Int(date.timeIntervalSince(now) / 60))
+        return minutes >= 60 ? "\(minutes / 60) h" : "\(minutes) min"
     }
 
     private func statusRow(_ note: ConnectionNote) -> some View {
@@ -332,16 +356,18 @@ struct MenuPopoverView: View {
                 .font(BrandFonts.sans(12.5))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(note.action) { controller.perform(note.perform) }
-                .buttonStyle(.plain)
-                .font(BrandFonts.sans(12.5, weight: .bold))
-                .foregroundStyle(isOffline ? PopoverPalette.criticalText : PopoverPalette.brandText)
-                .fixedSize()
+            if let action = note.action {
+                Button(action) { controller.perform(note.perform) }
+                    .buttonStyle(.plain)
+                    .font(BrandFonts.sans(12.5, weight: .bold))
+                    .foregroundStyle(note.critical ? PopoverPalette.criticalText : PopoverPalette.brandText)
+                    .fixedSize()
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(isOffline ? PopoverPalette.criticalBackground : PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 12))
-        .foregroundStyle(isOffline ? PopoverPalette.criticalText : LauncherPalette.hotText)
+        .background(note.critical ? PopoverPalette.criticalBackground : PopoverPalette.blush, in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(note.critical ? PopoverPalette.criticalText : LauncherPalette.hotText)
         .padding(.horizontal, hPad)
     }
 

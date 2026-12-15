@@ -115,6 +115,7 @@ struct SettingsView: View {
     @State private var notificationPermission: PaceNotifier.Permission = .allowed
     @State private var townInvites = TownInviteNotifier.isEnabled
     @State private var awsCostAlerts = CostAlertNotifier.isEnabled
+    @State private var claudeSignInAlerts = ClaudeSignInNotifier.isEnabled
     @AppStorage(SessionDetailsPreference.key) private var sendSessionDetails = true
     @State private var sourceStatuses: [SourceStatus]
     @State private var isAddingTool = false
@@ -477,6 +478,30 @@ struct SettingsView: View {
                             .tint(PopoverPalette.brand)
                             .onChange(of: awsCostAlerts) { _, newValue in
                                 CostAlertNotifier.isEnabled = newValue
+                            }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+
+                    rowDivider
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Claude Code sign-in")
+                                .font(BrandFonts.sans(14.5, weight: .semibold))
+                            Text("Notifies you a day and two hours before Claude Code signs you out, when it does, and once the next morning.")
+                                .font(BrandFonts.sans(12.5))
+                                .foregroundStyle(PopoverPalette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Toggle("Claude Code sign-in", isOn: $claudeSignInAlerts)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .tint(PopoverPalette.brand)
+                            .onChange(of: claudeSignInAlerts) { _, newValue in
+                                ClaudeSignInNotifier.isEnabled = newValue
                             }
                     }
                     .padding(.horizontal, 14)
