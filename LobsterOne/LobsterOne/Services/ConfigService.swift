@@ -38,10 +38,18 @@ final class ConfigService {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "OTEL_METRICS_EXPORTER": "otlp",
         "OTEL_LOGS_EXPORTER": "otlp",
-        "OTEL_TRACES_EXPORTER": "otlp",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
         "OTEL_EXPORTER_OTLP_ENDPOINT": ingestURL,
     ]
+
+    /// Setup wrote a traces exporter until December 2026. Nothing reads Claude Code's spans, so
+    /// writing or removing our settings takes it out, unless the person sends traces somewhere
+    /// of their own.
+    private static func removeTracesExporter(from env: inout [String: Any]) {
+        guard env["OTEL_TRACES_EXPORTER"] as? String == "otlp",
+              env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == nil else { return }
+        env.removeValue(forKey: "OTEL_TRACES_EXPORTER")
+    }
 
     init(homeDirectory: URL = URL(fileURLWithPath: NSHomeDirectory())) {
         self.homeDirectory = homeDirectory
@@ -314,6 +322,7 @@ final class ConfigService {
             env[key] = value
         }
         env["OTEL_EXPORTER_OTLP_HEADERS"] = "x-api-key=\(apiKey)"
+        Self.removeTracesExporter(from: &env)
         json["env"] = env
         try writeClaudeSettings(json)
     }
@@ -328,6 +337,7 @@ final class ConfigService {
         for key in keysToRemove {
             env.removeValue(forKey: key)
         }
+        Self.removeTracesExporter(from: &env)
         json["env"] = env
         try writeClaudeSettings(json)
     }
@@ -485,7 +495,8 @@ final class ConfigService {
             let env = Self.stringEnv(json)
             let conflicts = env.keys.filter { key in
                 key == "DISABLE_TELEMETRY" || key == "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
-                    || ((key.hasPrefix("OTEL_") || key == "CLAUDE_CODE_ENABLE_TELEMETRY") && env[key] != Self.otelKeys[key])
+                    || ((key.hasPrefix("OTEL_") || key == "CLAUDE_CODE_ENABLE_TELEMETRY")
+                        && key != "OTEL_TRACES_EXPORTER" && env[key] != Self.otelKeys[key])
             }
             if !conflicts.isEmpty {
                 findings.append("~/.claude/settings.local.json overrides \(conflicts.sorted().joined(separator: ", "))")

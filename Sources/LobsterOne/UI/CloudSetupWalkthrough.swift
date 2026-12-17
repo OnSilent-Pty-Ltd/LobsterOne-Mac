@@ -25,7 +25,7 @@ struct CloudSetupWalkthrough: View {
         Step(title: "Open your environment's settings",
              detail: "Under Cloud, hover your environment (Default unless you made others) and click the settings icon on its right."),
         Step(title: "Paste into Environment variables",
-             detail: "Open Environment variables and paste the LobsterOne settings."),
+             detail: "Open Environment variables and paste the LobsterOne settings. \(CloudSessionsSetup.sharedEnvironmentWarning)"),
         Step(title: "Allow \(CloudSessionsSetup.ingestHost)",
              detail: "Open Network access, keep Limited and add it to Allowed domains."),
         Step(title: "Save, then start a new session",

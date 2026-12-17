@@ -442,3 +442,30 @@ private func claudeHome(_ settings: String?) throws -> URL {
     try config.writeConfig(apiKey: "rc_fresh")
     #expect(config.readAPIKey() == "rc_fresh")
 }
+
+/// Setup used to write a traces exporter nothing reads. Writing or removing our settings takes it
+/// out, but leaves one that points at a collector of the person's own.
+@Test func tracesExporterIsRetiredUnlessItIsTheirs() throws {
+    let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let claudeDir = tmpDir.appendingPathComponent(".claude")
+    try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let path = claudeDir.appendingPathComponent("settings.json")
+    let config = ConfigService(homeDirectory: tmpDir)
+
+    func env() throws -> [String: String] {
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any]
+        return json?["env"] as? [String: String] ?? [:]
+    }
+
+    try #"{"env": {"OTEL_TRACES_EXPORTER": "otlp"}}"#.write(to: path, atomically: true, encoding: .utf8)
+    try config.writeConfig(apiKey: "rc_one")
+    #expect(try env()["OTEL_TRACES_EXPORTER"] == nil)
+
+    let theirs = #"{"env": {"OTEL_TRACES_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://localhost:4318/v1/traces"}}"#
+    try theirs.write(to: path, atomically: true, encoding: .utf8)
+    try config.writeConfig(apiKey: "rc_one")
+    #expect(try env()["OTEL_TRACES_EXPORTER"] == "otlp")
+    try config.removeConfig()
+    #expect(try env()["OTEL_TRACES_EXPORTER"] == "otlp")
+}

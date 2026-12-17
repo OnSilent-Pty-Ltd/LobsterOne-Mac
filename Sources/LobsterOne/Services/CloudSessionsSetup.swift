@@ -13,6 +13,13 @@ enum CloudSessionsSetup {
     /// The host the cloud environment has to allow: its default Limited access blocks it.
     static var ingestHost: String { URL(string: Constants.ingestURL)?.host ?? "ingest.lobsterone.ai" }
 
+    /// The variables hold a key, and everyone who can use an environment can read them.
+    static let sharedEnvironmentWarning =
+        "Anyone who shares the environment can read the key, so use a personal one."
+
+    /// Where the app remembers whether the person wants the repository name sent.
+    static let includeRepositoryDefaultsKey = "cloudSessionsIncludeRepository"
+
     /// Where the person edits their cloud environment: the gear beside it at claude.ai/code.
     static let environmentsURL = URL(string: "https://claude.ai/code")!
 
@@ -21,16 +28,18 @@ enum CloudSessionsSetup {
 
     /// The environment's variables in the .env form its dialog takes: what the Mac app writes into
     /// ~/.claude/settings.json, with the cloud key in the header.
-    static func environmentVariables(apiKey: String) -> String {
-        [
+    ///
+    /// `includeRepository` also sends each session's repository (owner and name), so it can be filed
+    /// under a project. It is the person's choice: without it, nothing says what a session was on.
+    static func environmentVariables(apiKey: String, includeRepository: Bool = false) -> String {
+        ([
             "CLAUDE_CODE_ENABLE_TELEMETRY=1",
             "OTEL_METRICS_EXPORTER=otlp",
             "OTEL_LOGS_EXPORTER=otlp",
-            "OTEL_TRACES_EXPORTER=otlp",
             "OTEL_EXPORTER_OTLP_PROTOCOL=http/json",
             "OTEL_EXPORTER_OTLP_ENDPOINT=\(Constants.ingestURL)",
             "OTEL_EXPORTER_OTLP_HEADERS=x-api-key=\(apiKey)",
-        ].joined(separator: "\n")
+        ] + (includeRepository ? ["OTEL_METRICS_INCLUDE_REPOSITORY=true"] : [])).joined(separator: "\n")
     }
 
     /// Where setup stands, from the instances the backend lists.
