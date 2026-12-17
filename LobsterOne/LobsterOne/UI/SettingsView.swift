@@ -117,6 +117,7 @@ struct SettingsView: View {
     @State private var awsCostAlerts = CostAlertNotifier.isEnabled
     @State private var claudeSignInAlerts = ClaudeSignInNotifier.isEnabled
     @AppStorage(SessionDetailsPreference.key) private var sendSessionDetails = true
+    @AppStorage(CloudSessionsSetup.includeRepositoryDefaultsKey) private var cloudIncludesRepository = false
     @State private var sourceStatuses: [SourceStatus]
     @State private var isAddingTool = false
     @State private var isDetectingTools = false
@@ -633,7 +634,7 @@ struct SettingsView: View {
                     .task(id: cloudKey) { await watchCloudProgress() }
                     .sheet(isPresented: $showCloudWalkthrough) {
                         CloudSetupWalkthrough(
-                            environmentVariables: cloudKey.map(CloudSessionsSetup.environmentVariables(apiKey:)),
+                            environmentVariables: cloudKey.map(cloudVariables),
                             makeNewKey: { makeCloudKey() },
                             done: { showCloudWalkthrough = false })
                     }
@@ -788,17 +789,19 @@ struct SettingsView: View {
     private var cloudSteps: some View {
         let started = cloudKey != nil || (cloudProgress != nil && cloudProgress != .notStarted)
         VStack(spacing: 0) {
+            cloudRepositoryRow(started: started)
+            rowDivider
             if started {
                 // Only usage arriving proves the paste worked; until then it stays a step to do.
                 checklistStep(cloudProgress == .receiving ? .done : .todo(1), title: "Paste into your cloud environment",
                               detail: cloudKey != nil
-                                ? "Copied. At claude.ai/code, click the cloud button under the message box (it may say Auto). Under Cloud, hover your environment (Default unless you made others) and click the settings icon on its right. Paste into Environment variables."
+                                ? "Copied. At claude.ai/code, click the cloud button under the message box (it may say Auto). Under Cloud, hover your environment (Default unless you made others) and click the settings icon on its right. Paste into Environment variables. \(CloudSessionsSetup.sharedEnvironmentWarning)"
                                 : cloudProgress == .receiving
                                     ? "Your cloud key is in use."
                                     : "The app keeps the settings only until this window closes. Not pasted yet? Make a new key: it copies them again and opens claude.ai/code.") {
                     if let cloudKey {
                         PillButton(title: cloudCopied == "env" ? "Copied" : "Copy again", prominent: false) {
-                            copyCloud(CloudSessionsSetup.environmentVariables(apiKey: cloudKey), as: "env")
+                            copyCloud(cloudVariables(cloudKey), as: "env")
                         }
                     } else {
                         PillButton(title: cloudBusy ? "Making\u{2026}" : "New key and copy", prominent: cloudProgress != .receiving) { makeCloudKey() }
@@ -857,6 +860,39 @@ struct SettingsView: View {
         }
     }
 
+    /// Comes before the copy button because it changes what is copied. The app can't reach an
+    /// environment that is already set up, so there it says what to change by hand.
+    private func cloudRepositoryRow(started: Bool) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Include the repository name")
+                    .font(BrandFonts.sans(14.5, weight: .semibold))
+                Text(!started || cloudKey != nil
+                     ? "Files each cloud session under its project. Only you see it."
+                     : "Files each cloud session under its project. Already set up? Add OTEL_METRICS_INCLUDE_REPOSITORY=true to your environment's variables, or take it out.")
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 8)
+            Toggle("Include the repository name", isOn: $cloudIncludesRepository)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+                .tint(PopoverPalette.brand)
+                .onChange(of: cloudIncludesRepository) { _, _ in
+                    if let cloudKey { copyCloud(cloudVariables(cloudKey), as: "env") }
+                }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private func cloudVariables(_ apiKey: String) -> String {
+        CloudSessionsSetup.environmentVariables(apiKey: apiKey, includeRepository: cloudIncludesRepository)
+    }
+
     private func makeCloudKey() {
         guard !cloudBusy, let onMakeCloudKey else { return }
         cloudBusy = true
@@ -866,7 +902,7 @@ struct SettingsView: View {
                 let key = try await onMakeCloudKey()
                 cloudKey = key
                 cloudProgress = .waiting
-                copyCloud(CloudSessionsSetup.environmentVariables(apiKey: key), as: "env")
+                copyCloud(cloudVariables(key), as: "env")
                 NSWorkspace.shared.open(CloudSessionsSetup.environmentsURL)
                 showCloudWalkthrough = true
             } catch {

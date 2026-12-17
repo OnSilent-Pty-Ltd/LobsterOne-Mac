@@ -25,7 +25,9 @@ You can turn off the prompt opening, the title and the file paths in **Settings 
 
 The rest of the conversation is not sent: later prompts, Claude's replies, file contents and command output.
 
-**Claude Code telemetry.** During setup the app adds Claude Code's own OpenTelemetry settings to `~/.claude/settings.json`, so Claude Code sends its usage metrics and events to `ingest.lobsterone.ai`. What goes is decided by Claude Code and described in its monitoring documentation. The app doesn't turn on `OTEL_LOG_USER_PROMPTS`, so Claude Code leaves prompt text out.
+**Claude Code telemetry.** During setup the app adds Claude Code's own OpenTelemetry settings to `~/.claude/settings.json`, so Claude Code sends its usage metrics and events to `ingest.lobsterone.ai`. What goes is decided by Claude Code and described in its monitoring documentation. The app doesn't turn on `OTEL_LOG_USER_PROMPTS`, so Claude Code leaves prompt text out. From those events LobsterOne shows you what your usage went on: effort level, subagent, skill and MCP server names.
+
+**Claude Code cloud sessions.** Only if you set up "Claude Code in the cloud": sessions in that cloud environment send the same telemetry. If you also switch on "Include the repository name", each one carries its repository's owner, name and web address, so it can be filed under a project. Only you see it. The setting is off until you turn it on, and it lives in your cloud environment's variables, so remove `OTEL_METRICS_INCLUDE_REPOSITORY` there to stop it.
 
 **Codex.** The app reads `~/.codex/sessions/` and sends token counts by model, lines added and removed (counted on your Mac from completed patches), your Codex rate-limit percentages, reset times and plan type, and the name of the program that ran Codex (Codex itself, or another tool such as T3 Code), as the session file records it. It also sets Codex's own OpenTelemetry log export to `ingest.lobsterone.ai` in `~/.codex/config.toml`, with `log_user_prompt = false` and traces off. Which events go is decided by Codex.
 

@@ -17,10 +17,17 @@ final class CloudSessionsSetupTests: XCTestCase {
         XCTAssertEqual(v["OTEL_EXPORTER_OTLP_PROTOCOL"], "http/json")
         XCTAssertEqual(v["OTEL_EXPORTER_OTLP_ENDPOINT"], Constants.ingestURL)
         XCTAssertEqual(v["OTEL_EXPORTER_OTLP_HEADERS"], "x-api-key=rc_abc")
+        XCTAssertNil(v["OTEL_TRACES_EXPORTER"], "nothing reads Claude Code's spans")
+    }
+
+    func testRepositoryNameIsOnlySentWhenChosen() {
+        XCTAssertNil(vars(CloudSessionsSetup.environmentVariables(apiKey: "rc_abc"))["OTEL_METRICS_INCLUDE_REPOSITORY"])
+        let chosen = vars(CloudSessionsSetup.environmentVariables(apiKey: "rc_abc", includeRepository: true))
+        XCTAssertEqual(chosen["OTEL_METRICS_INCLUDE_REPOSITORY"], "true")
     }
 
     func testVariablesArePlainEnvLines() {
-        for line in CloudSessionsSetup.environmentVariables(apiKey: "rc_abc").split(separator: "\n") {
+        for line in CloudSessionsSetup.environmentVariables(apiKey: "rc_abc", includeRepository: true).split(separator: "\n") {
             XCTAssertFalse(line.contains("#"), "a # would start a comment in .env")
             XCTAssertFalse(line.contains(" "))
         }
