@@ -117,8 +117,64 @@ func vibeSessionLogDirReadsSaveDir(saveDir: String, homeRelative: String?) throw
         == home.appendingPathComponent(".vibe/logs/session").path)
 }
 
+@Test func vibeDiscoversUnifiedSessionFolders() throws {
+    // Vibe 3.x: ~/.vibe/logs/session/unified/<session_id>/meta.json, beside pre-3.0 session_* folders.
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let dir = MistralVibeSessionScanner.sessionLogDir(home: home)
+    let fm = FileManager.default
+
+    let legacy = dir.appendingPathComponent("session_20261001_120000_a1b2c3d4")
+    let unified = dir.appendingPathComponent("unified/0193f2a4-7c1e-7d3a-9b2e-5f6a7b8c9d0e")
+    let notSaved = dir.appendingPathComponent("unified/0193f2a4-0000-7d3a-9b2e-000000000000")
+    for folder in [legacy, unified, notSaved] {
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    try "{}".write(to: legacy.appendingPathComponent("meta.json"), atomically: true, encoding: .utf8)
+    try "{}".write(to: unified.appendingPathComponent("meta.json"), atomically: true, encoding: .utf8)
+
+    let found = MistralVibeSessionScanner.discoverSessionFolders(sessionsDir: dir)
+        .map { "\($0.deletingLastPathComponent().lastPathComponent)/\($0.lastPathComponent)" }
+    #expect(found == ["session/session_20261001_120000_a1b2c3d4",
+                      "unified/0193f2a4-7c1e-7d3a-9b2e-5f6a7b8c9d0e"])
+}
+
+@Test func processFolderEmitsUnifiedSessionTokens() throws {
+    let root = try makeSessionsDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let dir = root.appendingPathComponent("unified/0193f2a4-7c1e-7d3a-9b2e-5f6a7b8c9d0e")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    func writeUnifiedMeta(input: Int, output: Int) throws {
+        let json = """
+        {"session_id":"0193f2a4-7c1e-7d3a-9b2e-5f6a7b8c9d0e","config":{"model_name":"devstral-2"},
+         "token_usage":{"input_tokens":\(input),"output_tokens":\(output),"total_tokens":\(input + output)}}
+        """
+        try json.write(to: dir.appendingPathComponent("meta.json"), atomically: true, encoding: .utf8)
+    }
+
+    try writeUnifiedMeta(input: 1000, output: 200)
+    var state = VibeFolderState()
+    let first = MistralVibeSessionScanner.processFolder(url: dir, state: &state)
+    #expect(first.deltas.count == 1)
+    #expect(first.deltas[0].inputTokens == 1000)
+    #expect(first.deltas[0].outputTokens == 200)
+    #expect(first.deltas[0].cost == 0)
+    #expect(first.deltas[0].locAdded == 0)
+    #expect(first.deltas[0].isNewSession == true)
+    #expect(first.deltas[0].model == "devstral-2")
+
+    // meta.json's mtime is in ms; make sure the rewrite is seen as a change.
+    state.metaMtimeMs -= 1
+    try writeUnifiedMeta(input: 1500, output: 260)
+    let second = MistralVibeSessionScanner.processFolder(url: dir, state: &state)
+    #expect(second.deltas.count == 1)
+    #expect(second.deltas[0].inputTokens == 500)
+    #expect(second.deltas[0].outputTokens == 60)
+    #expect(second.deltas[0].isNewSession == false)
+}
+
 @Test func vibeDiscoversFoldersInVibesRealLayout() throws {
-    // Vibe 3.x: ~/.vibe/logs/session/session_<date>_<time>_<id8>/meta.json
+    // Before Vibe 3.0: ~/.vibe/logs/session/session_<date>_<time>_<id8>/meta.json
     let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: home) }
     let dir = MistralVibeSessionScanner.sessionLogDir(home: home)

@@ -25,8 +25,9 @@ struct VibeParseResult {
     var deltas: [VibeMetricDelta] = []
 }
 
-/// Scans Vibe's session log folders (`~/.vibe/logs/session/session_*/` by default), computes per-folder cumulative
-/// deltas from `meta.json` (+ LoC from `messages.jsonl`), and forwards them to
+/// Scans Vibe's session log folders (`~/.vibe/logs/session/unified/*/` for Vibe 3.x, `session_*/` before),
+/// computes per-folder cumulative deltas from `meta.json` (+ LoC from `messages.jsonl`, which only
+/// pre-3.0 sessions have), and forwards them to
 /// the ingest endpoint as OTLP/JSON DELTA metrics. Mirrors `CodexSessionScanner`.
 @MainActor
 final class MistralVibeSessionScanner: ObservableObject {
@@ -167,10 +168,18 @@ final class MistralVibeSessionScanner: ObservableObject {
     }
 
 
+    /// Session folders holding a `meta.json`: Vibe 3.x saves each session in
+    /// `<save_dir>/unified/<session_id>/`; older Vibe saved them directly in `<save_dir>/session_*/`.
     nonisolated static func discoverSessionFolders(sessionsDir: URL) -> [URL] {
+        let legacy = sessionFolders(in: sessionsDir)
+        let unified = sessionFolders(in: sessionsDir.appendingPathComponent("unified"))
+        return legacy + unified
+    }
+
+    private nonisolated static func sessionFolders(in dir: URL) -> [URL] {
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(
-            at: sessionsDir,
+            at: dir,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         ) else { return [] }
