@@ -13,31 +13,55 @@ struct VibeSessionStats: Equatable {
 
 /// Parses a Vibe session `meta.json` blob. Uses JSONSerialization (house style,
 /// matching CodexJSONLParser) rather than Codable to read nested best-effort fields.
+///
+/// Two formats:
+/// - Unified (Vibe 3.x, `<save_dir>/unified/<id>/meta.json`): cumulative tokens in
+///   `token_usage.input_tokens` / `output_tokens`, model in `config.model_name`. No cost is saved.
+/// - Legacy (before 3.0, `<save_dir>/session_*/meta.json`): `stats.session_prompt_tokens`,
+///   `session_completion_tokens` and `session_cost`.
+/// A Unified session not yet measured has no `token_usage`: it reads as zero tokens.
 enum VibeMetaParser {
     static func parse(_ data: Data) -> VibeSessionStats? {
         guard
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let sessionId = obj["session_id"] as? String,
-            let stats = obj["stats"] as? [String: Any]
+            let sessionId = obj["session_id"] as? String, !sessionId.isEmpty
         else { return nil }
 
-        let model = extractModel(obj)
+        let promptTokens: Int
+        let completionTokens: Int
+        let cost: Double
+        if let stats = obj["stats"] as? [String: Any] {
+            promptTokens = int(stats["session_prompt_tokens"])
+            completionTokens = int(stats["session_completion_tokens"])
+            cost = (stats["session_cost"] as? NSNumber)?.doubleValue ?? 0
+        } else {
+            let usage = obj["token_usage"] as? [String: Any] ?? [:]
+            promptTokens = int(usage["input_tokens"])
+            completionTokens = int(usage["output_tokens"])
+            cost = 0
+        }
+
         return VibeSessionStats(
             sessionId: sessionId,
             parentSessionId: obj["parent_session_id"] as? String,
-            model: model,
+            model: extractModel(obj),
             gitBranch: obj["git_branch"] as? String,
-            promptTokens: (stats["session_prompt_tokens"] as? Int) ?? 0,
-            completionTokens: (stats["session_completion_tokens"] as? Int) ?? 0,
-            cost: (stats["session_cost"] as? Double)
-                ?? (stats["session_cost"] as? NSNumber)?.doubleValue ?? 0
+            promptTokens: promptTokens,
+            completionTokens: completionTokens,
+            cost: cost
         )
     }
 
-    /// Best-effort model name: config.model → agent_profile.overrides.model → "".
+    private static func int(_ value: Any?) -> Int {
+        (value as? NSNumber)?.intValue ?? 0
+    }
+
+    /// Best-effort model name: config.model_name → config.model → config.active_model
+    /// → agent_profile.overrides.model → "".
     private static func extractModel(_ obj: [String: Any]) -> String {
-        if let m = (obj["config"] as? [String: Any])?["model"] as? String, !m.isEmpty {
-            return m
+        let config = obj["config"] as? [String: Any]
+        for key in ["model_name", "model", "active_model"] {
+            if let m = config?[key] as? String, !m.isEmpty { return m }
         }
         if let overrides = (obj["agent_profile"] as? [String: Any])?["overrides"] as? [String: Any],
            let m = overrides["model"] as? String, !m.isEmpty {

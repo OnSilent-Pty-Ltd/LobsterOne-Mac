@@ -31,7 +31,7 @@ The rest of the conversation is not sent: later prompts, Claude's replies, file 
 
 **Codex.** The app reads `~/.codex/sessions/` and sends token counts by model, lines added and removed (counted on your Mac from completed patches), your Codex rate-limit percentages, reset times and plan type, and the name of the program that ran Codex (Codex itself, or another tool such as T3 Code), as the session file records it. It also sets Codex's own OpenTelemetry log export to `ingest.lobsterone.ai` in `~/.codex/config.toml`, with `log_user_prompt = false` and traces off. Which events go is decided by Codex.
 
-**Mistral Vibe.** The app reads `~/.vibe/sessions/` and sends token counts by model.
+**Mistral Vibe.** The app reads the `meta.json` of each session in Vibe's session log folder (`~/.vibe/logs/session/`, or `save_dir` in `~/.vibe/config.toml`) and sends token counts by model. For sessions saved before Vibe 3.0 it also sends their cost and lines added and removed, counted on your Mac from their `messages.jsonl`.
 
 **Claude subscription usage.** Your five-hour and seven-day usage percentages, Sonnet and Opus percentages, extra credits used, monthly limit, subscription type and rate-limit tier (see "To Anthropic" below).
 

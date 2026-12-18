@@ -28,8 +28,39 @@ import Testing
     #expect(stats?.cost == 0)
 }
 
-@Test func parseMetaReturnsNilWhenStatsMissing() {
-    #expect(VibeMetaParser.parse("{\"session_id\":\"x\"}".data(using: .utf8)!) == nil)
+@Test func parseMetaReturnsNilWithoutSessionId() {
+    #expect(VibeMetaParser.parse("{\"token_usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}".data(using: .utf8)!) == nil)
+    #expect(VibeMetaParser.parse("not json".data(using: .utf8)!) == nil)
+}
+
+// Vibe 3.x (Unified) meta.json, as its app server writes it: usage in token_usage, model in config.
+@Test func parseMetaReadsUnifiedTokenUsage() {
+    let json = """
+    {"session_id":"0193f2a4-7c1e-7d3a-9b2e-5f6a7b8c9d0e","parent_session_id":null,
+     "start_time":"2026-12-17T09:12:03Z","end_time":"2026-12-17T09:40:51Z",
+     "git_commit":"abc123","git_branch":"feature/x","environment":{"working_directory":"/Users/s/p"},
+     "username":"s","title":"Fix login","runtime_path":"session_api",
+     "config":{"active_model":"devstral-2","model_name":"mistral-vibe-cli-latest"},
+     "token_usage":{"input_tokens":52000,"output_tokens":3100,"total_tokens":55100,"cached_input_tokens":40000},
+     "context_usage":{"input_tokens":18000,"output_tokens":400,"total_tokens":18400}}
+    """
+    let stats = VibeMetaParser.parse(json.data(using: .utf8)!)
+    #expect(stats?.sessionId == "0193f2a4-7c1e-7d3a-9b2e-5f6a7b8c9d0e")
+    #expect(stats?.model == "mistral-vibe-cli-latest")
+    #expect(stats?.gitBranch == "feature/x")
+    #expect(stats?.promptTokens == 52000)
+    #expect(stats?.completionTokens == 3100)
+    #expect(stats?.cost == 0)
+}
+
+@Test func parseMetaUnifiedWithoutUsageYetReadsZero() {
+    let json = """
+    {"session_id":"s1","config":{"active_model":"devstral-2"}}
+    """
+    let stats = VibeMetaParser.parse(json.data(using: .utf8)!)
+    #expect(stats?.promptTokens == 0)
+    #expect(stats?.completionTokens == 0)
+    #expect(stats?.model == "devstral-2")
 }
 
 @Test func countLinesHandlesTrailingNewline() {
