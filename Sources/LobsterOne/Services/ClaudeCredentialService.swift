@@ -27,6 +27,10 @@ final class ClaudeCredentialService {
     /// The token we last logged as loaded, so re-reads near the login's end don't fill the log.
     private var lastLoggedLoadedAt: Int64?
 
+    /// Which stored login the last read found: where it was read and its token's expiry, or "none". Set on every read
+    /// from source, so the refresh backoff can tell a new login from the same dead one.
+    private var storedLogin = "none"
+
     /// Returns valid (non-expired) OAuth credentials, or nil.
     func readCredentials(now: Date = Date()) -> ClaudeOAuthCredentials? {
         // Serve from cache while the token is valid and the login is far from its end. Near or past
@@ -50,6 +54,7 @@ final class ClaudeCredentialService {
             return use(creds, source: "Keychain", now: now)
         }
 
+        storedLogin = "none"
         noteSignIn(.unknown, nil)
         // Log what we found at each tier for debugging
         let fileExists = FileManager.default.fileExists(atPath: credentialsPath)
@@ -59,6 +64,7 @@ final class ClaudeCredentialService {
 
     /// Notes the sign-in state of what was read, and hands it back only if its token can be used.
     private func use(_ creds: ClaudeOAuthCredentials, source: String, now: Date) -> ClaudeOAuthCredentials? {
+        storedLogin = "\(source):\(creds.expiresAt)"
         noteSignIn(ClaudeSignInState(creds, now: now), creds)
         // Blank tokens: the login ended, which `noteSignIn` has already logged.
         guard creds.hasTokens else { return nil }
@@ -101,9 +107,10 @@ final class ClaudeCredentialService {
 
     // MARK: - Delegated Refresh (via claude CLI)
 
-    /// Last delegated-refresh attempt — bounded so we don't spawn claude on every poll.
-    private var lastDelegatedRefreshAttempt: Date = .distantPast
-    private let delegatedRefreshCooldown: TimeInterval = 10 * 60
+    /// When the next delegated refresh may run. Each run that leaves the same stored login
+    /// expired doubles the wait, up to a day, so a login nobody uses any more doesn't start
+    /// claude every poll for ever (each run also sends Claude Code telemetry as a session).
+    private var refreshBackoff = DelegatedRefreshBackoff()
 
     /// Returns valid credentials, delegating a token refresh to the Claude CLI
     /// when the stored token is expired.
@@ -121,10 +128,9 @@ final class ClaudeCredentialService {
         // every poll, so a new login is picked up without this.
         if signInState.isEnded { return nil }
 
-        guard Date().timeIntervalSince(lastDelegatedRefreshAttempt) >= delegatedRefreshCooldown else {
-            return nil
-        }
-        lastDelegatedRefreshAttempt = Date()
+        let login = storedLogin
+        guard refreshBackoff.mayTry(login: login, now: Date()) else { return nil }
+        refreshBackoff.attempted(login: login, now: Date())
 
         guard let claudePath = Self.resolveClaudeBinary() else {
             DebugLog.shared.log("Delegated refresh failed: claude CLI not found in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, ~/.claude/local or PATH")
@@ -134,7 +140,7 @@ final class ClaudeCredentialService {
         let shownPath = claudePath.replacingOccurrences(of: NSHomeDirectory(), with: "~")
         DebugLog.shared.log("Delegated refresh: running \(shownPath) -p /usage so the CLI refreshes its token")
         let outcome = await Self.runClaudeRefresh(claudePath: claudePath)
-        let retry = "next try in \(Int(delegatedRefreshCooldown / 60)) min"
+        let retry = "next try in \(Int(refreshBackoff.wait / 60)) min"
 
         if let launchError = outcome.launchError {
             DebugLog.shared.log("Delegated refresh failed: could not start claude (\(launchError)); \(retry)")
@@ -153,6 +159,7 @@ final class ClaudeCredentialService {
         invalidateCache()
         lastLoggedExpiredAt = nil
         if let refreshed = readCredentials() {
+            refreshBackoff.succeeded()
             DebugLog.shared.log("Delegated refresh OK in \(took): token \(refreshed.expiryDescription())")
             return refreshed
         }
@@ -368,5 +375,41 @@ final class ClaudeCredentialService {
         }
 
         return Data(bytes)
+    }
+}
+
+/// Spacing for delegated refreshes (`claude -p /usage`). The first try after a login expires
+/// waits only `base`; every failed try on the same stored login doubles the wait, up to `cap`.
+/// A different stored login (signed in again, or the CLI wrote a new token) starts over, and
+/// so does a success.
+struct DelegatedRefreshBackoff {
+    static let base: TimeInterval = 10 * 60
+    static let cap: TimeInterval = 24 * 3600
+
+    private(set) var failures = 0
+    private(set) var lastAttempt: Date = .distantPast
+    private var failedLogin: String?
+
+    /// How long after the last try the next may run.
+    var wait: TimeInterval {
+        failures == 0 ? Self.base : min(Self.base * pow(2, Double(failures)), Self.cap)
+    }
+
+    func mayTry(login: String, now: Date) -> Bool {
+        let needed = login == failedLogin ? wait : Self.base
+        return now.timeIntervalSince(lastAttempt) >= needed
+    }
+
+    /// A try is starting. Counted as failed until `succeeded()` says otherwise.
+    mutating func attempted(login: String, now: Date) {
+        if login != failedLogin { failures = 0 }
+        failedLogin = login
+        failures += 1
+        lastAttempt = now
+    }
+
+    mutating func succeeded() {
+        failures = 0
+        failedLogin = nil
     }
 }
