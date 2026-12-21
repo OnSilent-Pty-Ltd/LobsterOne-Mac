@@ -11,6 +11,8 @@ import Foundation
 final class DashboardService: ObservableObject {
     @Published var today: DashboardToday?
     @Published var burn: SevenDayBurn?
+    /// The menu bar's session figures, for the Dashboard's scene.
+    @Published var quota: QuotaState?
     /// True from sign-in until the status poll first answers: today's figures are on their way,
     /// not missing. Set from outside, with the figures.
     @Published var awaitingFirstPoll = false
@@ -47,7 +49,7 @@ final class DashboardService: ObservableObject {
     }
 
     /// For previews and the render test: a page with figures already in place.
-    init(today: DashboardToday?, burn: SevenDayBurn?, state: DashboardState, awaitingFirstPoll: Bool = false,
+    init(today: DashboardToday?, burn: SevenDayBurn?, quota: QuotaState? = nil, state: DashboardState, awaitingFirstPoll: Bool = false,
          raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:],
          nearYou: [String: DashboardRace] = [:], boardReactions: [String: BoardReactions] = [:]) {
         self.keychain = KeychainService()
@@ -55,6 +57,7 @@ final class DashboardService: ObservableObject {
         self.session = .shared
         self.today = today
         self.burn = burn
+        self.quota = quota
         self.state = state
         self.awaitingFirstPoll = awaitingFirstPoll
         self.raceMetric = raceMetric

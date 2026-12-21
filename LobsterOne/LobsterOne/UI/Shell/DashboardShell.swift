@@ -10,36 +10,41 @@ struct DashboardView: View {
     var go: (ShellPlace) -> Void = { _ in }
 
     var body: some View {
-        let words = DashboardWords.day(service.today, personal: boards?.personal, state: service.state)
+        let session = DashboardSession.from(service.quota)
         ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-            LanternScene(top: words.top, accent: words.accent) {
-                DashboardWeekArt(burn: service.burn)
-            } actions: {
-                EmptyView()
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
-                LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
-                // Today's numbers across the top, streak and best day side by side under them. Each
-                // row keeps the height it has with figures in it, so the page doesn't jump when they arrive.
-                Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-                    GridRow {
-                        numbersTile.gridCellColumns(2)
+            VStack(alignment: .leading, spacing: 0) {
+                if let session {
+                    sessionScene(session)
+                } else {
+                    let words = DashboardWords.day(service.today, personal: boards?.personal, state: service.state)
+                    LanternScene(top: words.top, accent: words.accent) {
+                        DashboardWeekArt(burn: service.burn)
+                    } actions: {
+                        EmptyView()
                     }
-                    .frame(minHeight: Self.topRowHeight)
-                    GridRow {
-                        streakTile
-                        bestTile
-                    }
-                    .frame(minHeight: Self.bottomRowHeight)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
+                    statsRow
+                    tallies
+                    // The week moves off the scene when the session takes it.
+                    Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                        GridRow {
+                            if session != nil { weekTile } else { bestTile }
+                            streakTile
+                        }
+                        .frame(minHeight: Self.bottomRowHeight)
+                        if session != nil {
+                            GridRow { bestTile.gridCellColumns(2) }
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 32)
+                .padding(.top, 18)
+                .padding(.bottom, 20)
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 18)
-            .padding(.bottom, 20)
-        }
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -50,7 +55,93 @@ struct DashboardView: View {
         .task { await service.refresh() }
     }
 
-    static let topRowHeight: CGFloat = 112
+    // MARK: The session
+
+    /// The live session leads: its pace in the headline, the ring on the horizon, the rate, the
+    /// streak and the week's cap under the headline.
+    private func sessionScene(_ session: DashboardSession) -> some View {
+        let words = session.headline()
+        return LanternScene(top: words.top, accent: words.accent) {
+            DashboardSessionRing(session: session)
+        } actions: {
+            EmptyView()
+        } extra: {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(([session.plan.isEmpty ? nil : session.plan, session.rateText].compactMap { $0 }).joined(separator: " \u{00B7} "))
+                    .font(BrandFonts.sans(14))
+                    .foregroundStyle(LanternPalette.secondary)
+                HStack(spacing: 6) {
+                    if let streak = boards?.personal?.currentStreak, streak > 0 {
+                        DashboardChip(text: "Day \(streak)", flame: true)
+                    }
+                    if let week = session.weekPercent {
+                        DashboardChip(text: "Week \(Int(week.rounded()))% used")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Today against the week
+
+    /// Tokens and cost say how today compares with the days before it; lines and PRs, the best day.
+    private var statsRow: some View {
+        let today = service.today
+        let days = service.burn?.days ?? []
+        let tokens = days.map { Double($0.tokens) }
+        let cost = days.map(\.costUsd)
+        let personal = boards?.personal
+        return HStack(spacing: 10) {
+            DashboardStat(label: "Tokens", value: today.map { DashboardWords.tokens($0.tokens) } ?? "\u{2013}",
+                          change: DashboardCompare.change(tokens), trend: tokens)
+            DashboardStat(label: "Cost", value: today.map { DashboardWords.cost($0.costUsd) } ?? "\u{2013}",
+                          change: DashboardCompare.change(cost), trend: cost)
+            DashboardStat(label: "Lines", value: today.map { DashboardWords.count(Double($0.linesNet)) } ?? "\u{2013}",
+                          note: personal.map { "best \(DashboardWords.count($0.bestLines))" })
+            DashboardStat(label: today?.prs == 1 ? "PR merged" : "PRs merged", value: today.map { DashboardWords.count(Double($0.prs)) } ?? "\u{2013}",
+                          note: personal.map { "best \(DashboardWords.count($0.bestPRs))" })
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The rest of today in one line.
+    @ViewBuilder
+    private var tallies: some View {
+        if let today = service.today {
+            HStack(spacing: 14) {
+                Text("\(Text(DashboardWords.shortDuration(today.activeSeconds)).font(BrandFonts.sans(13, weight: .bold)).foregroundColor(LanternPalette.text)) active")
+                    .font(BrandFonts.sans(13))
+                    .foregroundStyle(LanternPalette.secondary)
+                tally(today.sessions, "session", "sessions")
+                tally(today.commits, "commit", "commits")
+                Spacer(minLength: 0)
+                if let rate = DashboardWords.costPerThousand(today) {
+                    Text(rate)
+                        .font(BrandFonts.sans(13))
+                        .foregroundStyle(LanternPalette.secondary)
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 2)
+        } else if service.awaitingFirstPoll {
+            LanternLoader(label: "Waiting for today\u{2019}s check-in")
+        }
+    }
+
+    /// The week's tokens, off the scene and into a tile when the session takes the horizon.
+    private var weekTile: some View {
+        DashboardTile(title: "This week", note: service.burn.map { "\($0.formattedTotalTokens) tokens" }, path: "/dashboard",
+                      summary: service.burn.map { "\($0.formattedTotalTokens) tokens this week" }) {
+            if service.burn?.days.isEmpty == false {
+                DashboardWeekArt(burn: service.burn, showsTotal: false)
+                    .padding(.bottom, 20)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                quiet("Your week shows after the next check-in.")
+            }
+        }
+    }
+
     static let bottomRowHeight: CGFloat = 132
 
     private var boards: DashboardBoards? {
@@ -69,83 +160,10 @@ struct DashboardView: View {
 
     // MARK: Today's numbers
 
-    /// Lines are the scene's headline, so the figures here are the rest of the day.
-    private var numbersTile: some View {
-        let today = service.today
-        return DashboardTile(title: "Today\u{2019}s numbers", path: "/dashboard", summary: today.map { Self.numbersSummary($0) } ?? (service.awaitingFirstPoll ? "loading" : nil)) {
-            if let today {
-                VStack(alignment: .leading, spacing: 10) {
-                    // Four equal columns with hairlines between; a figure too wide for its column
-                    // shrinks rather than running into the next.
-                    HStack(alignment: .top, spacing: 0) {
-                        DashboardFigure(value: DashboardWords.tokens(today.tokens), label: "tokens")
-                        divider
-                        DashboardFigure(value: DashboardWords.cost(today.costUsd), label: "cost")
-                        divider
-                        DashboardFigure(value: DashboardWords.shortDuration(today.activeSeconds), label: "active")
-                        divider
-                        DashboardFigure(value: DashboardWords.count(Double(today.prs)), label: today.prs == 1 ? "PR merged" : "PRs merged")
-                    }
-                    Rectangle().fill(LanternPalette.cardLine).frame(height: 1)
-                    HStack(spacing: 14) {
-                        tally(today.sessions, "session", "sessions")
-                        tally(today.commits, "commit", "commits")
-                        Spacer(minLength: 0)
-                        if let rate = DashboardWords.costPerThousand(today) {
-                            Text(rate)
-                                .font(BrandFonts.sans(13))
-                                .foregroundStyle(LanternPalette.secondary)
-                        }
-                    }
-                    .lineLimit(1)
-                }
-            } else if service.awaitingFirstPoll {
-                numbersWaiting
-            } else {
-                quiet("Your figures show after the next check-in with LobsterOne.")
-            }
-        }
-    }
-
-    /// Today's numbers in outline while the first check-in is on its way: the same columns and
-    /// labels, a soft bar where each figure will stand, so the tile does not change shape.
-    private var numbersWaiting: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(Array(["tokens", "cost", "active", "PRs merged"].enumerated()), id: \.offset) { index, label in
-                    if index > 0 { divider }
-                    VStack(alignment: .leading, spacing: 3) {
-                        LanternSkeleton(width: 58, height: 22)
-                            .padding(.vertical, 4)
-                        Text(label)
-                            .font(BrandFonts.sans(12.5))
-                            .foregroundStyle(LanternPalette.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(minWidth: 0, idealWidth: 40, maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            Rectangle().fill(LanternPalette.cardLine).frame(height: 1)
-            LanternLoader(label: "Waiting for today\u{2019}s check-in")
-                .frame(height: 17, alignment: .leading)
-        }
-    }
-
-    private var divider: some View {
-        Rectangle().fill(LanternPalette.cardLine).frame(width: 1, height: 44).padding(.trailing, 14)
-    }
-
     private func tally(_ n: Int, _ one: String, _ many: String) -> some View {
         Text("\(Text("\(n)").font(BrandFonts.sans(13, weight: .bold)).foregroundColor(LanternPalette.text)) \(n == 1 ? one : many)")
             .font(BrandFonts.sans(13))
             .foregroundStyle(LanternPalette.secondary)
-    }
-
-    static func numbersSummary(_ today: DashboardToday) -> String {
-        [DashboardWords.tokens(today.tokens) + " tokens", DashboardWords.cost(today.costUsd) + " cost",
-         DashboardWords.duration(today.activeSeconds) + " active", DashboardWords.plural(today.prs, "PR merged", "PRs merged"),
-         DashboardWords.plural(today.sessions, "session", "sessions"), DashboardWords.plural(today.commits, "commit", "commits"),
-         DashboardWords.costPerThousand(today)].compactMap { $0 }.joined(separator: ", ")
     }
 
     // MARK: Streak
@@ -361,6 +379,8 @@ struct DashboardFigure: View {
 /// grow in when the page opens, unless Reduce Motion is on.
 struct DashboardWeekArt: View {
     let burn: SevenDayBurn?
+    /// The "9.4M tokens this week" line over the blocks; a tile that names the total leaves it out.
+    var showsTotal = true
     @State private var grown = false
     @State private var hovered: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -386,11 +406,13 @@ struct DashboardWeekArt: View {
         let peakIndex = values.max().flatMap { peak in peak > 0 ? values.lastIndex(of: peak) : nil }
         let labelled = Set([hovered ?? todayIndex, peakIndex].compactMap { $0 })
         return VStack(alignment: .leading, spacing: 6) {
-            Text("\(burn.formattedTotalTokens) tokens this week")
-                .font(BrandFonts.mono(10.5))
-                .foregroundStyle(LanternPalette.secondary)
-                .lineLimit(1)
-                .fixedSize()
+            if showsTotal {
+                Text("\(burn.formattedTotalTokens) tokens this week")
+                    .font(BrandFonts.mono(10.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
             ZStack(alignment: .bottomLeading) {
                 HStack(alignment: .bottom, spacing: Self.gap) {
                     ForEach(days.indices, id: \.self) { i in

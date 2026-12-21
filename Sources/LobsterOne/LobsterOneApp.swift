@@ -287,6 +287,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 let mergedState = state.merging(anthropic: anthState)
 
                 self.statusBar.quotaState = mergedState
+                self.statusBar.dashboard.quota = mergedState
                 self.statusBar.updateDisplay()
                 if anthState.source == .oauthAPI {
                     self.paceNotifier.evaluate(.session, percent: anthState.fiveHourPct, resetsAt: anthState.fiveHourResetsAt)
@@ -320,6 +321,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 let mergedState = self.pollingService.quotaState.merging(anthropic: anthState)
                 self.statusBar.quotaState = mergedState
+                self.statusBar.dashboard.quota = mergedState
                 self.statusBar.updateDisplay()
                 self.statusBar.buildMenu()
                 self.screensaverSnapshot.update(quota: mergedState, burn: self.statusBar.sevenDayBurn)
