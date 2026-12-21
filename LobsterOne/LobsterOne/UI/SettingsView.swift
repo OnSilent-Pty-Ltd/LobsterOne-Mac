@@ -247,15 +247,14 @@ struct SettingsView: View {
         case .preferences: "General"
         case .aws: "Infra costs"
         case .about, .diagnostics, .logs: nil
-        // Sounds and Screensaver are features of their own in the sidebar, so they open on a
-        // scene instead.
-        case .sounds, .screensaver: nil
+        // Sounds is a feature of its own in the sidebar, so it opens on a scene instead.
+        case .sounds: nil
         default: tab.title
         }
     }
 
     /// Pages that start with a scene, full width and up under the title bar.
-    static func opensOnScene(_ tab: SettingsTab) -> Bool { tab == .sounds || tab == .screensaver }
+    static func opensOnScene(_ tab: SettingsTab) -> Bool { tab == .sounds }
 
     #if DEBUG
     /// The pack the Sounds scene opens on in offscreen renders, when not the one in use.
@@ -273,11 +272,7 @@ struct SettingsView: View {
                 .scrollBounceBehavior(.basedOnSize)
         case .tools: scrolling { toolsTab }
         case .screensaver:
-            // A dark room, edge to edge, with the controls pinned under it.
-            ScrollView { screensaverTab }
-                .scrollBounceBehavior(.basedOnSize)
-                .background(screensaverRoom.ground)
-                .animation(.easeInOut(duration: 0.5), value: screensaverSnow.isSnowing(at: Date()))
+            scrolling { screensaverTab }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if screensaverAvailable { screensaverControls }
                 }
@@ -953,15 +948,16 @@ struct SettingsView: View {
     /// and keeps the setup (installed, chosen in macOS, when it starts) to one card. While
     /// setup needs doing, that card comes first.
     private var screensaverTab: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 18) {
             if screensaverAvailable {
-                ScreensaverScene(style: screensaverStyle, snow: screensaverSnow, installed: screensaverInstalled)
+                // Before install, installing leads the page; after, the setup line and its
+                // actions sit in the bar pinned under it.
+                if !screensaverInstalled { screensaverStatus }
+                ScreensaverGallery(style: screensaverStyle, snow: screensaverSnow, installed: screensaverInstalled)
             } else {
                 Text("The screensaver isn't included in this build.")
                     .font(BrandFonts.sans(13.5))
-                    .foregroundStyle(screensaverRoom.secondary)
-                    .padding(LanternPage.side)
-                    .padding(.top, 30)
+                    .foregroundStyle(PopoverPalette.secondary)
             }
         }
         // The person changes the choice and the timing in System Settings, so look again
@@ -975,16 +971,14 @@ struct SettingsView: View {
         }
     }
 
-    private var screensaverRoom: ScreensaverRoom { .of(snowing: screensaverSnow.isSnowing(at: Date())) }
-
-    /// The leaderboard and snow choices, and the setup line with its actions, pinned under the page.
+    /// The leaderboard and snow choices, and once installed the setup line with preview,
+    /// System Settings and remove in one group, pinned under the page.
     private var screensaverControls: some View {
-        ScreensaverDeck(
+        ScreensaverControlBar(
             style: screensaverStyle,
             snow: screensaverSnow,
             signedIn: account.email != nil,
-            installed: screensaverInstalled,
-            status: screensaverDeckStatus,
+            status: screensaverInstalled ? screensaverBarStatus : nil,
             canPreview: { if case .other = screensaverSystem.choice { return false }; return true }(),
             side: embedded ? LanternPage.side : 24,
             setStyle: { choose($0, install: false) },
@@ -992,19 +986,16 @@ struct SettingsView: View {
                 screensaverSnow = snow
                 onScreensaverSnowChanged(snow)
             },
-            install: { install() },
             preview: { ScreensaverInstaller.startNow() },
             openSettings: { ScreensaverInstaller.openScreenSaverSettings() },
             remove: { run { try ScreensaverInstaller.remove() } })
     }
 
-    /// Not installed; chosen in macOS; another screensaver chosen; or macOS can't say.
-    private var screensaverDeckStatus: ScreensaverDeck.Status {
+    /// Chosen in macOS, another screensaver chosen, or macOS can't say.
+    private var screensaverBarStatus: ScreensaverControlBar.Status {
         let pickIt = "Pick LobsterOne at the bottom of the list, under Other."
-        var status: ScreensaverDeck.Status
+        var status: ScreensaverControlBar.Status
         switch screensaverSystem.choice {
-        case _ where !screensaverInstalled:
-            status = .init(mark: .todo, title: "Not installed", detail: "Installs in a few seconds, then System Settings opens to pick it.")
         case .lobsterOne:
             status = .init(mark: .done, title: "LobsterOne is your screensaver", detail: installedDetail)
         case .other(let name):
@@ -1031,6 +1022,28 @@ struct SettingsView: View {
 
     private var screensaverActive: Bool {
         screensaverInstalled && screensaverSystem.choice == .lobsterOne
+    }
+
+    /// Before install: the one step, with the error if installing failed.
+    private var screensaverStatus: some View {
+        VStack(spacing: 0) {
+            checklistStep(.todo(1), title: "Not installed",
+                          detail: "Installs with \(screensaverStyle.title.lowercased()). Takes a few seconds.") {
+                LanternButton(title: "Install", primary: true) { install() }
+                    .accessibilityLabel("Install the screensaver")
+            }
+            if let screensaverError {
+                rowDivider
+                Text(screensaverError)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.criticalText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .lanternGroup()
     }
 
     /// "Version 2026.11.18 · Starts after 5 minutes idle", with the fix when it never starts.
