@@ -50,13 +50,11 @@ struct CrewChangesView: View {
             .padding(.top, LanternPage.top)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             footer
-                .padding(.horizontal, LanternPage.side)
-                .padding(.vertical, 14)
+                .lanternBarChrome()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PopoverPalette.background)
+        .background(LanternPalette.canvas)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
     }
@@ -138,29 +136,16 @@ struct CrewChangesView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             if attention != nil {
-                button("Put the old charter back", filled: false, action: restore)
+                DisconnectButton(title: "Put the old charter back", action: restore)
             }
             Spacer()
             if attention == .charterEdited {
-                button("Keep the edit", filled: true, action: keep)
+                LanternButton(title: "Keep the edit", cta: true, action: keep)
             } else {
-                button("Done", filled: true, action: done)
+                LanternButton(title: "Done", primary: true, action: done)
             }
         }
-    }
-
-    private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(filled ? LanternPalette.onInk : PopoverPalette.text)
-                .padding(.horizontal, 16)
-                .frame(height: 32)
-                .background(filled ? LanternPalette.ink : LanternPalette.ground, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 }

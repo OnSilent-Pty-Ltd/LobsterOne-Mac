@@ -257,6 +257,7 @@ struct DiskView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .lanternActionBar(overviewNote) { overviewActions }
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 banners
@@ -397,6 +398,34 @@ struct DiskView: View {
         return piles.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }
     }
 
+    /// The bar's actions: clear what is safe, or look again when nothing is left.
+    @ViewBuilder
+    private var overviewActions: some View {
+        let totals = DiskTotals(monitor)
+        if totals.measured, totals.safe > 0 {
+            if let first = piles.first {
+                LanternButton(title: "Review first") { page = first.page }
+            }
+            LanternButton(title: monitor.isWorking ? "Clearing" : "Clear it all", cta: true, busy: monitor.isWorking) {
+                ask(DiskQuestion(title: "Clear everything safe?",
+                                 message: "Frees \(WorktreeFormat.size(totals.safe)). Branches and your session history stay.") {
+                    await monitor.clearSafe()
+                })
+            }
+            .disabled(monitor.isWorking)
+        } else {
+            LanternButton(title: "Check again", cta: true, busy: monitor.isBusy) { Task { await monitor.refresh() } }
+                .disabled(monitor.isBusy)
+        }
+    }
+
+    private var overviewNote: String {
+        let totals = DiskTotals(monitor)
+        if !totals.measured { return "Adding up what can go." }
+        if totals.safe > 0 { return "Frees \(WorktreeFormat.size(totals.safe)). Branches and your session history stay." }
+        return "Nothing to clear right now. Check again after a busy day."
+    }
+
     /// One number, one button; then where the number comes from, as cards.
     private var overview: some View {
         let totals = DiskTotals(monitor)
@@ -406,68 +435,47 @@ struct DiskView: View {
             : ("All clear.", "Nothing left behind.")
         let piles = Array(piles.prefix(3))
         return VStack(alignment: .leading, spacing: 0) {
-            LanternScene(top: words.top, accent: words.accent) {
-                DiskArt(kind: .box, width: 190, glow: monitor.isWorking)
-            } actions: {
-                LanternActions {
-                    if totals.measured, totals.safe > 0 {
-                        LanternButton(title: monitor.isWorking ? "Clearing" : "Clear it all", primary: true, busy: monitor.isWorking) {
-                            ask(DiskQuestion(title: "Clear everything safe?",
-                                             message: "Frees \(WorktreeFormat.size(totals.safe)). Branches and your session history stay.") {
-                                await monitor.clearSafe()
-                            })
-                        }
-                        .disabled(monitor.isWorking)
-                        if let first = piles.first {
-                            LanternButton(title: "Review first") { page = first.page }
-                        }
-                    } else {
-                        LanternButton(title: "Check again", primary: true, busy: monitor.isBusy) { Task { await monitor.refresh() } }
-                            .disabled(monitor.isBusy)
-                    }
-                }
-            }
+            DashboardHeader(leading: AnyView(DiskArt(kind: .box, width: 118, glow: monitor.isWorking)
+                                                .frame(width: 120, height: 104, alignment: .bottom)),
+                            overline: "CLEAN UP \u{00B7} THIS MAC", top: words.top, accent: words.accent,
+                            detail: "Worktrees, tools and scratch your agents leave behind.")
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 banners
                 icloudBanner
                 if piles.isEmpty {
                     LanternSectionHeader(title: "Keep it small")
-                    HStack(alignment: .top, spacing: 12) {
-                        LanternCard(title: "Clear automatically", caption: "Clear what is safe once it sits unused.",
-                                    open: { page = .automation }) {
-                            DiskArt(kind: .clock, width: 54)
+                    LanternList {
+                        LanternListRow(title: "Clear automatically", caption: "Clear what is safe once it sits unused.",
+                                       divided: false, open: { page = .automation }) {
+                            DiskArt(kind: .clock, width: 40)
                         } accessory: {
                             LanternTag(text: automationStatus.uppercased(), good: automationStatus != "Off")
                         }
-                        LanternCard(title: "Share dependencies", caption: "Stop every new worktree installing its own node_modules.",
-                                    open: { page = .sharing }) {
-                            DiskArt(kind: .branches, width: 54)
+                        LanternListRow(title: "Share dependencies", caption: "Stop every new worktree installing its own node_modules.",
+                                       open: { page = .sharing }) {
+                            DiskArt(kind: .branches, width: 40)
                         } accessory: {
                             if let sharingStatus { LanternTag(text: sharingStatus.uppercased(), good: sharingStatus != "Off") }
                         }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     LanternSectionHeader(title: "Biggest piles", link: "Clear automatically") { page = .automation }
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(piles) { pile in
-                            LanternCard(title: pile.title, caption: pile.caption, open: { page = pile.page }) {
-                                DiskArt(kind: pile.art, width: 54)
+                    LanternList {
+                        ForEach(Array(piles.enumerated()), id: \.element.id) { index, pile in
+                            LanternListRow(title: pile.title, caption: pile.caption, divided: index > 0, open: { page = pile.page }) {
+                                DiskArt(kind: pile.art, width: 40)
                             } accessory: {
                                 Text(WorktreeFormat.size(pile.bytes))
-                                    .font(BrandFonts.mono(13, weight: .medium))
+                                    .font(BrandFonts.mono(13, weight: .semibold))
                             }
                         }
-                        // Keep the cards one width when fewer than three have something to clear.
-                        ForEach(piles.count..<3, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
                 }
-                fast
+                fast.padding(.top, 14)
             }
             .padding(.horizontal, 32)
-            .padding(.top, 22)
+            .padding(.top, 18)
             .padding(.bottom, 28)
         }
     }
@@ -515,25 +523,22 @@ struct DiskView: View {
             return speed.backupBytes.map { (WorktreeFormat.size($0).uppercased(), false) }
         }
         let icloudTag: (String, Bool)? = speed.icloud.map { $0.isEmpty ? ("CLEAR", true) : ("\($0.count) \($0.count == 1 ? "REPO" : "REPOS")", false) }
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             LanternSectionHeader(title: "Keep this Mac fast")
-            HStack(alignment: .top, spacing: 12) {
-                card("Spotlight", "Stop macOS indexing every file your agents write.", .bubbles, spotlightTag) { page = .spotlight }
-                card("Backups", "Keep node_modules and build output out of Time Machine.", .clock, backupTag) { page = .backups }
+            LanternList {
+                row("Spotlight", "Stop macOS indexing every file your agents write.", .bubbles, spotlightTag, first: true) { page = .spotlight }
+                row("Backups", "Keep node_modules and build output out of Time Machine.", .clock, backupTag) { page = .backups }
+                row("iCloud", "Find code that iCloud uploads on every change.", .parcel, icloudTag) { page = .icloud }
+                row("Simulators", "Simulators and old iOS runtimes nothing uses.", .stack,
+                    simulatorBytes.map { $0 > 0 ? (WorktreeFormat.size($0).uppercased(), false) : ("CLEAR", true) }) { page = .items(.simulator) }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 12) {
-                card("iCloud", "Find code that iCloud uploads on every change.", .parcel, icloudTag) { page = .icloud }
-                card("Simulators", "Simulators and old iOS runtimes nothing uses.", .stack,
-                     simulatorBytes.map { $0 > 0 ? (WorktreeFormat.size($0).uppercased(), false) : ("CLEAR", true) }) { page = .items(.simulator) }
-            }
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func card(_ title: String, _ caption: String, _ art: DiskArt.Kind, _ tag: (String, Bool)?, open: @escaping () -> Void) -> some View {
-        LanternCard(title: title, caption: caption, open: open) {
-            DiskArt(kind: art, width: 54)
+    private func row(_ title: String, _ caption: String, _ art: DiskArt.Kind, _ tag: (String, Bool)?, first: Bool = false,
+                     open: @escaping () -> Void) -> some View {
+        LanternListRow(title: title, caption: caption, divided: !first, open: open) {
+            DiskArt(kind: art, width: 40)
         } accessory: {
             if let tag { LanternTag(text: tag.0, good: tag.1) }
         }

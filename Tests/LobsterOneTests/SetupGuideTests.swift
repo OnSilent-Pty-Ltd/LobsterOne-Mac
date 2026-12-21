@@ -190,12 +190,12 @@ private final class FakeMac {
 @MainActor @Test func setupGuideScreensaverInstallsOnceWithTheChosenDesign() async {
     let mac = FakeMac()
     let guide = await mac.guide(at: .screensaver)
-    guide.screensaverStyle = .den
+    guide.screensaverStyle = .leaderboard
     await guide.confirm()
-    #expect(mac.calls == ["style den", "install"])
+    #expect(mac.calls == ["style leaderboard", "install"])
     guide.back()
     await guide.confirm()
-    #expect(mac.calls == ["style den", "install"])
+    #expect(mac.calls == ["style leaderboard", "install"])
 }
 
 @MainActor @Test func setupGuideAWSOpensSettingsOnlyWhenAskedFor() async {

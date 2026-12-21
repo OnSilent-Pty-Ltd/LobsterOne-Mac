@@ -60,13 +60,27 @@ struct HireView: View {
     var body: some View {
         Group {
             switch step {
-            case .pick: pick
-            case .charter: charter
-            case .done: done
+            case .pick:
+                pick.lanternActionBar(pickNote) { pickActions }
+            case .charter:
+                charter.lanternActionBar("Nothing is hired until you press Hire.") {
+                    LanternButton(title: "Back") { go(.pick) }
+                        .keyboardShortcut(.cancelAction)
+                    if let role {
+                        LanternButton(title: "Hire \(role.name)", cta: true, action: hire)
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+            case .done:
+                done.lanternActionBar("Give them a first job in Claude Code, or from Crew's calendar.") {
+                    LanternButton(title: "Hire another", action: hireAnother)
+                    LanternButton(title: "Back to Today", cta: true, action: close)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(PopoverPalette.background)
+        .background(LanternPalette.canvas)
         .foregroundStyle(LanternPalette.text)
         .font(BrandFonts.sans(14))
         .sheet(item: $sheet) { which in
@@ -80,6 +94,28 @@ struct HireView: View {
                 CommunityRequestView { sheet = nil }
             }
         }
+    }
+
+    /// Step one's call to action: hire whoever stands in the scene, unless they already work here.
+    @ViewBuilder
+    private var pickActions: some View {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch choice {
+        case .someoneNew:
+            LanternButton(title: name.isEmpty ? "Hire them" : "Hire \(name)", cta: true, action: proceed)
+                .keyboardShortcut(.defaultAction)
+        default:
+            if let role, !isHired(role) {
+                LanternButton(title: "Hire \(role.name)", cta: true, action: proceed)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private var pickNote: String {
+        if case .someoneNew = choice { return "Name them and write the job; the charter comes next." }
+        if let role, isHired(role) { return "\(role.name) is already on your crew. Pick someone else from the row." }
+        return "Next you read the charter. Nothing is hired until you say so."
     }
 
     private func isHired(_ role: CrewRole) -> Bool {
@@ -171,14 +207,7 @@ struct HireView: View {
         LanternScene(top: role.name + ".", accent: accent.text) {
             HireArch(face: role.face, name: role.name, width: 120, height: 156)
         } actions: {
-            LanternActions {
-                if isHired(role) {
-                    HireOnCrew()
-                } else {
-                    LanternButton(title: "Hire \(role.name)", primary: true, action: proceed)
-                        .keyboardShortcut(.defaultAction)
-                }
-            }
+            if isHired(role) { HireOnCrew() }
         }
     }
 
@@ -189,10 +218,7 @@ struct HireView: View {
                      accent: role == nil ? "You write the job." : "New in town.") {
             HireArch(face: "newcomer", name: "Someone new", width: 120, height: 156)
         } actions: {
-            LanternActions {
-                LanternButton(title: name.isEmpty ? "Hire them" : "Hire \(name)", primary: true, action: proceed)
-                    .keyboardShortcut(.defaultAction)
-            }
+            EmptyView()
         }
     }
 
@@ -440,13 +466,7 @@ struct HireView: View {
                     LanternPageTitle(title: "\(role.name)'s charter",
                                      about: "The whole of \(role.pronoun.object): one file on your Mac. Edit it any time.")
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    LanternActions {
-                        LanternButton(title: "Back") { go(.pick) }
-                            .keyboardShortcut(.cancelAction)
-                        LanternButton(title: "Hire \(role.name)", primary: true, action: hire)
-                            .keyboardShortcut(.defaultAction)
-                    }
-                    .fixedSize()
+
                 }
                 HStack(alignment: .top, spacing: 16) {
                     ScrollView {
@@ -532,11 +552,7 @@ struct HireView: View {
                                 .accessibilityHidden(true)
                         }
                 } actions: {
-                    LanternActions {
-                        LanternButton(title: "Back to Today", primary: true, action: close)
-                            .keyboardShortcut(.defaultAction)
-                        LanternButton(title: "Hire another", action: hireAnother)
-                    }
+                    EmptyView()
                 }
 
                 VStack(alignment: .leading, spacing: 12) {

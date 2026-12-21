@@ -63,25 +63,26 @@ struct CrewDigestView: View {
             .padding(.top, LanternPage.top)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 if let digest = monitor.digest {
-                    button("Open the file", filled: false) { NSWorkspace.shared.open(digest.url) }
-                }
-                // Runs Claude Code once on the person's plan, so it is only ever started from here or Today.
-                if monitor.keeper != nil {
-                    button(monitor.isPreparingDigest ? "Writing\u{2026}" : monitor.digest == nil ? "Ask for a digest" : "Write a new one",
-                           filled: false) { Task { await monitor.prepareDigest() } }
-                        .disabled(monitor.isPreparingDigest)
+                    LanternButton(title: "Open the file") { NSWorkspace.shared.open(digest.url) }
                 }
                 Spacer()
-                button("Done", filled: true, action: close)
+                // A digest that is missing or out of date makes writing one the call to action;
+                // otherwise Done leads.
+                let needsNew = monitor.digest == nil || staleNote != nil
+                LanternButton(title: "Done", primary: !(needsNew && monitor.keeper != nil), action: close)
+                // Runs Claude Code once on the person's plan, so it is only ever started from here or Today.
+                if monitor.keeper != nil {
+                    LanternButton(title: monitor.isPreparingDigest ? "Writing" : monitor.digest == nil ? "Ask for a digest" : "Write a new one",
+                                  primary: false, cta: needsNew, busy: monitor.isPreparingDigest) { Task { await monitor.prepareDigest() } }
+                        .disabled(monitor.isPreparingDigest)
+                }
             }
-            .padding(.horizontal, LanternPage.side)
-            .padding(.vertical, 14)
+            .lanternBarChrome()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PopoverPalette.background)
+        .background(LanternPalette.canvas)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
     }
@@ -154,18 +155,6 @@ struct CrewDigestView: View {
         }
     }
 
-    private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(BrandFonts.sans(13, weight: .semibold))
-                .foregroundStyle(filled ? LanternPalette.onInk : PopoverPalette.text)
-                .padding(.horizontal, 16)
-                .frame(height: 32)
-                .background(filled ? LanternPalette.ink : LanternPalette.ground, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 /// The digest's own text: headings, bullets and paragraphs, with bold and code kept. Nothing fancier;

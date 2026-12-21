@@ -148,8 +148,10 @@ struct AwakeView: View {
 
     var body: some View {
         if page == .overview {
-            overview
+            ScrollView { overview }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .lanternActionBar(barNote) { actions }
         } else {
             pane
                 .padding(.horizontal, LanternPage.side)
@@ -180,38 +182,30 @@ struct AwakeView: View {
         let words = AwakeHeadline.lantern(model)
         let lit = model.hold.isHolding || !model.others.isEmpty
         return VStack(alignment: .leading, spacing: 0) {
-            LanternScene(top: words.top, accent: words.accent) {
-                // The lamp breathes while LobsterOne itself holds the Mac; another app's hold leaves it still.
-                AwakeArt(kind: lit ? .lighthouse : .moon, width: 170, glow: model.hold.isHolding)
-            } actions: {
-                LanternActions { actions }
-            } extra: {
-                if case .quiet(let since, let until) = model.hold {
-                    AwakeCountdownBar(since: since, until: until, now: model.now).frame(width: 300)
-                }
-                if model.hold.isHolding { factLine }
-            }
+            DashboardHeader(leading: AnyView(AwakeArt(kind: lit ? .lighthouse : .moon, width: 112, glow: model.hold.isHolding)
+                                                .frame(width: 120, height: 112, alignment: .bottom)),
+                            overline: "AWAKE \u{00B7} THIS MAC", top: words.top, accent: words.accent,
+                            extra: headerExtra)
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 LanternSectionHeader(title: "Stay awake when\u{2026}", link: "See sessions") { page = .sessions }
-                HStack(alignment: .top, spacing: 12) {
-                    LanternCard(title: "Agents are working", caption: agentsCaption, open: { page = .agents }) {
+                LanternList {
+                    LanternListRow(title: "Agents are working", caption: agentsCaption, divided: false, open: { page = .agents }) {
                         art(.lamp)
                     } accessory: {
                         AwakeSwitch(label: "Stay awake while agents work", isOn: $model.settings.agents)
                     }
-                    LanternCard(title: "Apps are open", caption: appsCaption, open: { page = .apps }) {
+                    LanternListRow(title: "Apps are open", caption: appsCaption, open: { page = .apps }) {
                         art(.windows)
                     } accessory: {
                         LanternTag(text: appsStatus.uppercased(), good: appsStatus != "Off")
                     }
-                    LanternCard(title: "Within limits", caption: limitsCaption, quiet: true, open: { page = .limits }) {
+                    LanternListRow(title: "Within limits", caption: limitsCaption, open: { page = .limits }) {
                         art(.battery)
                     } accessory: {
                         LanternTag(text: limitsStatus == "None" ? "NONE" : "ALWAYS ON", good: limitsStatus != "None")
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 32)
             .padding(.top, 22)
@@ -219,23 +213,44 @@ struct AwakeView: View {
         }
     }
 
-    /// A drawing sized to sit in a card's art row.
+    /// A drawing sized to sit at the start of a row.
     private func art(_ kind: AwakeArt.Kind) -> some View {
-        AwakeArt(kind: kind, width: min(54, 50 * AwakeArt.aspect(kind)))
+        AwakeArt(kind: kind, width: min(46, 40 * AwakeArt.aspect(kind)))
     }
 
+    /// Under the headline: the timer's countdown, and the facts that matter while held.
+    private var headerExtra: AnyView? {
+        guard model.hold.isHolding else { return nil }
+        return AnyView(VStack(alignment: .leading, spacing: 8) {
+            if case .quiet(let since, let until) = model.hold {
+                AwakeCountdownBar(since: since, until: until, now: model.now).frame(width: 300)
+            }
+            if model.hold.isHolding { factLine }
+        })
+    }
+
+    /// The bar's actions: the quieter choices first, the call to action last.
     @ViewBuilder
     private var actions: some View {
         switch model.hold {
         case .none:
-            LanternButton(title: "Keep awake", primary: true) { model.act(.keepAwake(until: nil)) }
-            LanternButton(title: "1 h") { model.act(.keepAwake(until: Date().addingTimeInterval(3600))) }
             LanternButton(title: "For a set time") { page = .timer }
+            LanternButton(title: "1 h") { model.act(.keepAwake(until: Date().addingTimeInterval(3600))) }
+            LanternButton(title: "Keep awake", cta: true) { model.act(.keepAwake(until: nil)) }
         case .quiet:
-            LanternButton(title: "Keep awake", primary: true) { model.act(.keepAwake(until: nil)) }
             LanternButton(title: "Let it sleep") { model.act(.letSleep) }
+            LanternButton(title: "Keep awake", cta: true) { model.act(.keepAwake(until: nil)) }
         default:
-            LanternButton(title: "Let it sleep", primary: true) { model.act(.letSleep) }
+            LanternButton(title: "Let it sleep", cta: true) { model.act(.letSleep) }
+        }
+    }
+
+    /// What the bar's call to action does.
+    private var barNote: String {
+        switch model.hold {
+        case .none: "Keeps this Mac awake until you let it sleep."
+        case .quiet: "Awake for now, on a timer. Keep it awake for good, or let it sleep."
+        default: "This Mac is kept awake. Let it sleep when you're done."
         }
     }
 

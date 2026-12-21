@@ -110,30 +110,74 @@ private func onlineQuota(tokens: Int = 7_600_000, updated: Date = Date(timeInter
 }
 
 @Test func snapshotReadsFilesWithoutTheNewFields() throws {
-    // Written by the first screensaver release: no style, sources or leaderboard.
+    // Written by the first screensaver release: no style, leaderboards or snow.
     let old = #"{"version":1,"updated_at":"2026-11-15T02:49:21Z","tokens":548597,"percent_used":79,"is_real_quota":true,"plan":"Max 5X","is_offline":false,"tokens_per_minute":0,"seven_day":[]}"#
     let snapshot = try #require(ScreensaverSnapshot.decode(Data(old.utf8)))
     #expect(snapshot.style == nil)
-    #expect(snapshot.sources == nil)
     #expect(snapshot.leaderboard == nil)
+    #expect(snapshot.leaderboards == nil)
+    #expect(snapshot.snow == nil)
+}
+
+@Test func snapshotReadsTheRetiredDesignsAsTheRain() throws {
+    // The den and the dashboard were designs until December 2026.
+    for retired in ["den", "dashboard"] {
+        let file = #"{"version":1,"updated_at":"2026-11-15T02:49:21Z","tokens":1,"percent_used":0,"is_real_quota":true,"plan":"","is_offline":false,"tokens_per_minute":0,"seven_day":[],"style":"\#(retired)","snow":"blizzard"}"#
+        let snapshot = try #require(ScreensaverSnapshot.decode(Data(file.utf8)))
+        #expect(snapshot.style == .matrix)
+        #expect(snapshot.snow == .auto)
+    }
+}
+
+@Test func snowFallsFromTheFirstOfDecemberToTwelfthNight() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Europe/Paris")!
+    func day(_ month: Int, _ day: Int) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 12))!
+    }
+    #expect(!ScreensaverSnow.auto.isSnowing(at: day(11, 30), calendar: calendar))
+    #expect(ScreensaverSnow.auto.isSnowing(at: day(12, 1), calendar: calendar))
+    #expect(ScreensaverSnow.auto.isSnowing(at: day(1, 6), calendar: calendar))
+    #expect(!ScreensaverSnow.auto.isSnowing(at: day(1, 7), calendar: calendar))
+    #expect(ScreensaverSnow.on.isSnowing(at: day(7, 14), calendar: calendar))
+    #expect(!ScreensaverSnow.off.isSnowing(at: day(12, 25), calendar: calendar))
+}
+
+@Test func boardPrintsFiguresAsTheMenuBarDoes() {
+    #expect(FlapBoard.value("lines_net", 1443) == "1,443")
+    #expect(FlapBoard.value("lines_net", 250_000) == "250K")
+    #expect(FlapBoard.value("prs", 7) == "7")
+    #expect(FlapBoard.value("active_seconds", 11_220) == "3h 7m")
+    #expect(FlapBoard.value("active_seconds", 2_280) == "38m")
+    #expect(FlapBoard.boardName("Amélie") == "AMELIE")
+    #expect(FlapBoard.fit("12", 3, trailing: true) == " 12")
+    #expect(FlapBoard.fit("BARTHOLOMEW-SMITH", 10) == "BARTHOLOME")
 }
 
 @MainActor
-@Test func writerCarriesStyleAndOnlyKeepsTheBoardForTheLeaderboard() throws {
+@Test func writerCarriesStyleAndSnowAndOnlyKeepsTheBoardsForTheLeaderboard() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("lobsterone-snapshot-\(UUID().uuidString)/screensaver.json")
     let writer = ScreensaverSnapshotWriter(fileURL: url)
     var quota = QuotaState.empty
     quota.isOffline = false
     quota.usedTokens = 1000
     writer.update(quota: quota, burn: nil)
-    writer.leaderboard = .init(metric: "lines shipped", fetchedAt: Date(), yourRank: 3, yourValue: 10, totalUsers: 9,
-                               entries: [.init(rank: 3, name: "you", value: 10, isYou: true)])
+    writer.leaderboards = ["lines_net", "prs"].map { key in
+        .init(metric: key, key: key, fetchedAt: Date(), yourRank: 3, yourValue: 10, totalUsers: 9,
+              entries: [.init(rank: 3, name: "you", value: 10, isYou: true)])
+    }
     var written = try #require(ScreensaverSnapshot.decode(try Data(contentsOf: url)))
     #expect(written.style == .standard)
+    #expect(written.leaderboards == nil)
     #expect(written.leaderboard == nil)
+    #expect(written.snow == .auto)
 
     writer.style = .leaderboard
+    writer.snow = .off
     written = try #require(ScreensaverSnapshot.decode(try Data(contentsOf: url)))
     #expect(written.style == .leaderboard)
-    #expect(written.leaderboard?.yourRank == 3)
+    #expect(written.snow == .off)
+    #expect(written.leaderboards?.map(\.key) == ["lines_net", "prs"])
+    // Older screensavers read the first board from the old field.
+    #expect(written.leaderboard?.key == "lines_net")
 }

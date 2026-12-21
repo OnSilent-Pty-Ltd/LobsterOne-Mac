@@ -13,8 +13,9 @@ final class ScreensaverSnapshotWriter {
 
     /// Extras beyond the polled figures. Setting one rewrites the file if there is data.
     var style: ScreensaverStyle = .standard { didSet { rewrite() } }
-    var sources: [ScreensaverSnapshot.Source] = [] { didSet { rewrite() } }
-    var leaderboard: ScreensaverSnapshot.Leaderboard? { didSet { rewrite() } }
+    var snow: ScreensaverSnow = .auto { didSet { rewrite() } }
+    /// Today's boards, lines first. Written only while the leaderboard is on.
+    var leaderboards: [ScreensaverSnapshot.Leaderboard] = [] { didSet { rewrite() } }
 
     init(fileURL: URL = ScreensaverSnapshot.fileURL(home: ScreensaverSnapshot.realHome)) {
         self.fileURL = fileURL
@@ -31,8 +32,12 @@ final class ScreensaverSnapshotWriter {
         guard hasSeenData, let quota = lastQuota else { return }
         var snapshot = ScreensaverSnapshot.from(quota: quota, burn: lastBurn)
         snapshot.style = style
-        snapshot.sources = sources.isEmpty ? nil : sources
-        snapshot.leaderboard = style == .leaderboard ? leaderboard : nil
+        snapshot.snow = snow
+        if style.showsLeaderboard, !leaderboards.isEmpty {
+            snapshot.leaderboards = leaderboards
+            // Screensavers from before several boards show the first.
+            snapshot.leaderboard = leaderboards.first
+        }
         guard snapshot != lastWritten else { return }
 
         do {
@@ -53,7 +58,7 @@ final class ScreensaverSnapshotWriter {
         hasSeenData = false
         lastQuota = nil
         lastBurn = nil
-        leaderboard = nil
+        leaderboards = []
         do {
             try FileManager.default.removeItem(at: fileURL)
         } catch CocoaError.fileNoSuchFile {

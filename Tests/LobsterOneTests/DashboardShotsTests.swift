@@ -12,7 +12,7 @@ final class DashboardShotsTests: XCTestCase {
         formatter.dateFormat = "yyyy-MM-dd"
         let tokens = [800_000, 700_000, 700_000, 500_000, 2_200_000, 3_100_000, 1_400_000]
         let days = tokens.enumerated().map { i, n in
-            SevenDayBurn.Day(date: formatter.string(from: Date().addingTimeInterval(Double(i - 6) * 86_400)), tokens: n, costUsd: 0)
+            SevenDayBurn.Day(date: formatter.string(from: Date().addingTimeInterval(Double(i - 6) * 86_400)), tokens: n, costUsd: Double(n) / 10_000)
         }
         return SevenDayBurn(bars: tokens, totalTokens: tokens.reduce(0, +), costUsd: 0, days: days)
     }
@@ -45,6 +45,17 @@ final class DashboardShotsTests: XCTestCase {
         guard let folder = ProcessInfo.processInfo.environment["DASHBOARD_SHOTS"] else { throw XCTSkip("DASHBOARD_SHOTS not set") }
         _ = BrandFonts.registered
         let ready = DashboardService(today: Self.today, burn: Self.burn, state: .ready(Self.boards))
+        var live = QuotaState.empty
+        live.isOffline = false
+        live.isRealQuota = true
+        live.percentUsed = 41
+        live.planTier = "max_5x"
+        live.tokensPerMinute = 10_400
+        var anthropic = AnthropicQuotaState()
+        anthropic.fiveHourResetsAt = Date().addingTimeInterval(2 * 3600 + 13 * 60)
+        anthropic.sevenDayPct = 58
+        live.anthropicState = anthropic
+        let session = DashboardService(today: Self.today, burn: Self.burn, quota: live, state: .ready(Self.boards))
         let prs = DashboardService(today: Self.today, burn: Self.burn, state: .ready(Self.boards), raceMetric: "prs",
                                    otherRaces: ["prs": Self.race([("Marta K.", 18), ("You", 15), ("Dev R.", 9), ("Sam O.", 4), ("Lee W.", 1)], you: 2)])
         let alone = DashboardBoards(todayRanks: [], race: Self.race([("You", 2216)], you: 1), weekRanks: [], personal: Self.boards.personal)
@@ -53,15 +64,19 @@ final class DashboardShotsTests: XCTestCase {
             shot("01-dashboard" + suffix, DashboardView(service: ready), folder, dark: dark)
             shot("02-leaderboard" + suffix, LeaderboardView(service: ready), folder, dark: dark)
         }
+        shot("07-dashboard-session", DashboardView(service: session), folder, dark: false)
+        shot("08-dashboard-session-dark", DashboardView(service: session), folder, dark: true)
+        shot("09-dashboard-session-whole", DashboardView(service: session), folder, dark: false, tall: true)
         shot("03-leaderboard-prs", LeaderboardView(service: prs), folder, dark: false)
         shot("04-dashboard-waiting", DashboardView(service: DashboardService(today: nil, burn: nil, state: .loading, awaitingFirstPoll: true)), folder, dark: false)
         shot("05-leaderboard-alone", LeaderboardView(service: DashboardService(today: Self.today, burn: Self.burn, state: .ready(alone))), folder, dark: false)
         shot("06-leaderboard-signed-out", LeaderboardView(service: DashboardService(today: nil, burn: nil, state: .signedOut)), folder, dark: false)
     }
 
-    private func shot<V: View>(_ name: String, _ view: V, _ folder: String, dark: Bool) {
-        let size = CGSize(width: AppWindow.size.width - AppShellView.sidebarWidth - 1, height: AppWindow.size.height)
-        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(PopoverPalette.background))
+    /// `tall` draws the whole of a page that scrolls, to check what sits below the window's fold.
+    private func shot<V: View>(_ name: String, _ view: V, _ folder: String, dark: Bool, tall: Bool = false) {
+        let size = CGSize(width: AppWindow.size.width - AppShellView.sidebarWidth - 1, height: tall ? 1150 : AppWindow.size.height)
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(LanternPalette.canvas))
         let window = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: size.width, height: size.height),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

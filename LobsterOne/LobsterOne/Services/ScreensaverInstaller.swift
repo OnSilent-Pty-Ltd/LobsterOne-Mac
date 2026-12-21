@@ -119,6 +119,12 @@ enum ScreensaverInstaller {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "screensaverStyle") }
     }
 
+    /// Snow in place of the rain. Automatic (1 December to 6 January) unless set.
+    static var snow: ScreensaverSnow {
+        get { UserDefaults.standard.string(forKey: "screensaverSnow").flatMap(ScreensaverSnow.init(rawValue:)) ?? .auto }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "screensaverSnow") }
+    }
+
     /// A still of each design for the picker in Settings (Resources/ScreensaverStyles).
     static func previewImage(_ style: ScreensaverStyle) -> NSImage? {
         let name = "style-\(style.rawValue)"
