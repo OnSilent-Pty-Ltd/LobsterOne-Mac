@@ -122,48 +122,141 @@ struct CrewView: View {
         calendar.week(containing: calendar.today).first { cal.isDate($0.date, inSameDayAs: calendar.today) }?.entries ?? []
     }
 
-    /// Today's jobs, said once, with the crew who have them standing on the horizon; then the
-    /// jobs themselves as cards.
+    /// Today's jobs said once in a short head with the crew who have them; then every job due
+    /// today as a row, and the crew with when each last worked and what is next for them.
     private var overview: some View {
         let today = today
         let words = headline(today)
-        let nobody = members.isEmpty
         let reading = isReading
         return VStack(alignment: .leading, spacing: 0) {
-            LanternScene(top: words.top, accent: words.accent) {
-                if !reading { portraits(today) }
-            } actions: {
-                EmptyView()
-            } extra: {
-                if let problem = team.digestProblem {
-                    Text(problem)
-                        .font(BrandFonts.sans(12.5))
-                        .foregroundStyle(PopoverPalette.criticalText)
-                        .lineLimit(2)
-                        .frame(maxWidth: 250, alignment: .leading)
-                }
-            }
+            DashboardHeader(leading: reading ? nil : AnyView(portraits(today).scaleEffect(0.72, anchor: .bottomLeading)
+                                                                .frame(width: 214, height: 104, alignment: .bottomLeading)),
+                            overline: "CREW \u{00B7} TODAY", top: words.top, accent: words.accent,
+                            detail: team.digestProblem ?? crewLine)
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 LanternSectionHeader(title: "Today", link: "Whole week") { page = .calendar }
-                HStack(alignment: .top, spacing: 12) {
-                    let shown = Self.shown(today)
-                    if reading {
-                        readingCard
-                    } else if shown.isEmpty {
-                        emptyCard(nobody: nobody)
-                    } else {
-                        ForEach(shown) { card($0, next: shown.first { $0.status == .upcoming }?.id) }
-                        // Keep the cards one width when fewer than three jobs are due today.
-                        ForEach(shown.count..<3, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
-                    }
+                if reading {
+                    readingCard
+                } else if today.isEmpty {
+                    emptyCard(nobody: members.isEmpty)
+                } else {
+                    todayList(today)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                if !reading, !members.isEmpty {
+                    LanternSectionHeader(title: "Your crew", link: "Hire") { page = .hire }
+                        .padding(.top, 14)
+                    crewList
+                }
             }
             .padding(.horizontal, 32)
-            .padding(.top, 22)
+            .padding(.top, 18)
             .padding(.bottom, 28)
         }
+    }
+
+    /// Under the headline: how many are on the crew and how many jobs the week holds.
+    private var crewLine: String? {
+        guard !members.isEmpty else { return nil }
+        let week = calendar.week(containing: calendar.today).reduce(0) { $0 + $1.entries.count }
+        return "\(members.count) on the crew \u{00B7} \(week) \(week == 1 ? "job" : "jobs") this week"
+    }
+
+    /// Every job due today, in time order, one row each.
+    private func todayList(_ today: [CrewCalendar.Entry]) -> some View {
+        let sorted = today.sorted { $0.due < $1.due }
+        let next = sorted.first { $0.status == .upcoming }?.id
+        return VStack(spacing: 0) {
+            ForEach(Array(sorted.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { Rectangle().fill(LanternPalette.cardLine).frame(height: 1).padding(.leading, 70) }
+                jobRow(entry, next: entry.id == next)
+            }
+        }
+        .lanternGroup()
+    }
+
+    private func jobRow(_ entry: CrewCalendar.Entry, next: Bool) -> some View {
+        let who = person(entry.job.agent)
+        let tag = Self.tag(entry.status, next: next)
+        let done = tag.text == "DONE"
+        return Button {
+            openCalendar(.week, pick: CrewCalendarView.Pick(job: entry.job.id, due: entry.due))
+        } label: {
+            HStack(spacing: 12) {
+                Text(CrewJob.clock(entry.due, calendar: cal))
+                    .font(BrandFonts.mono(12.5, weight: .semibold))
+                    .foregroundStyle(done ? LanternPalette.secondary : LanternPalette.text)
+                    .frame(width: 44, alignment: .leading)
+                CrewFace(face: who.face, name: who.name, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(CrewCalendarView.oneLine(entry.job.task))
+                        .font(BrandFonts.sans(14, weight: .semibold))
+                        .foregroundStyle(done ? LanternPalette.secondary : LanternPalette.text)
+                        .lineLimit(1)
+                    Text(who.name)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LanternTag(text: tag.text, good: tag.good)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(CrewJob.clock(entry.due, calendar: cal)), \(who.name): \(CrewCalendarView.oneLine(entry.job.task)). \(tag.text.capitalized)")
+    }
+
+    /// The crew, one row each: who, their trade, when they last worked, and their next job.
+    private var crewList: some View {
+        let upcoming = calendar.comingUp.filter { $0.status == .upcoming }
+        return VStack(spacing: 0) {
+            ForEach(Array(members.enumerated()), id: \.element.name) { index, member in
+                if index > 0 { Rectangle().fill(LanternPalette.cardLine).frame(height: 1).padding(.leading, 62) }
+                memberRow(member, next: upcoming.first { $0.job.agent == member.name })
+            }
+        }
+        .lanternGroup()
+    }
+
+    private func memberRow(_ member: TeamMember, next: CrewCalendar.Entry?) -> some View {
+        let now = calendar.today
+        let last = member.usage.lastRun.map { "worked \(TeamFormat.when($0, now: now, calendar: cal))" } ?? "not run yet"
+        return Button { page = .file(member.name, .ledger) } label: {
+            HStack(spacing: 12) {
+                CrewFace(face: member.persona?.face, name: member.displayName, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(member.displayName)
+                        .font(BrandFonts.sans(14, weight: .semibold))
+                    Text(([member.persona?.title, last].compactMap { $0 }).joined(separator: " \u{00B7} "))
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(next == nil ? "No job planned" : "Next")
+                        .font(BrandFonts.sans(11.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                    if let next {
+                        Text(ComingUpCard.when(next.due, now: now, calendar: cal))
+                            .font(BrandFonts.mono(12, weight: .semibold))
+                    }
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(member.displayName), \(member.persona?.title ?? ""), \(last), " + (next.map { "next \(ComingUpCard.when($0.due, now: now, calendar: cal))" } ?? "no job planned"))
+        .accessibilityHint("Opens their tasks")
     }
 
     /// The crew has not been read yet: the page opens a read of it, and until that lands "no crew"
@@ -208,13 +301,6 @@ struct CrewView: View {
         return (top, failed == 0 ? "All done." : failed == 1 ? "1 did not finish." : "\(failed) did not finish.")
     }
 
-    /// Three at most: what is still to happen first, then what has finished, back in time order.
-    private static func shown(_ today: [CrewCalendar.Entry]) -> [CrewCalendar.Entry] {
-        let open = today.filter { [.upcoming, .due, .running].contains($0.status) }
-        let finished = today.filter { ![.upcoming, .due, .running].contains($0.status) }.reversed()
-        return (open + finished).prefix(3).sorted { $0.due < $1.due }
-    }
-
     private func person(_ agent: String) -> (name: String, face: String?) {
         CrewCalendar.person(agent, members: members)
     }
@@ -237,19 +323,6 @@ struct CrewView: View {
                 let tall = shown.count == 1 || index == 1
                 CrewArch(face: who.face, name: who.name, height: tall ? 140 : 120)
             }
-        }
-    }
-
-    private func card(_ entry: CrewCalendar.Entry, next: String?) -> some View {
-        let who = person(entry.job.agent)
-        let tag = Self.tag(entry.status, next: entry.id == next)
-        return LanternCard(title: CrewCalendarView.oneLine(entry.job.task),
-                           caption: "\(CrewJob.clock(entry.due, calendar: cal)) \u{00B7} \(who.name)",
-                           quiet: tag.text == "DONE",
-                           open: { openCalendar(.week, pick: CrewCalendarView.Pick(job: entry.job.id, due: entry.due)) }) {
-            CrewFace(face: who.face, name: who.name, size: 44)
-        } accessory: {
-            LanternTag(text: tag.text, good: tag.good)
         }
     }
 
