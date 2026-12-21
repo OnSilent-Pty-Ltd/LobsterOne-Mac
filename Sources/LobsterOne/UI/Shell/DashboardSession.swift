@@ -102,6 +102,8 @@ struct DashboardSessionRing: View {
 /// streak and the week's cap. Shorter than a feature's scene, so the figures start high.
 struct DashboardHeader: View {
     var session: DashboardSession?
+    /// Drawn where the ring goes when there is no session: the Leaderboard's podium.
+    var leading: AnyView?
     /// "SESSION · MAX 5X", "TODAY".
     let overline: String
     let top: String
@@ -112,7 +114,11 @@ struct DashboardHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 26) {
-            if let session { DashboardSessionRing(session: session, size: 132) }
+            if let session {
+                DashboardSessionRing(session: session, size: 132)
+            } else if let leading {
+                leading
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text(overline)
                     .font(BrandFonts.mono(11, weight: .semibold))

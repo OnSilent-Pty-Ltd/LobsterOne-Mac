@@ -13,29 +13,27 @@ struct LeaderboardView: View {
     var body: some View {
         let words = DashboardWords.headline(service.state)
         ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-            LanternScene(top: words.top, accent: words.accent) {
-                DashboardPodium(rank: boards?.best?.rank)
-            } actions: {
-                EmptyView()
-            }
+            VStack(alignment: .leading, spacing: 0) {
+                DashboardHeader(leading: AnyView(DashboardPodium(rank: boards?.best?.rank).scaleEffect(0.82, anchor: .bottomLeading)
+                                                    .frame(height: 118, alignment: .bottom)),
+                                overline: "LEADERBOARD \u{00B7} TODAY", top: words.top, accent: words.accent,
+                                detail: raceNote)
 
-            VStack(alignment: .leading, spacing: 14) {
-                LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
-                // The race takes what the ranks leave; the row keeps its height while the boards load.
-                Grid(horizontalSpacing: 12) {
-                    GridRow {
-                        raceTile
-                        ranksTile.frame(width: Self.ranksWidth)
+                VStack(alignment: .leading, spacing: 10) {
+                    LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
+                    raceTile
+                    HStack(alignment: .firstTextBaseline) {
+                        LanternSectionHeader(title: "Your ranks")
+                        Spacer()
+                        periodSwitch
                     }
-                    .frame(minHeight: Self.rowHeight)
+                    .padding(.top, 14)
+                    ranksPanel
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 32)
+                .padding(.top, 18)
+                .padding(.bottom, 20)
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 18)
-            .padding(.bottom, 20)
-        }
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -46,8 +44,12 @@ struct LeaderboardView: View {
         .task { await service.refresh() }
     }
 
-    static let ranksWidth: CGFloat = 250
-    static let rowHeight: CGFloat = 236
+    /// The race's one line, for under the headline: how far ahead or behind you are.
+    private var raceNote: String? {
+        guard case .ready(let race) = service.race(service.raceMetric), !race.rows.isEmpty else { return nil }
+        return DashboardRaceBoard.note(race, metric: service.raceMetric)
+    }
+
 
     private var boards: DashboardBoards? {
         if case .ready(let boards) = service.state { boards } else { nil }
@@ -90,21 +92,12 @@ struct LeaderboardView: View {
 
     private func raceRows(_ race: DashboardRace, metric: String) -> some View {
         let fractions = race.fractions
-        return VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(race.rows.enumerated()), id: \.offset) { index, row in
                 // A gap before your row when you are further down than the top shown.
                 DashboardRaceRow(row: row, fraction: fractions[index], metric: metric)
                     .padding(.top, index > 0 && row.rank > race.rows[index - 1].rank + 1 ? 8 : 0)
             }
-            Text(DashboardRaceBoard.note(race, metric: metric))
-                .font(BrandFonts.sans(12.5))
-                .foregroundStyle(LanternPalette.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 9)
-                .overlay(alignment: .top) { Rectangle().fill(LanternPalette.cardLine).frame(height: 1).padding(.top, 2) }
-                .padding(.top, 4)
         }
     }
 
@@ -131,23 +124,69 @@ struct LeaderboardView: View {
         period == .today && rank.totalUsers > 0 ? "of \(rank.totalUsers)" : "top \(rank.topPercent)%"
     }
 
-    private var ranksTile: some View {
-        DashboardTile(title: "Your ranks", accessory: AnyView(periodSwitch), path: "/leaderboard",
-                      summary: ranksSummary ?? boardsLoading) {
-            switch service.state {
-            case .ready:
-                if ranks.isEmpty {
-                    DashboardQuiet(text: period == .today ? "Today\u{2019}s ranks aren\u{2019}t in yet."
-                                   : "Ranks for the week come in after a day on the boards.")
-                } else {
-                    VStack(spacing: 9) {
-                        ForEach(ranks.prefix(6), id: \.metric) { DashboardRankRow(rank: $0, detail: detail($0)) }
+    /// Your rank on each board as columns in one card, like the Dashboard's figures.
+    @ViewBuilder
+    private var ranksPanel: some View {
+        switch service.state {
+        case .ready:
+            if ranks.isEmpty {
+                DashboardQuiet(text: period == .today ? "Today\u{2019}s ranks aren\u{2019}t in yet."
+                               : "Ranks for the week come in after a day on the boards.")
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lanternGroup()
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(Array(ranks.prefix(4).enumerated()), id: \.element.metric) { index, rank in
+                        if index > 0 {
+                            Rectangle().fill(LanternPalette.cardLine).frame(width: 1).padding(.vertical, 2)
+                        }
+                        rankColumn(rank)
+                            .padding(.leading, index > 0 ? 16 : 0)
+                            .padding(.trailing, 8)
                     }
                 }
-            default:
-                DashboardBoardsQuiet(state: service.state, signedOut: "Your ranks are on the web.")
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+                .fixedSize(horizontal: false, vertical: true)
+                .lanternGroup()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(ranksSummary ?? "Your ranks")
             }
+        default:
+            DashboardBoardsQuiet(state: service.state, signedOut: "Your ranks are on the web.")
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .lanternGroup()
         }
+    }
+
+    private func rankColumn(_ rank: DashboardRank) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(rank.title)
+                .font(BrandFonts.sans(12.5, weight: .medium))
+                .foregroundStyle(LanternPalette.secondary)
+                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("#\(rank.rank)")
+                    .font(BrandFonts.sans(26, weight: .heavy))
+                    .tracking(-0.5)
+                    .foregroundStyle(rank.rank == 1 ? PopoverPalette.brandText : LanternPalette.text)
+                Text(detail(rank))
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .lineLimit(1)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(PopoverPalette.track)
+                    Capsule().fill(PopoverPalette.brand).frame(width: max(3, geo.size.width * rank.standing))
+                }
+            }
+            .frame(height: 4)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var periodSwitch: some View {
