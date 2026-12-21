@@ -40,7 +40,8 @@ struct CrewView: View {
     var body: some View {
         switch page {
         case .overview:
-            overview
+            ScrollView { overview }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .lanternActionBar(isReading ? nil : members.isEmpty
                                   ? "A crew member takes jobs you give them, on a schedule."

@@ -158,13 +158,11 @@ struct CrewCalendarView: View {
             .padding(.top, LanternPage.top)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            Rectangle().fill(PopoverPalette.divider).frame(height: 1)
             footer
-                .padding(.horizontal, LanternPage.side)
-                .padding(.vertical, 14)
+                .lanternBarChrome()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PopoverPalette.background)
+        .background(LanternPalette.canvas)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
         .sheet(item: $report) { CrewReportSheet(report: $0) }
@@ -905,17 +903,19 @@ struct CrewCalendarView: View {
                         .foregroundStyle(PopoverPalette.secondary)
                 }
                 Spacer()
-                CalendarButtons.secondary("Done", action: close)
+                LanternButton(title: "Done", primary: true, action: close)
                     .keyboardShortcut(.cancelAction)
             case .editor(let editing):
-                CalendarButtons.secondary("Cancel") { mode = .week }
-                    .keyboardShortcut(.cancelAction)
                 if editing != nil {
-                    CalendarButtons.quiet("Delete") { confirmingDelete = true }
+                    DisconnectButton(title: "Delete") { confirmingDelete = true }
                 }
                 Spacer()
-                CalendarButtons.primary(editing == nil ? "Add to the calendar" : "Save", enabled: canSave) { save(editing) }
+                LanternButton(title: "Cancel") { mode = .week }
+                    .keyboardShortcut(.cancelAction)
+                LanternButton(title: editing == nil ? "Add to the calendar" : "Save", cta: true) { save(editing) }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(!canSave)
+                    .opacity(canSave ? 1 : 0.45)
             }
         }
     }

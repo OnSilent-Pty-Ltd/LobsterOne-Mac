@@ -148,7 +148,8 @@ struct AwakeView: View {
 
     var body: some View {
         if page == .overview {
-            overview
+            ScrollView { overview }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .lanternActionBar(barNote) { actions }
         } else {

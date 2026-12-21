@@ -12,6 +12,7 @@ struct LeaderboardView: View {
 
     var body: some View {
         let words = DashboardWords.headline(service.state)
+        ScrollView {
         VStack(alignment: .leading, spacing: 0) {
             LanternScene(top: words.top, accent: words.accent) {
                 DashboardPodium(rank: boards?.best?.rank)
@@ -35,6 +36,8 @@ struct LeaderboardView: View {
             .padding(.top, 18)
             .padding(.bottom, 20)
         }
+        }
+        .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .lanternActionBar("Every board and every period, on the web.") {
             LanternButton(title: "Dashboard") { go(.dashboard) }

@@ -11,6 +11,7 @@ struct DashboardView: View {
 
     var body: some View {
         let words = DashboardWords.day(service.today, personal: boards?.personal, state: service.state)
+        ScrollView {
         VStack(alignment: .leading, spacing: 0) {
             LanternScene(top: words.top, accent: words.accent) {
                 DashboardWeekArt(burn: service.burn)
@@ -39,8 +40,10 @@ struct DashboardView: View {
             .padding(.top, 18)
             .padding(.bottom, 20)
         }
+        }
+        .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .lanternActionBar("History, boards and badges live on the web dashboard.") {
+        .lanternActionBar("Your full history is on the web.") {
             LanternButton(title: "Leaderboard") { go(.leaderboard) }
             LanternButton(title: "Open the web dashboard", cta: true) { Self.open("/dashboard") }
         }

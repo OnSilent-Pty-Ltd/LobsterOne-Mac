@@ -182,14 +182,7 @@ struct LanternActionBar<Actions: View>: View {
             HStack(spacing: 4) { actions }
                 .fixedSize()
         }
-        .padding(.horizontal, LanternPage.side)
-        .padding(.vertical, 12)
-        .frame(minHeight: 64)
-        .frame(maxWidth: .infinity)
-        .background(LanternPalette.card)
-        .overlay(alignment: .top) { Rectangle().fill(LanternPalette.cardLine).frame(height: 1) }
-        .shadow(color: .black.opacity(0.05), radius: 12, y: -4)
-        .foregroundStyle(LanternPalette.text)
+        .lanternBarChrome()
     }
 }
 
@@ -200,6 +193,19 @@ struct LanternActionBarShown: PreferenceKey {
 }
 
 extension View {
+    /// The action bar's look, for a page that lays out its own bar: white, a hairline above, a
+    /// soft shadow, the page's side margins.
+    func lanternBarChrome() -> some View {
+        padding(.horizontal, LanternPage.side)
+            .padding(.vertical, 12)
+            .frame(minHeight: 64)
+            .frame(maxWidth: .infinity)
+            .background(LanternPalette.card)
+            .overlay(alignment: .top) { Rectangle().fill(LanternPalette.cardLine).frame(height: 1) }
+            .shadow(color: .black.opacity(0.05), radius: 12, y: -4)
+            .foregroundStyle(LanternPalette.text)
+    }
+
     /// Pins a `LanternActionBar` under this page.
     func lanternActionBar<Actions: View>(_ note: String? = nil, leading: AnyView? = nil,
                                          @ViewBuilder actions: () -> Actions) -> some View {
