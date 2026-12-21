@@ -27,26 +27,28 @@ struct ScreensaverSnapshot: Codable, Equatable {
     /// Oldest to newest, as the server ordered them. No cost figures: a screensaver is
     /// visible to anyone walking past.
     var sevenDay: [Day]
-    /// Which design to show. Nil in files from before there was a choice: the den.
+    /// Rain alone, or rain with the leaderboard. Nil in files from before there was a choice.
     var style: ScreensaverStyle?
-    /// Today's tokens per connected tool, for the dashboard.
-    var sources: [Source]?
-    /// Today's board, only fetched while the leaderboard design is chosen.
+    /// Today's first board, for screensavers from before `leaderboards`. Only while the
+    /// leaderboard is on.
     var leaderboard: Leaderboard?
+    /// Today's boards the screensaver cycles through: lines, PRs, active time. Only while the
+    /// leaderboard is on.
+    var leaderboards: [Leaderboard]?
+    /// Whether the rain turns to snow. Nil means automatic.
+    var snow: ScreensaverSnow?
 
     struct Day: Codable, Equatable {
         var date: String   // "yyyy-MM-dd"
         var tokens: Int
     }
 
-    struct Source: Codable, Equatable {
-        var name: String
-        var tokens: Int
-    }
-
     struct Leaderboard: Codable, Equatable {
         /// What is ranked, for the heading, e.g. "lines shipped".
         var metric: String
+        /// The backend's name for it: "lines_net", "prs" or "active_seconds". Nil in files
+        /// from before there were several boards, which only had lines.
+        var key: String?
         var fetchedAt: Date
         var yourRank: Int?
         var yourValue: Double?
@@ -97,29 +99,66 @@ struct ScreensaverSnapshot: Codable, Equatable {
     }
 }
 
-/// The screensaver's designs. Chosen in the app's Settings, carried to the saver in the snapshot.
+/// The screensaver is the token rain; the one choice is whether today's leaderboard stands on
+/// it. Chosen in the app, carried to the saver in the snapshot.
 enum ScreensaverStyle: String, Codable, CaseIterable {
-    // Picker order. Raw values are what the snapshot stores, so never rename them.
-    case matrix, den, dashboard, leaderboard
+    // Raw values are what the snapshot and the app's defaults store, so never rename them.
+    // "den" and "dashboard" were designs until December 2026; they read as the rain.
+    case matrix, leaderboard
 
     /// What a new user gets, and what a snapshot without a style means.
     static let standard: ScreensaverStyle = .matrix
 
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = ScreensaverStyle(rawValue: raw) ?? .standard
+    }
+
+    var showsLeaderboard: Bool { self == .leaderboard }
+
     var title: String {
         switch self {
-        case .den: "Garry's den"
-        case .dashboard: "Dashboard"
-        case .leaderboard: "Leaderboard"
         case .matrix: "Token rain"
+        case .leaderboard: "Rain and leaderboard"
         }
     }
 
     var summary: String {
         switch self {
-        case .den: "Garry hauls a shell for every response; the pile grows when you outpace him."
-        case .dashboard: "Your menu bar numbers full screen, with a live feed."
-        case .leaderboard: "Where you rank today on lines shipped."
         case .matrix: "Each response falls as a column of light; colour tells answers, tool calls and edits apart."
+        case .leaderboard: "The rain, with today's board on a departure sign: lines, PRs and active time in turn."
+        }
+    }
+}
+
+/// Snow in place of the rain: on its own through the holidays, or always, or never.
+enum ScreensaverSnow: String, Codable, CaseIterable {
+    case auto, on, off
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = ScreensaverSnow(rawValue: raw) ?? .auto
+    }
+
+    /// 1 December to 6 January, in the Mac's own calendar and time zone.
+    static func isSeason(_ date: Date, calendar: Calendar = .current) -> Bool {
+        let parts = calendar.dateComponents([.month, .day], from: date)
+        return parts.month == 12 || (parts.month == 1 && (parts.day ?? 99) <= 6)
+    }
+
+    func isSnowing(at date: Date, calendar: Calendar = .current) -> Bool {
+        switch self {
+        case .on: true
+        case .off: false
+        case .auto: Self.isSeason(date, calendar: calendar)
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .on: "On"
+        case .off: "Off"
         }
     }
 }

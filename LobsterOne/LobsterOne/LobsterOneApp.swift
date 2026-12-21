@@ -181,6 +181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         screensaverSnapshot.style = ScreensaverInstaller.chosenStyle
+        screensaverSnapshot.snow = ScreensaverInstaller.snow
 
         // So is a Paseo plugin this app installed. It asks Paseo, which takes a moment: off the main thread.
         Task.detached { ToolPlugin(.paseo)?.updateIfOutdated() }
@@ -298,9 +299,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                         // Claude Code's row/gauge prefer the real Anthropic 5h % at render
                         // time (see StatusBarController.displayPercent), so no override here.
                         self.statusBar.sourceStatuses = await self.fetchSourceStatuses()
-                        self.screensaverSnapshot.sources = self.statusBar.sourceStatuses
-                            .filter { $0.todayTokens > 0 }
-                            .map { ScreensaverSnapshot.Source(name: $0.displayName, tokens: $0.todayTokens) }
                         await self.refreshScreensaverLeaderboard()
                         self.statusBar.updateDisplay()
                         self.statusBar.buildMenu()
@@ -718,6 +716,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsView.onCheckForUpdates = { [weak self] in
             self?.checkForUpdatesOnRequest()
         }
+        settingsView.onScreensaverSnowChanged = { [weak self] snow in
+            self?.screensaverSnowChanged(snow)
+        }
         settingsView.onScreensaverStyleChanged = { [weak self] style in
             self?.screensaverStyleChanged(style)
         }
@@ -775,11 +776,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return created.key
     }
 
-    /// Only while the leaderboard design is chosen and the screensaver is installed.
+    /// Settings' snow switch: the snapshot carries it, and the saver checks the date itself.
+    private func screensaverSnowChanged(_ snow: ScreensaverSnow) {
+        ScreensaverInstaller.snow = snow
+        screensaverSnapshot.snow = snow
+    }
+
+    /// Only while the leaderboard is on and the screensaver is installed.
     private func refreshScreensaverLeaderboard(force: Bool = false) async {
-        guard ScreensaverInstaller.isInstalled, ScreensaverInstaller.chosenStyle == .leaderboard else { return }
-        if let board = await screensaverLeaderboard.fetch(force: force) {
-            screensaverSnapshot.leaderboard = board
+        guard ScreensaverInstaller.isInstalled, ScreensaverInstaller.chosenStyle.showsLeaderboard else { return }
+        if let boards = await screensaverLeaderboard.fetch(force: force) {
+            screensaverSnapshot.leaderboards = boards
         }
     }
 

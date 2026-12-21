@@ -139,10 +139,9 @@ struct SettingsView: View {
     @State private var showCloudWalkthrough = false
     @State private var screensaverError: String?
     @State private var screensaverStyle = ScreensaverInstaller.chosenStyle
+    @State private var screensaverSnow = ScreensaverInstaller.snow
     @State private var screensaverSystem = ScreensaverSystemState(choice: .unknown, idleSeconds: nil)
     @State private var screensaverVersion: String?
-    /// The design the Screensaver page's slideshow is on; starts at the chosen one.
-    @State private var screensaverBrowsing = ScreensaverInstaller.chosenStyle
 
     let configService: ConfigService
     let onDisconnect: (String) -> Void
@@ -151,6 +150,7 @@ struct SettingsView: View {
     var onScreensaverChanged: (Bool) -> Void = { _ in }
     var onTownInvitesChanged: (Bool) -> Void = { _ in }
     var onScreensaverStyleChanged: (ScreensaverStyle) -> Void = { _ in }
+    var onScreensaverSnowChanged: (ScreensaverSnow) -> Void = { _ in }
     var account = SettingsAccount()
     var onSignOut: () -> Void = {}
     var onCheckForUpdates: () -> Void = {}
@@ -939,19 +939,25 @@ struct SettingsView: View {
 
     // MARK: Screensaver
 
-    /// One LobsterOne screensaver with four designs. The page leads with a large picture of a
-    /// design, since that is what people come to choose, and keeps the setup (installed, chosen
-    /// in macOS, when it starts) to one card. While setup needs doing, that card comes first.
+    /// One LobsterOne screensaver, the token rain, with two choices: the leaderboard on it, and
+    /// snow. The page leads with it large and moving, since that is what people come to see,
+    /// and keeps the setup (installed, chosen in macOS, when it starts) to one card. While
+    /// setup needs doing, that card comes first.
     private var screensaverTab: some View {
         VStack(alignment: .leading, spacing: 18) {
             if screensaverAvailable {
                 if screensaverNeedsSetup { screensaverStatus }
                 ScreensaverGallery(
-                    browsing: $screensaverBrowsing,
-                    chosen: screensaverStyle,
+                    style: screensaverStyle,
+                    snow: screensaverSnow,
                     installed: screensaverInstalled,
                     canPreview: { if case .other = screensaverSystem.choice { return false }; return true }(),
-                    use: { choose($0, install: false) },
+                    signedIn: account.email != nil,
+                    setStyle: { choose($0, install: false) },
+                    setSnow: { snow in
+                        screensaverSnow = snow
+                        onScreensaverSnowChanged(snow)
+                    },
                     preview: { ScreensaverInstaller.startNow() })
                 if !screensaverNeedsSetup { screensaverStatus }
             } else {
@@ -974,8 +980,6 @@ struct SettingsView: View {
     #if DEBUG
     /// Stands in for the real install and System Settings state, for offscreen renders in tests.
     static var screensaverStateOverride: (installed: Bool, version: String?, system: ScreensaverSystemState)?
-    /// The design the slideshow opens on in those renders, when not the chosen one.
-    static var screensaverBrowsingOverride: ScreensaverStyle?
     #endif
 
     private var screensaverAvailable: Bool {
@@ -1001,9 +1005,9 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             if !screensaverInstalled {
                 checklistStep(.todo(1), title: "Not installed",
-                              detail: "Installs with \(screensaverStyle.title). Takes a few seconds.") {
+                              detail: "Installs with \(screensaverStyle.title.lowercased()). Takes a few seconds.") {
                     LanternButton(title: "Install", primary: true) { install() }
-                        .accessibilityLabel("Install the screensaver with the \(screensaverStyle.title) design")
+                        .accessibilityLabel("Install the screensaver")
                 }
             } else if screensaverActive {
                 checklistStep(.done, title: "LobsterOne is your screensaver", detail: installedDetail) {
@@ -1134,7 +1138,6 @@ struct SettingsView: View {
             screensaverInstalled = override.installed
             screensaverSystem = override.system
             screensaverVersion = override.version
-            if let browsing = Self.screensaverBrowsingOverride { screensaverBrowsing = browsing }
             return
         }
         #endif

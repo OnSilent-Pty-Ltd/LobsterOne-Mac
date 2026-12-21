@@ -15,6 +15,14 @@ private func board(entries: Int, you: Int?) -> Data {
     #expect(parsed.yourRank == 15)
     #expect(parsed.yourValue == 985)
     #expect(parsed.metric == "lines shipped")
+    #expect(parsed.key == "lines_net")
+}
+
+@MainActor
+@Test func leaderboardNamesEachBoard() throws {
+    let parsed = try ScreensaverLeaderboard.parse(board(entries: 3, you: 2), metric: "active_seconds")
+    #expect(parsed.key == "active_seconds")
+    #expect(parsed.metric == "active time")
 }
 
 @MainActor

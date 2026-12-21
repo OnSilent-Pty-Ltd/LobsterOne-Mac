@@ -1,10 +1,10 @@
 import ScreenSaver
 import os
 
-/// Shows the usage figures the menu bar app last wrote to `screensaver.json`, beside a small
-/// scene of Garry sorting shells at a pace set by the current token rate. The designs
-/// themselves are `SaverStage`, shared with the app's Screensaver page; this view is the host
-/// around them: it reads the file, follows the app's live events and decides when to animate.
+/// Shows the token rain, with the figures the menu bar app last wrote to `screensaver.json`
+/// and, when chosen, today's leaderboard. The design itself is `SaverStage`, shared with the
+/// app's Screensaver page; this view is the host around it: it reads the file, follows the
+/// app's live events and decides when to animate.
 ///
 /// It runs inside Apple's sandboxed `legacyScreenSaver` host, which shapes three decisions
 /// (the first two observed on macOS 26.3, 15 Nov 2026):
@@ -16,13 +16,13 @@ import os
 ///     fresh instance nobody can see. So there is always a copy of this view running off
 ///     screen. The figures cost almost nothing at any time: one file stat every few seconds
 ///     and one redraw a minute. Exiting on `willstop` throws away the piled-up instances.
-///   * The den scene costs a little CPU (2 to 3% of a core across two displays), so it should
+///   * The rain costs a little CPU (2 to 3% of a core across two displays), so it should
 ///     not run on the hidden copy. Nothing the host offers says reliably whether a copy is
 ///     displayed: the window always claims to be visible, `didstart` is not always sent, and
 ///     Apple's ScreenSaverEngine app can go away while the saver is still on screen (a locked
 ///     screen). So the rule leans towards animating: a copy animates unless there is a
-///     positive reason to think it is hidden. A frozen lobster on screen is a bug; a moving
-///     one nobody sees is a small waste. See "Which instance is on screen" below.
+///     positive reason to think it is hidden. A frozen screen is a bug; a moving one
+///     nobody sees is a small waste. See "Which instance is on screen" below.
 @objc(LobsterOneSaverView)
 final class LobsterOneSaverView: ScreenSaverView {
     private static let logger = Logger(subsystem: "ai.lobsterone.screensaver", category: "lifecycle")
@@ -31,14 +31,14 @@ final class LobsterOneSaverView: ScreenSaverView {
     private static let didStop = Notification.Name("com.apple.screensaver.didstop")
     /// Apple's host appears to update the screen only when the saver produces a frame, so
     /// Core Animation alone does not make motion smooth there: the saver has to run at the
-    /// display's rate while something moves. Static designs drop to two frames a second.
+    /// display's rate while something moves, and the rain always moves.
     private static let framesPerSecond = 60
-    private static let staticFramesPerSecond = 2
     private static let reloadEverySeconds = 5
 
     private let fileURL = ScreensaverSnapshot.fileURL(home: ScreensaverSnapshot.realHome)
     private let stage = SaverStage(frame: .zero)
-    private var den: DenView { stage.den }
+    /// Whether the last layout was for System Settings' picker.
+    private var laidOutForPicker = false
     private var snapshot: ScreensaverSnapshot?
     private var fileModified: Date?
     private var ticks = 0
@@ -130,10 +130,10 @@ final class LobsterOneSaverView: ScreenSaverView {
         seconds += 1
         // The live rate is a sliding minute, so it moves every second while events are recent.
         if let last = Self.lastLiveEvent, Date().timeIntervalSince(last) < Self.liveWindow + 61 {
-            applySnapshotToDen()
+            applyRate()
         }
         if seconds % Self.reloadEverySeconds == 0 { reloadIfChanged() }
-        if Self.settingsPicker != stage.compact {
+        if Self.settingsPicker != laidOutForPicker {
             Self.logger.notice("layout: \(Self.settingsPicker ? "compact (System Settings picker)" : "full", privacy: .public)")
             relayout()
             Self.refreshLiveness()
@@ -145,13 +145,10 @@ final class LobsterOneSaverView: ScreenSaverView {
                 let wall = Date().timeIntervalSince(mark.at), used = Self.processCPU() - mark.cpu
                 Self.logger.notice("process used \(String(format: "%.2f", used), privacy: .public)s CPU in \(String(format: "%.1f", wall), privacy: .public)s showing (\(String(format: "%.1f", used / wall * 100), privacy: .public)%)")
             }
-            guard den.drawCount > 0 else { return }
-            let each = den.drawSeconds / Double(den.drawCount) * 1000
-            Self.logger.notice("den frame \(String(format: "%.2f", each), privacy: .public) ms over \(self.den.drawCount, privacy: .public) frames at \(Int(self.bounds.width), privacy: .public)x\(Int(self.bounds.height), privacy: .public)")
         }
-        // Relative times ("updated 3m ago"), staleness and the drift only change with the minute.
+        // Staleness, the drift and the season only change with the minute.
         if SaverStage.minute(of: Date()) != stage.laidOutMinute {
-            applySnapshotToDen()
+            applyRate()
             relayout()
         }
     }
@@ -171,7 +168,7 @@ final class LobsterOneSaverView: ScreenSaverView {
     private static var lastLiveEvent: Date? { liveEvents.last?.at ?? lastPrunedLiveEvent }
     private static var lastPrunedLiveEvent: Date?
     private static var liveEventsThisShowing = 0
-    /// How long after the last live event the den keeps trusting live events over the polled
+    /// How long after the last live event the rain keeps trusting live events over the polled
     /// rate. Longer than any gap between responses in a working session.
     private static let liveWindow: TimeInterval = 10 * 60
 
@@ -215,7 +212,7 @@ final class LobsterOneSaverView: ScreenSaverView {
             let kind = (note.userInfo?["kind"] as? String) ?? "answer"
             for view in instances.allObjects where view.live {
                 view.stage.liveEvent(tokens: tokens, source: source, kind: kind)
-                view.applySnapshotToDen()
+                view.applyRate()
             }
         }
         for name in [didStop, willStop, Notification.Name("com.apple.screenIsUnlocked")] {
@@ -330,7 +327,7 @@ final class LobsterOneSaverView: ScreenSaverView {
 
     /// A hidden instance only needs to notice a new snapshot; once a second is plenty.
     private func applyFrameRate() {
-        animationTimeInterval = !live ? 1 : 1 / Double(stage.movesConstantly ? Self.framesPerSecond : Self.staticFramesPerSecond)
+        animationTimeInterval = !live ? 1 : 1 / Double(Self.framesPerSecond)
     }
 
     /// How the host shows us, to diagnose motion problems on other macOS versions.
@@ -365,19 +362,17 @@ final class LobsterOneSaverView: ScreenSaverView {
             Self.logger.error("snapshot at \(self.fileURL.path, privacy: .public) could not be read")
             snapshot = nil
         }
-        let style = stage.style
-        stage.compact = Self.settingsPicker
+        let style = stage.style, snowing = stage.rain.snowing
         stage.show(snapshot: snapshot)
-        if stage.style != style {
-            applyFrameRate()
-            Self.logger.notice("design: \(self.stage.style.rawValue, privacy: .public)")
+        if stage.style != style || stage.rain.snowing != snowing {
+            Self.logger.notice("design: \(self.stage.style.rawValue, privacy: .public)\(self.stage.rain.snowing ? ", snow" : "", privacy: .public)")
         }
-        applySnapshotToDen()
+        applyRate()
     }
 
-    /// The rate is only trusted while the snapshot is fresh; an old figure would keep Garry
-    /// busy for hours after the work stopped.
-    private func applySnapshotToDen() {
+    /// The rate is only trusted while the snapshot is fresh; an old figure would keep the
+    /// rain busy for hours after the work stopped.
+    private func applyRate() {
         let now = Date()
         var rate = 0.0
         let live: Bool
@@ -411,9 +406,9 @@ final class LobsterOneSaverView: ScreenSaverView {
             && NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").contains { !$0.isTerminated }
     }
 
-    /// Lays the design out for this view's size, compact in System Settings' picker.
+    /// Lays the design out for this view's size.
     private func relayout() {
-        stage.compact = Self.settingsPicker
+        laidOutForPicker = Self.settingsPicker
         stage.frame = bounds
         stage.relayout()
     }

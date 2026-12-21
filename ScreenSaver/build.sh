@@ -24,8 +24,9 @@ SDK="$(xcrun --sdk macosx --show-sdk-path)"
 SOURCES=(
     LobsterOneSaverView.swift
     "$APP_SOURCES/ScreensaverDesigns/SaverStage.swift"
-    "$APP_SOURCES/ScreensaverDesigns/DenView.swift"
-    "$APP_SOURCES/ScreensaverDesigns/StyleViews.swift"
+    "$APP_SOURCES/ScreensaverDesigns/TokenRain.swift"
+    "$APP_SOURCES/ScreensaverDesigns/FlapBoard.swift"
+    "$APP_SOURCES/ScreensaverDesigns/Snowfall.swift"
     "$APP_SOURCES/Models/ScreensaverSnapshot.swift"
     "$APP_SOURCES/Models/SevenDayBurn.swift"
 )
@@ -37,8 +38,6 @@ PLIST="$BUNDLE/Contents/Info.plist"
 [[ -n "${SAVER_VERSION:-}" ]] && /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SAVER_VERSION" "$PLIST"
 [[ -n "${SAVER_BUILD:-}" ]] && /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SAVER_BUILD" "$PLIST"
 cp "$APP_SOURCES"/Resources/Fonts/*.ttf "$APP_SOURCES"/Resources/Fonts/*-OFL.txt "$BUNDLE/Contents/Resources/"
-# Sprites: see Sprites/README.md. Kept with the app's resources, which the app also draws from.
-cp "$APP_SOURCES"/Resources/SaverSprites/saver-*.png "$BUNDLE/Contents/Resources/"
 # The tile System Settings shows in its screensaver picker, by its conventional names.
 cp thumbnail.png thumbnail@2x.png "$BUNDLE/Contents/Resources/"
 
