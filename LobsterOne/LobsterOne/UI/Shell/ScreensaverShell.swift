@@ -23,19 +23,12 @@ enum ScreensaverStill {
     }
 }
 
-/// The Screensaver page's top half: the screensaver large and moving, as it is set now, and
-/// the two choices under it, the leaderboard and snow. Each change shows at once.
+/// The Screensaver page's top half: the screensaver large and moving, as it is set now. The
+/// choices that change it sit in `ScreensaverControlBar`, pinned under the page.
 struct ScreensaverGallery: View {
     let style: ScreensaverStyle
     let snow: ScreensaverSnow
     let installed: Bool
-    /// False when macOS is known to show another screensaver, so a preview would show that one.
-    let canPreview: Bool
-    /// The leaderboard needs an account; signed out, its switch is off and says why.
-    let signedIn: Bool
-    let setStyle: (ScreensaverStyle) -> Void
-    let setSnow: (ScreensaverSnow) -> Void
-    let preview: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -45,7 +38,6 @@ struct ScreensaverGallery: View {
         VStack(alignment: .leading, spacing: 0) {
             hero
             details.padding(.top, 14)
-            options.padding(.top, 14)
         }
     }
 
@@ -124,88 +116,97 @@ struct ScreensaverGallery: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
 
-            HStack(spacing: 10) {
-                if installed && canPreview {
-                    LanternButton(title: "Preview full screen", action: preview)
-                        .overlay(Capsule().strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
-                        .accessibilityHint("Starts the screensaver now; move the mouse to stop it")
-                }
-                // Before install the choice is only what Install will use, so it isn't "showing".
-                LanternTag(text: installed ? "SHOWING" : "CHOSEN", good: installed)
-            }
+            // Before install the choice is only what Install will use, so it isn't "showing".
+            LanternTag(text: installed ? "SHOWING" : "CHOSEN", good: installed)
         }
         .foregroundStyle(LanternPalette.text)
         .frame(minHeight: 48)
     }
+}
 
-    private var options: some View {
-        VStack(spacing: 0) {
-            option("Leaderboard",
-                   detail: signedIn
-                       ? "Today's board beside the rain, or under it on a tall screen."
-                       : "Sign in to LobsterOne to show today's board beside the rain.") {
-                Toggle("Leaderboard", isOn: Binding(
-                    get: { style.showsLeaderboard && signedIn },
-                    set: { setStyle($0 ? .leaderboard : .matrix) }))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .tint(PopoverPalette.brand)
+/// The page's choices, pinned to the bottom of the window so they never scroll away: the
+/// leaderboard, snow, and a full-screen preview. Changes show in the preview above at once.
+struct ScreensaverControlBar: View {
+    let style: ScreensaverStyle
+    let snow: ScreensaverSnow
+    /// The leaderboard needs an account; signed out, its choice is off and says why.
+    let signedIn: Bool
+    /// Installed and chosen in macOS, so a preview shows this screensaver.
+    let canPreview: Bool
+    var side: CGFloat = 24
+    let setStyle: (ScreensaverStyle) -> Void
+    let setSnow: (ScreensaverSnow) -> Void
+    let preview: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 28) {
+            choice("Leaderboard", note: signedIn ? "Lines, PRs, time" : "Sign in to show it") {
+                ChoicePills(options: [(false, "Off"), (true, "On")], selected: style.showsLeaderboard && signedIn,
+                            label: "Leaderboard") { setStyle($0 ? .leaderboard : .matrix) }
                     .disabled(!signedIn)
+                    .opacity(signedIn ? 1 : 0.5)
             }
-            Rectangle().fill(PopoverPalette.divider).frame(height: 1)
-            option("Christmas snow",
-                   detail: "Snowflakes in cold blues in place of the rain. Auto snows from 1 December to 6 January.") {
-                SnowSwitch(snow: snow, set: setSnow)
+            choice("Christmas snow", note: snow == .auto ? "Auto: 1 Dec to 6 Jan" : " ") {
+                ChoicePills(options: ScreensaverSnow.allCases.map { ($0, $0.title) }, selected: snow,
+                            label: "Christmas snow", set: setSnow)
+            }
+            Spacer(minLength: 0)
+            if canPreview {
+                LanternButton(title: "Preview full screen", primary: true, action: preview)
+                    .accessibilityHint("Starts the screensaver now; move the mouse to stop it")
             }
         }
+        .padding(.horizontal, side)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .background(LanternPalette.card)
+        .overlay(alignment: .top) { Rectangle().fill(LanternPalette.cardLine).frame(height: 1) }
+        .shadow(color: .black.opacity(0.06), radius: 10, y: -4)
         .foregroundStyle(LanternPalette.text)
-        .lanternGroup()
     }
 
-    private func option<Control: View>(_ title: String, detail: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(BrandFonts.sans(13.5, weight: .semibold))
-                Text(detail)
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
+    private func choice<Control: View>(_ title: String, note: String, @ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(BrandFonts.sans(13.5, weight: .bold))
+                .fixedSize()
             control()
+            Text(note)
+                .font(BrandFonts.sans(11.5))
+                .foregroundStyle(LanternPalette.secondary)
+                .lineLimit(1)
+                .fixedSize()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(minHeight: 56)
+        .accessibilityElement(children: .contain)
     }
 }
 
-/// "Auto | On | Off" for the snow.
-private struct SnowSwitch: View {
-    let snow: ScreensaverSnow
-    let set: (ScreensaverSnow) -> Void
+/// Large pill buttons for a short set of choices, the chosen one filled in the brand colour.
+private struct ChoicePills<Value: Hashable>: View {
+    let options: [(Value, String)]
+    let selected: Value
+    let label: String
+    let set: (Value) -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(ScreensaverSnow.allCases, id: \.self) { value in
-                let selected = value == snow
+        HStack(spacing: 3) {
+            ForEach(options, id: \.0) { value, title in
+                let chosen = value == selected
                 Button { set(value) } label: {
-                    Text(value.title)
-                        .font(BrandFonts.sans(12.5, weight: .semibold))
-                        .foregroundStyle(selected ? PopoverPalette.onBrand : PopoverPalette.secondary)
-                        .frame(width: 46, height: 24)
-                        .background(selected ? PopoverPalette.brand : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                        .contentShape(RoundedRectangle(cornerRadius: 9))
+                    Text(title)
+                        .font(BrandFonts.sans(13.5, weight: .bold))
+                        .foregroundStyle(chosen ? PopoverPalette.onBrand : LanternPalette.text)
+                        .frame(minWidth: 58)
+                        .frame(height: 32)
+                        .background(chosen ? PopoverPalette.brand : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Christmas snow: \(value.title)")
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                .buttonStyle(LanternPress(depth: 0.96))
+                .accessibilityLabel("\(label): \(title)")
+                .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
         .padding(3)
-        .lanternGroup(12)
+        .background(LanternPalette.actions, in: Capsule())
     }
 }

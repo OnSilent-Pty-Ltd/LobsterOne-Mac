@@ -271,7 +271,11 @@ struct SettingsView: View {
             ScrollView { SoundsPane() }
                 .scrollBounceBehavior(.basedOnSize)
         case .tools: scrolling { toolsTab }
-        case .screensaver: scrolling { screensaverTab }
+        case .screensaver:
+            scrolling { screensaverTab }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if screensaverAvailable { screensaverControls }
+                }
         case .account: scrolling { accountTab }
         case .aws:
             if let awsCosts {
@@ -947,18 +951,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 18) {
             if screensaverAvailable {
                 if screensaverNeedsSetup { screensaverStatus }
-                ScreensaverGallery(
-                    style: screensaverStyle,
-                    snow: screensaverSnow,
-                    installed: screensaverInstalled,
-                    canPreview: { if case .other = screensaverSystem.choice { return false }; return true }(),
-                    signedIn: account.email != nil,
-                    setStyle: { choose($0, install: false) },
-                    setSnow: { snow in
-                        screensaverSnow = snow
-                        onScreensaverSnowChanged(snow)
-                    },
-                    preview: { ScreensaverInstaller.startNow() })
+                ScreensaverGallery(style: screensaverStyle, snow: screensaverSnow, installed: screensaverInstalled)
                 if !screensaverNeedsSetup { screensaverStatus }
             } else {
                 Text("The screensaver isn't included in this build.")
@@ -975,6 +968,22 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshScreensaver()
         }
+    }
+
+    /// The leaderboard and snow choices and the preview, pinned under the page.
+    private var screensaverControls: some View {
+        ScreensaverControlBar(
+            style: screensaverStyle,
+            snow: screensaverSnow,
+            signedIn: account.email != nil,
+            canPreview: screensaverInstalled && { if case .other = screensaverSystem.choice { return false }; return true }(),
+            side: embedded ? LanternPage.side : 24,
+            setStyle: { choose($0, install: false) },
+            setSnow: { snow in
+                screensaverSnow = snow
+                onScreensaverSnowChanged(snow)
+            },
+            preview: { ScreensaverInstaller.startNow() })
     }
 
     #if DEBUG
