@@ -24,22 +24,19 @@ struct DashboardView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
-                    statsRow
-                    tallies
-                    // The week moves off the scene when the session takes it.
-                    Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-                        GridRow {
-                            if session != nil { weekTile } else { bestTile }
-                            streakTile
-                        }
-                        .frame(minHeight: Self.bottomRowHeight)
-                        if session != nil {
-                            GridRow { bestTile.gridCellColumns(2) }
-                        }
+                    todayPanel
+                    if session != nil, let days = service.burn?.days, !days.isEmpty {
+                        weekHeader(days).padding(.top, 14)
+                        DashboardWeekBars(days: days)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 16)
+                            .padding(.bottom, 12)
+                            .lanternGroup()
                     }
-                    .fixedSize(horizontal: false, vertical: true)
+                    LanternSectionHeader(title: "Records").padding(.top, 14)
+                    recordsCard
                 }
                 .padding(.horizontal, 32)
                 .padding(.top, 18)
@@ -66,18 +63,25 @@ struct DashboardView: View {
         } actions: {
             EmptyView()
         } extra: {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(([session.plan.isEmpty ? nil : session.plan, session.rateText].compactMap { $0 }).joined(separator: " \u{00B7} "))
                     .font(BrandFonts.sans(14))
                     .foregroundStyle(LanternPalette.secondary)
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     if let streak = boards?.personal?.currentStreak, streak > 0 {
-                        DashboardChip(text: "Day \(streak)", flame: true)
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(PopoverPalette.brand)
+                            .accessibilityHidden(true)
+                        Text("\(streak) days in a row")
                     }
                     if let week = session.weekPercent {
-                        DashboardChip(text: "Week \(Int(week.rounded()))% used")
+                        if boards?.personal?.currentStreak ?? 0 > 0 { Text("\u{00B7}") }
+                        Text("week \(Int(week.rounded()))% used")
                     }
                 }
+                .font(BrandFonts.sans(14))
+                .foregroundStyle(LanternPalette.secondary)
             }
         }
     }
@@ -85,72 +89,108 @@ struct DashboardView: View {
     // MARK: Today against the week
 
     /// Tokens and cost say how today compares with the days before it; lines and PRs, the best day.
-    private var statsRow: some View {
+    private var todayPanel: some View {
         let today = service.today
         let days = service.burn?.days ?? []
-        let tokens = days.map { Double($0.tokens) }
-        let cost = days.map(\.costUsd)
         let personal = boards?.personal
-        return HStack(spacing: 10) {
-            DashboardStat(label: "Tokens", value: today.map { DashboardWords.tokens($0.tokens) } ?? "\u{2013}",
-                          change: DashboardCompare.change(tokens), trend: tokens)
-            DashboardStat(label: "Cost", value: today.map { DashboardWords.cost($0.costUsd) } ?? "\u{2013}",
-                          change: DashboardCompare.change(cost), trend: cost)
-            DashboardStat(label: "Lines", value: today.map { DashboardWords.count(Double($0.linesNet)) } ?? "\u{2013}",
-                          note: personal.map { "best \(DashboardWords.count($0.bestLines))" })
-            DashboardStat(label: today?.prs == 1 ? "PR merged" : "PRs merged", value: today.map { DashboardWords.count(Double($0.prs)) } ?? "\u{2013}",
-                          note: personal.map { "best \(DashboardWords.count($0.bestPRs))" })
+        let waiting = today == nil && service.awaitingFirstPoll
+        func value(_ make: (DashboardToday) -> String) -> String? { today.map(make) ?? (waiting ? nil : "\u{2013}") }
+        return DashboardTodayPanel(
+            columns: [
+                .init(label: "Tokens", value: value { DashboardWords.tokens($0.tokens) },
+                      change: DashboardCompare.change(days.map { Double($0.tokens) })),
+                .init(label: "Cost", value: value { DashboardWords.cost($0.costUsd) },
+                      change: DashboardCompare.change(days.map(\.costUsd))),
+                .init(label: "Lines", value: value { DashboardWords.count(Double($0.linesNet)) },
+                      note: personal.map { "best \(DashboardWords.count($0.bestLines))" }),
+                .init(label: today?.prs == 1 ? "PR merged" : "PRs merged", value: value { DashboardWords.count(Double($0.prs)) },
+                      note: personal.map { "best \(DashboardWords.count($0.bestPRs))" }),
+            ],
+            tallies: today.map { [(DashboardWords.shortDuration($0.activeSeconds), "active"),
+                                  ("\($0.sessions)", $0.sessions == 1 ? "session" : "sessions"),
+                                  ("\($0.commits)", $0.commits == 1 ? "commit" : "commits")] } ?? [],
+            rate: today.flatMap { DashboardWords.costPerThousand($0) })
+    }
+
+    private func weekHeader(_ days: [SevenDayBurn.Day]) -> some View {
+        let total = days.reduce(0) { $0 + $1.tokens }
+        return HStack(alignment: .firstTextBaseline) {
+            LanternSectionHeader(title: "This week")
+            Spacer()
+            Text("\(SevenDayBurn.formatTokens(total)) tokens \u{00B7} \(SevenDayBurn.formatTokens(total / max(days.count, 1))) a day")
+                .font(BrandFonts.sans(13))
+                .foregroundStyle(LanternPalette.secondary)
         }
+    }
+
+    // MARK: Records
+
+    /// The streak and the best days in one card, side by side.
+    private var recordsCard: some View {
+        HStack(alignment: .top, spacing: 0) {
+            streakColumn
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Rectangle().fill(LanternPalette.cardLine).frame(width: 1)
+            bestColumn
+                .padding(.leading, 18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(18)
         .fixedSize(horizontal: false, vertical: true)
+        .lanternGroup()
     }
 
-    /// The rest of today in one line.
     @ViewBuilder
-    private var tallies: some View {
-        if let today = service.today {
-            HStack(spacing: 14) {
-                Text("\(Text(DashboardWords.shortDuration(today.activeSeconds)).font(BrandFonts.sans(13, weight: .bold)).foregroundColor(LanternPalette.text)) active")
-                    .font(BrandFonts.sans(13))
+    private var streakColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(boards?.personal.map { $0.longestStreak > 0 ? "Streak \u{00B7} record \($0.longestStreak)" : "Streak" } ?? "Streak")
+                .font(BrandFonts.sans(12.5, weight: .medium))
+                .foregroundStyle(LanternPalette.secondary)
+            if case .ready = service.state, let personal = boards?.personal {
+                Text("\(Text("\(personal.currentStreak)").font(BrandFonts.sans(30, weight: .heavy)).tracking(-0.6)) \(personal.currentStreak == 1 ? "day" : "days")")
+                    .font(BrandFonts.sans(15, weight: .bold))
+                    .lineLimit(1)
+                DashboardStreakBar(current: personal.currentStreak, longest: personal.longestStreak)
+                    .padding(.trailing, 18)
+                Text(DashboardWords.streakNote(current: personal.currentStreak, longest: personal.longestStreak))
+                    .font(BrandFonts.sans(12.5))
                     .foregroundStyle(LanternPalette.secondary)
-                tally(today.sessions, "session", "sessions")
-                tally(today.commits, "commit", "commits")
-                Spacer(minLength: 0)
-                if let rate = DashboardWords.costPerThousand(today) {
-                    Text(rate)
-                        .font(BrandFonts.sans(13))
-                        .foregroundStyle(LanternPalette.secondary)
-                }
-            }
-            .lineLimit(1)
-            .padding(.horizontal, 2)
-        } else if service.awaitingFirstPoll {
-            LanternLoader(label: "Waiting for today\u{2019}s check-in")
-        }
-    }
-
-    /// The week's tokens, off the scene and into a tile when the session takes the horizon.
-    private var weekTile: some View {
-        DashboardTile(title: "This week", note: service.burn.map { "\($0.formattedTotalTokens) tokens" }, path: "/dashboard",
-                      summary: service.burn.map { "\($0.formattedTotalTokens) tokens this week" }) {
-            if service.burn?.days.isEmpty == false {
-                DashboardWeekArt(burn: service.burn, showsTotal: false)
-                    .padding(.bottom, 20)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
-                quiet("Your week shows after the next check-in.")
+                boardsQuiet("Your streak is on the web.")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var bestColumn: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Against your best day")
+                .font(BrandFonts.sans(12.5, weight: .medium))
+                .foregroundStyle(LanternPalette.secondary)
+            switch service.state {
+            case .ready:
+                if bests.isEmpty {
+                    quiet("Your best day shows here once you\u{2019}ve had one.")
+                } else {
+                    ForEach(bests, id: \.label) { best in
+                        DashboardBestRow(label: best.label,
+                                         today: DashboardRaceBoard.value(best.metric, best.today),
+                                         best: DashboardRaceBoard.value(best.metric, best.best),
+                                         share: DashboardWords.shareOfBest(best.today, best: best.best) ?? 0,
+                                         beaten: best.today > best.best)
+                    }
+                }
+            default:
+                boardsQuiet("Your best days are on the web.")
             }
         }
     }
 
-    static let bottomRowHeight: CGFloat = 132
 
     private var boards: DashboardBoards? {
         if case .ready(let boards) = service.state { boards } else { nil }
-    }
-
-    /// What VoiceOver hears for a board tile while the boards are being read.
-    private var boardsLoading: String? {
-        if case .loading = service.state { "loading" } else { nil }
     }
 
     static func open(_ path: String) {
@@ -166,41 +206,6 @@ struct DashboardView: View {
             .foregroundStyle(LanternPalette.secondary)
     }
 
-    // MARK: Streak
-
-    private var streakTile: some View {
-        let personal = boards?.personal
-        return DashboardTile(title: "Streak", note: personal.flatMap { $0.longestStreak > 0 ? "record \($0.longestStreak)" : nil },
-                             path: "/achievements", summary: streakSummary ?? boardsLoading) {
-            switch service.state {
-            case .ready:
-                if let personal {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("\(Text("\(personal.currentStreak)").font(BrandFonts.sans(30, weight: .heavy)).tracking(-0.6)) \(personal.currentStreak == 1 ? "day" : "days")")
-                            .font(BrandFonts.sans(15, weight: .bold))
-                            .lineLimit(1)
-                        DashboardStreakBar(current: personal.currentStreak, longest: personal.longestStreak)
-                        Text(DashboardWords.streakNote(current: personal.currentStreak, longest: personal.longestStreak))
-                            .font(BrandFonts.sans(12.5))
-                            .foregroundStyle(LanternPalette.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                } else {
-                    quiet("Your streak could not be read just now.")
-                }
-            default:
-                boardsQuiet("Your streak is on the web.")
-            }
-        }
-    }
-
-    private var streakSummary: String? {
-        guard let personal = boards?.personal else { return nil }
-        return "\(DashboardWords.plural(personal.currentStreak, "day", "days")), record \(personal.longestStreak). "
-            + DashboardWords.streakNote(current: personal.currentStreak, longest: personal.longestStreak)
-    }
-
     // MARK: Against your best day
 
     private var bests: [(label: String, today: Double, best: Double, metric: String)] {
@@ -210,35 +215,6 @@ struct DashboardView: View {
                 ("PRs", Double(today?.prs ?? 0), personal.bestPRs, "prs"),
                 ("Active time", today?.activeSeconds ?? 0, personal.bestActiveSeconds, "active_seconds")]
             .filter { $0.2 > 0 }
-    }
-
-    private var bestTile: some View {
-        DashboardTile(title: "Against your best day", path: "/achievements", summary: bestSummary ?? boardsLoading) {
-            switch service.state {
-            case .ready:
-                if bests.isEmpty {
-                    quiet("Your best day shows here once you\u{2019}ve had one.")
-                } else {
-                    VStack(spacing: 9) {
-                        ForEach(bests, id: \.label) { best in
-                            DashboardBestRow(label: best.label,
-                                             today: DashboardRaceBoard.value(best.metric, best.today),
-                                             best: DashboardRaceBoard.value(best.metric, best.best),
-                                             share: DashboardWords.shareOfBest(best.today, best: best.best) ?? 0,
-                                             beaten: best.today > best.best)
-                        }
-                    }
-                }
-            default:
-                boardsQuiet("Your best days are on the web.")
-            }
-        }
-    }
-
-    private var bestSummary: String? {
-        guard !bests.isEmpty else { return nil }
-        return bests.map { "\($0.label) \(DashboardRaceBoard.value($0.metric, $0.today)) of \(DashboardRaceBoard.value($0.metric, $0.best))" }
-            .joined(separator: ", ")
     }
 
     // MARK: Quiet states

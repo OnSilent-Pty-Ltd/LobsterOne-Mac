@@ -95,118 +95,166 @@ struct DashboardSessionRing: View {
     }
 }
 
-/// A chip on the scene: the streak, the weekly cap.
-struct DashboardChip: View {
-    let text: String
-    var flame = false
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if flame {
-                Image(systemName: "flame.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(PopoverPalette.brand)
-                    .accessibilityHidden(true)
-            }
-            Text(text)
-                .font(BrandFonts.sans(12.5, weight: .semibold))
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .background(LanternPalette.card, in: Capsule())
-        .overlay(Capsule().strokeBorder(LanternPalette.cardLine))
+/// Today's figures in one card: four columns split by hairlines, each with its figure, its name
+/// and one line of context in the same place; the rest of the day along the foot.
+struct DashboardTodayPanel: View {
+    struct Column: Identifiable {
+        var id: String { label }
+        let label: String
+        let value: String?
+        /// How today compares with the week, as a share (0.05 is 5% up); shown in place of `note`.
+        var change: Double?
+        var note: String?
     }
-}
 
-/// One of today's figures: its name, how it compares with the week, the figure, and its last
-/// seven days as a line.
-struct DashboardStat: View {
-    let label: String
-    let value: String
-    var change: Double?
-    var note: String?
-    var trend: [Double] = []
+    let columns: [Column]
+    /// "3h 7m active", "6 sessions", ...; empty leaves the foot out.
+    let tallies: [(figure: String, word: String)]
+    var rate: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(label)
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(LanternPalette.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let change {
-                    HStack(spacing: 3) {
-                        if abs(change) >= 0.005 {
-                            Image(systemName: change > 0 ? "arrow.up" : "arrow.down")
-                                .font(.system(size: 9, weight: .bold))
-                        }
-                        Text(DashboardCompare.chip(change))
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
+                    if index > 0 {
+                        Rectangle().fill(LanternPalette.cardLine).frame(width: 1).padding(.vertical, 2)
                     }
-                    .font(BrandFonts.sans(11.5, weight: .bold))
-                    .padding(.horizontal, 6)
-                    .frame(height: 18)
-                    .background(LanternPalette.actions, in: Capsule())
-                    .help("Today against your average over the days before it this week")
+                    cell(column)
+                        .padding(.leading, index > 0 ? 16 : 0)
+                        .padding(.trailing, 8)
                 }
             }
-            DashboardFigure(value: value, label: "")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Group {
-                if trend.count >= 2 {
-                    DashboardSparkline(values: trend)
-                } else if let note {
-                    Text(note)
-                        .font(BrandFonts.sans(11.5))
-                        .foregroundStyle(LanternPalette.secondary)
-                        .lineLimit(1)
-                } else {
-                    Color.clear
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+            .fixedSize(horizontal: false, vertical: true)
+
+            if !tallies.isEmpty || rate != nil {
+                Rectangle().fill(LanternPalette.cardLine).frame(height: 1)
+                HStack(spacing: 16) {
+                    ForEach(tallies, id: \.word) { tally in
+                        Text("\(Text(tally.figure).font(BrandFonts.sans(13, weight: .bold)).foregroundColor(LanternPalette.text)) \(tally.word)")
+                    }
+                    Spacer(minLength: 0)
+                    if let rate { Text(rate) }
                 }
+                .font(BrandFonts.sans(13))
+                .foregroundStyle(LanternPalette.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
             }
-            .frame(height: 22)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .lanternGroup()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
     }
 
-    private var accessibilityText: String {
-        var text = "\(label), \(value)"
-        if let change, abs(change) >= 0.005 {
-            text += ", \(DashboardCompare.chip(change)) \(change > 0 ? "up" : "down") on your week"
+    private func cell(_ column: Column) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(column.label)
+                .font(BrandFonts.sans(12.5, weight: .medium))
+                .foregroundStyle(LanternPalette.secondary)
+                .lineLimit(1)
+            if let value = column.value {
+                DashboardFigure(value: value, label: "").fixedSize(horizontal: false, vertical: true)
+                    .frame(height: 30, alignment: .topLeading)
+            } else {
+                LanternSkeleton(width: 58, height: 22).padding(.vertical, 4)
+            }
+            context(column)
         }
-        if let note { text += ", \(note)" }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken(column))
+    }
+
+    @ViewBuilder
+    private func context(_ column: Column) -> some View {
+        if let change = column.change {
+            HStack(spacing: 4) {
+                if abs(change) >= 0.005 {
+                    Image(systemName: change > 0 ? "arrow.up.right" : "arrow.down.right")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                Text(abs(change) >= 0.005 ? "\(DashboardCompare.chip(change)) on your week" : "as usual")
+            }
+            .font(BrandFonts.sans(12, weight: .semibold))
+            .foregroundStyle(LanternPalette.text)
+            .lineLimit(1)
+            .help("Today against your average over the days before it this week")
+        } else {
+            Text(column.note ?? " ")
+                .font(BrandFonts.sans(12))
+                .foregroundStyle(LanternPalette.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func spoken(_ column: Column) -> String {
+        var text = "\(column.label), \(column.value ?? "loading")"
+        if let change = column.change, abs(change) >= 0.005 {
+            text += ", \(DashboardCompare.chip(change)) \(change > 0 ? "up" : "down") on your week"
+        } else if let note = column.note {
+            text += ", \(note)"
+        }
         return text
     }
 }
 
-/// Seven days as a line, today's end marked.
-struct DashboardSparkline: View {
-    let values: [Double]
+/// The week's tokens across the card's whole width: a bar a day, today in the brand colour, the
+/// daily average as a dashed line, each day named underneath, the figure over today and the peak.
+struct DashboardWeekBars: View {
+    let days: [SevenDayBurn.Day]
+    static let height: CGFloat = 132
 
     var body: some View {
-        GeometryReader { geo in
-            let top = values.max() ?? 0
-            let points = values.enumerated().map { i, v in
-                CGPoint(x: geo.size.width * CGFloat(i) / CGFloat(max(values.count - 1, 1)),
-                        y: geo.size.height - 3 - (top > 0 ? CGFloat(v / top) * (geo.size.height - 6) : 0))
-            }
-            ZStack(alignment: .topLeading) {
-                Path { path in
-                    guard let first = points.first else { return }
-                    path.move(to: first)
-                    points.dropFirst().forEach { path.addLine(to: $0) }
+        let values = days.map(\.tokens)
+        let fractions = DashboardWeek.fractions(values)
+        let todayIndex = days.lastIndex { $0.isToday() } ?? days.count - 1
+        let peak = values.max() ?? 0
+        let peakIndex = peak > 0 ? values.lastIndex(of: peak) : nil
+        let chart = Self.height - 34
+        VStack(spacing: 6) {
+            ZStack(alignment: .bottom) {
+                HStack(alignment: .bottom, spacing: 10) {
+                    ForEach(days.indices, id: \.self) { i in
+                        VStack(spacing: 4) {
+                            Text(i == todayIndex || i == peakIndex ? SevenDayBurn.formatTokens(days[i].tokens) : " ")
+                                .font(BrandFonts.mono(10.5, weight: i == todayIndex ? .bold : .regular))
+                                .foregroundStyle(i == todayIndex ? PopoverPalette.brandText : LanternPalette.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(i == todayIndex ? PopoverPalette.brand : LanternPalette.actions)
+                                .frame(height: max(4, chart * fractions[i]))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .bottom)
+                        .help("\(days[i].longLabel): \(SevenDayBurn.formatTokens(days[i].tokens)) tokens")
+                    }
                 }
-                .stroke(PopoverPalette.brand, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                if let last = points.last {
-                    Circle().fill(PopoverPalette.brand).frame(width: 6, height: 6)
-                        .position(last)
+                if let average = DashboardWeek.averageFraction(values) {
+                    Line()
+                        .stroke(LanternPalette.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                        .frame(height: 1)
+                        .padding(.bottom, chart * average)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(height: chart + 18, alignment: .bottom)
+            HStack(spacing: 10) {
+                ForEach(days.indices, id: \.self) { i in
+                    Text(days[i].weekdayInitial)
+                        .font(BrandFonts.mono(10.5, weight: i == todayIndex ? .bold : .regular))
+                        .foregroundStyle(i == todayIndex ? PopoverPalette.brandText : LanternPalette.secondary)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(days.map { "\($0.longLabel) \(SevenDayBurn.formatTokens($0.tokens))" }.joined(separator: ", "))
+    }
+
+    private struct Line: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path { $0.move(to: CGPoint(x: rect.minX, y: rect.midY)); $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) }
+        }
     }
 }

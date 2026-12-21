@@ -66,15 +66,17 @@ final class DashboardShotsTests: XCTestCase {
         }
         shot("07-dashboard-session", DashboardView(service: session), folder, dark: false)
         shot("08-dashboard-session-dark", DashboardView(service: session), folder, dark: true)
+        shot("09-dashboard-session-whole", DashboardView(service: session), folder, dark: false, tall: true)
         shot("03-leaderboard-prs", LeaderboardView(service: prs), folder, dark: false)
         shot("04-dashboard-waiting", DashboardView(service: DashboardService(today: nil, burn: nil, state: .loading, awaitingFirstPoll: true)), folder, dark: false)
         shot("05-leaderboard-alone", LeaderboardView(service: DashboardService(today: Self.today, burn: Self.burn, state: .ready(alone))), folder, dark: false)
         shot("06-leaderboard-signed-out", LeaderboardView(service: DashboardService(today: nil, burn: nil, state: .signedOut)), folder, dark: false)
     }
 
-    private func shot<V: View>(_ name: String, _ view: V, _ folder: String, dark: Bool) {
-        let size = CGSize(width: AppWindow.size.width - AppShellView.sidebarWidth - 1, height: AppWindow.size.height)
-        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(PopoverPalette.background))
+    /// `tall` draws the whole of a page that scrolls, to check what sits below the window's fold.
+    private func shot<V: View>(_ name: String, _ view: V, _ folder: String, dark: Bool, tall: Bool = false) {
+        let size = CGSize(width: AppWindow.size.width - AppShellView.sidebarWidth - 1, height: tall ? 1150 : AppWindow.size.height)
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(LanternPalette.canvas))
         let window = NSWindow(contentRect: CGRect(x: -20000, y: -20000, width: size.width, height: size.height),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
