@@ -8,10 +8,17 @@ struct VibeFolderState: Codable {
     var messagesParsedBytes: Int64 = 0
     var lastPromptTokens: Int = 0
     var lastCompletionTokens: Int = 0
+    /// Optional so caches written before it still decode.
+    var lastCachedTokens: Int?
     var lastCost: Double = 0
     var sessionId: String?
     var model: String?
     var emittedSession: Bool = false
+    /// Vibe 3.x: the store generation whose history was last read, and the
+    /// `turn_id/call_id` keys of edit calls already counted. Optional so caches
+    /// written before these fields still decode.
+    var unifiedGeneration: String?
+    var countedEditCalls: [String]?
 }
 
 /// Persisted scanner cache, keyed by session-folder path.
@@ -26,8 +33,8 @@ struct VibeParseResult {
 }
 
 /// Scans Vibe's session log folders (`~/.vibe/logs/session/unified/*/` for Vibe 3.x, `session_*/` before),
-/// computes per-folder cumulative deltas from `meta.json` (+ LoC from `messages.jsonl`, which only
-/// pre-3.0 sessions have), and forwards them to
+/// computes per-folder cumulative deltas from `meta.json` (+ LoC from `messages.jsonl` before 3.0,
+/// or from the Unified store's checkpoint history in 3.x), and forwards them to
 /// the ingest endpoint as OTLP/JSON DELTA metrics. Mirrors `CodexSessionScanner`.
 @MainActor
 final class MistralVibeSessionScanner: ObservableObject {
@@ -206,9 +213,12 @@ final class MistralVibeSessionScanner: ObservableObject {
         let metaMtime = Int64(((metaAttrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) * 1000)
         let messagesSize = Int64((try? fm.attributesOfItem(atPath: messagesURL.path))?[.size] as? Int64 ?? 0)
 
+        let generation = VibeUnifiedHistoryParser.currentGeneration(folder: url)
+
         let metaUnchanged = metaMtime == state.metaMtimeMs && state.metaMtimeMs != 0
         let noNewMessages = messagesSize <= state.messagesParsedBytes
-        if metaUnchanged && noNewMessages { return VibeParseResult() }
+        let generationUnchanged = generation == nil || generation == state.unifiedGeneration
+        if metaUnchanged && noNewMessages && generationUnchanged { return VibeParseResult() }
 
         guard let metaData = try? Data(contentsOf: metaURL),
               let stats = VibeMetaParser.parse(metaData) else {
@@ -216,7 +226,12 @@ final class MistralVibeSessionScanner: ObservableObject {
         }
 
         let isNewSession = !state.emittedSession
-        let inputDelta = max(0, stats.promptTokens - state.lastPromptTokens)
+        // A session already reported before cached tokens were tracked starts from its
+        // current cache count, so its earlier cache reads are not sent all at once.
+        let lastCached = state.lastCachedTokens ?? (state.emittedSession ? stats.cachedTokens : 0)
+        let cachedDelta = max(0, stats.cachedTokens - lastCached)
+        // Vibe's input count includes cache reads; send them apart, like Codex.
+        let inputDelta = max(0, stats.promptTokens - state.lastPromptTokens - cachedDelta)
         let outputDelta = max(0, stats.completionTokens - state.lastCompletionTokens)
         let costDelta = max(0, stats.cost - state.lastCost)
 
@@ -236,15 +251,28 @@ final class MistralVibeSessionScanner: ObservableObject {
             }
         }
 
+        if let generation, generation != state.unifiedGeneration {
+            var counted = state.countedEditCalls ?? []
+            if let history = VibeUnifiedHistoryParser.read(
+                folder: url, generation: generation, alreadyCounted: Set(counted)) {
+                added += history.added
+                removed += history.removed
+                counted.append(contentsOf: history.newlyCounted)
+                state.countedEditCalls = counted
+                state.unifiedGeneration = generation
+            }
+        }
+
         state.metaMtimeMs = metaMtime
         state.lastPromptTokens = stats.promptTokens
         state.lastCompletionTokens = stats.completionTokens
+        state.lastCachedTokens = stats.cachedTokens
         state.lastCost = stats.cost
         state.sessionId = stats.sessionId
         state.model = stats.model
         state.emittedSession = true
 
-        let hasMetric = inputDelta != 0 || outputDelta != 0 || costDelta != 0
+        let hasMetric = inputDelta != 0 || outputDelta != 0 || cachedDelta != 0 || costDelta != 0
             || added != 0 || removed != 0 || isNewSession
         guard hasMetric else { return VibeParseResult() }
 
@@ -257,7 +285,8 @@ final class MistralVibeSessionScanner: ObservableObject {
             cost: costDelta,
             locAdded: added,
             locRemoved: removed,
-            isNewSession: isNewSession)
+            isNewSession: isNewSession,
+            cacheReadTokens: cachedDelta)
 
         return VibeParseResult(deltas: [delta])
     }
