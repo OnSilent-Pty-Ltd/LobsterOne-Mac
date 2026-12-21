@@ -80,9 +80,16 @@ struct DashboardSessionRing: View {
                 .stroke(fraction >= 0.85 ? PopoverPalette.critical : PopoverPalette.brand,
                         style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Text(session.percentText)
-                .font(BrandFonts.sans(size * 0.24, weight: .heavy))
-                .tracking(-0.5)
+            VStack(spacing: 0) {
+                Text(session.percentText)
+                    .font(BrandFonts.sans(size * 0.23, weight: .heavy))
+                    .tracking(-0.8)
+                if size >= 110 {
+                    Text("of this session")
+                        .font(BrandFonts.sans(11.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                }
+            }
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
@@ -90,51 +97,76 @@ struct DashboardSessionRing: View {
     }
 }
 
-/// The Dashboard's head: a short band of the scene's cream on its ink horizon, with the session
-/// ring, the headline on one line and one line of context. Leaves the window to the figures.
+/// The Dashboard's head: a band of the scene's cream on its ink horizon. The session ring on the
+/// left; beside it what it is, the pace and the reset over two lines, the rate, and chips for the
+/// streak and the week's cap. Shorter than a feature's scene, so the figures start high.
 struct DashboardHeader: View {
     var session: DashboardSession?
+    /// "SESSION · MAX 5X", "TODAY".
+    let overline: String
     let top: String
     let accent: String
-    /// "Max 5x", "10K tokens a minute", "29 days in a row"...: joined with dots under the headline.
-    let facts: [String]
-    var streak: Bool = false
+    var detail: String?
+    var streak: Int = 0
+    var weekPercent: Double?
 
     var body: some View {
-        HStack(alignment: .center, spacing: 18) {
-            if let session { DashboardSessionRing(session: session) }
+        HStack(alignment: .center, spacing: 26) {
+            if let session { DashboardSessionRing(session: session, size: 132) }
             VStack(alignment: .leading, spacing: 6) {
-                (Text(top + " ") + Text(accent).foregroundColor(PopoverPalette.brand))
+                Text(overline)
+                    .font(BrandFonts.mono(11, weight: .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(PopoverPalette.brandText)
+                (Text(top + "\n") + Text(accent).foregroundColor(PopoverPalette.brand))
                     .font(BrandFonts.sans(30, weight: .heavy))
                     .tracking(-0.9)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .lineSpacing(-2)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 5) {
-                    if streak {
-                        Image(systemName: "flame.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(PopoverPalette.brand)
-                            .accessibilityHidden(true)
-                    }
-                    Text(facts.joined(separator: "  \u{00B7}  "))
+                if let detail {
+                    Text(detail)
+                        .font(BrandFonts.sans(13.5))
+                        .foregroundStyle(LanternPalette.secondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                 }
-                .font(BrandFonts.sans(13.5))
-                .foregroundStyle(LanternPalette.secondary)
+                if streak > 0 || weekPercent != nil {
+                    HStack(spacing: 6) {
+                        if streak > 0 { chip("Day \(streak)", flame: true) }
+                        if let weekPercent { chip("Week \(Int(weekPercent.rounded()))% used") }
+                    }
+                    .padding(.top, 2)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 32)
-        .padding(.top, 48)
-        .padding(.bottom, 20)
+        .padding(.top, 44)
+        .padding(.bottom, 22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LanternPalette.ground)
         .overlay(alignment: .bottom) {
             Rectangle().fill(LanternPalette.ink).frame(height: 1.5).accessibilityHidden(true)
         }
         .foregroundStyle(LanternPalette.text)
+    }
+
+    private func chip(_ text: String, flame: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            if flame {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(PopoverPalette.brand)
+                    .accessibilityHidden(true)
+            }
+            Text(text).font(BrandFonts.sans(12.5, weight: .semibold))
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(LanternPalette.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(LanternPalette.cardLine))
     }
 }
 
@@ -247,6 +279,8 @@ struct DashboardTodayPanel: View {
 struct DashboardWeekBars: View {
     let days: [SevenDayBurn.Day]
     static let height: CGFloat = 132
+    /// The other days: quiet on the light card, and light enough to see on the dark one.
+    static let bar = Color(nsColor: PopoverPalette.dynamic(light: 0xE8E0D6, dark: 0x4A4039))
 
     var body: some View {
         let values = days.map(\.tokens)
@@ -266,7 +300,7 @@ struct DashboardWeekBars: View {
                                 .lineLimit(1)
                                 .fixedSize()
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(i == todayIndex ? PopoverPalette.brand : LanternPalette.actions)
+                                .fill(i == todayIndex ? PopoverPalette.brand : Self.bar)
                                 .frame(height: max(4, chart * fractions[i]))
                         }
                         .frame(maxWidth: .infinity, alignment: .bottom)

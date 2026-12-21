@@ -49,19 +49,17 @@ struct DashboardView: View {
     /// one, today's lines and streak take the headline, as the scene used to.
     private func header(_ session: DashboardSession?) -> some View {
         let streak = boards?.personal?.currentStreak ?? 0
-        var facts: [String] = []
-        if streak > 0 { facts.append("\(streak) \(streak == 1 ? "day" : "days") in a row") }
         if let session {
-            if let week = session.weekPercent { facts.append("week \(Int(week.rounded()))% used") }
-            if let rate = session.rateText { facts.append(rate) }
-            if !session.plan.isEmpty { facts.append(session.plan) }
             let words = session.headline()
-            return DashboardHeader(session: session, top: words.top, accent: words.accent, facts: facts, streak: streak > 0)
+            return DashboardHeader(session: session,
+                                   overline: (["SESSION", session.plan.isEmpty ? nil : session.plan.uppercased()].compactMap { $0 }).joined(separator: " \u{00B7} "),
+                                   top: words.top, accent: words.accent, detail: session.rateText,
+                                   streak: streak, weekPercent: session.weekPercent)
         }
         // Offline, the headline already names the streak; the line under it gives the week.
         let words = DashboardWords.day(service.today, personal: boards?.personal, state: service.state)
-        facts = service.burn.flatMap { $0.days.isEmpty ? nil : ["\($0.formattedTotalTokens) tokens this week"] } ?? []
-        return DashboardHeader(top: words.top, accent: words.accent, facts: facts)
+        return DashboardHeader(overline: "TODAY", top: words.top, accent: words.accent,
+                               detail: service.burn.flatMap { $0.days.isEmpty ? nil : "\($0.formattedTotalTokens) tokens this week" })
     }
 
     // MARK: Today against the week
