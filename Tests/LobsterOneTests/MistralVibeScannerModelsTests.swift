@@ -128,3 +128,22 @@ import Testing
     let points = (tokenMetric["sum"] as! [String: Any])["dataPoints"] as! [[String: Any]]
     #expect((points[0]["timeUnixNano"] as? String) == "0")
 }
+
+@Test func otelPayloadSendsVibeCacheReadsAsTheirOwnType() {
+    let delta = VibeMetricDelta(
+        sessionId: "s", model: "glm", timestamp: "2026-12-21T03:31:44Z",
+        inputTokens: 600, outputTokens: 150, cost: 0, locAdded: 0, locRemoved: 0, isNewSession: false,
+        cacheReadTokens: 2400)
+    let payload = VibeOTelPayloadBuilder.buildMetricsPayload(deltas: [delta])
+    let metrics = (((payload["resourceMetrics"] as? [[String: Any]])?.first?["scopeMetrics"] as? [[String: Any]])?
+        .first?["metrics"] as? [[String: Any]]) ?? []
+    let tokens = metrics.first { $0["name"] as? String == "mistral_vibe.token.usage" }
+    let points = ((tokens?["sum"] as? [String: Any])?["dataPoints"] as? [[String: Any]]) ?? []
+    let byType = Dictionary(uniqueKeysWithValues: points.compactMap { p -> (String, String)? in
+        let attrs = p["attributes"] as? [[String: Any]] ?? []
+        guard let type = (attrs.first { $0["key"] as? String == "type" }?["value"] as? [String: Any])?["stringValue"] as? String
+        else { return nil }
+        return (type, "\(p["asInt"] ?? "")")
+    })
+    #expect(byType == ["input": "600", "cacheRead": "2400", "output": "150"])
+}
