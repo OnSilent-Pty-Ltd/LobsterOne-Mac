@@ -13,21 +13,12 @@ struct DashboardView: View {
         let session = DashboardSession.from(service.quota)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if let session {
-                    sessionScene(session)
-                } else {
-                    let words = DashboardWords.day(service.today, personal: boards?.personal, state: service.state)
-                    LanternScene(top: words.top, accent: words.accent) {
-                        DashboardWeekArt(burn: service.burn)
-                    } actions: {
-                        EmptyView()
-                    }
-                }
+                header(session)
 
                 VStack(alignment: .leading, spacing: 10) {
                     LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
                     todayPanel
-                    if session != nil, let days = service.burn?.days, !days.isEmpty {
+                    if let days = service.burn?.days, !days.isEmpty {
                         weekHeader(days).padding(.top, 14)
                         DashboardWeekBars(days: days)
                             .padding(.horizontal, 18)
@@ -52,38 +43,25 @@ struct DashboardView: View {
         .task { await service.refresh() }
     }
 
-    // MARK: The session
+    // MARK: The head
 
-    /// The live session leads: its pace in the headline, the ring on the horizon, the rate, the
-    /// streak and the week's cap under the headline.
-    private func sessionScene(_ session: DashboardSession) -> some View {
-        let words = session.headline()
-        return LanternScene(top: words.top, accent: words.accent) {
-            DashboardSessionRing(session: session)
-        } actions: {
-            EmptyView()
-        } extra: {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(([session.plan.isEmpty ? nil : session.plan, session.rateText].compactMap { $0 }).joined(separator: " \u{00B7} "))
-                    .font(BrandFonts.sans(14))
-                    .foregroundStyle(LanternPalette.secondary)
-                HStack(spacing: 5) {
-                    if let streak = boards?.personal?.currentStreak, streak > 0 {
-                        Image(systemName: "flame.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(PopoverPalette.brand)
-                            .accessibilityHidden(true)
-                        Text("\(streak) days in a row")
-                    }
-                    if let week = session.weekPercent {
-                        if boards?.personal?.currentStreak ?? 0 > 0 { Text("\u{00B7}") }
-                        Text("week \(Int(week.rounded()))% used")
-                    }
-                }
-                .font(BrandFonts.sans(14))
-                .foregroundStyle(LanternPalette.secondary)
-            }
+    /// The live session leads: its pace and reset in the headline, the ring beside it. Without
+    /// one, today's lines and streak take the headline, as the scene used to.
+    private func header(_ session: DashboardSession?) -> some View {
+        let streak = boards?.personal?.currentStreak ?? 0
+        var facts: [String] = []
+        if streak > 0 { facts.append("\(streak) \(streak == 1 ? "day" : "days") in a row") }
+        if let session {
+            if let week = session.weekPercent { facts.append("week \(Int(week.rounded()))% used") }
+            if let rate = session.rateText { facts.append(rate) }
+            if !session.plan.isEmpty { facts.append(session.plan) }
+            let words = session.headline()
+            return DashboardHeader(session: session, top: words.top, accent: words.accent, facts: facts, streak: streak > 0)
         }
+        // Offline, the headline already names the streak; the line under it gives the week.
+        let words = DashboardWords.day(service.today, personal: boards?.personal, state: service.state)
+        facts = service.burn.flatMap { $0.days.isEmpty ? nil : ["\($0.formattedTotalTokens) tokens this week"] } ?? []
+        return DashboardHeader(top: words.top, accent: words.accent, facts: facts)
     }
 
     // MARK: Today against the week
@@ -347,126 +325,6 @@ struct DashboardFigure: View {
 
     private static var digits: Font { BrandFonts.sans(26, weight: .heavy) }
     private static var units: Font { BrandFonts.sans(16, weight: .bold) }
-}
-
-/// The week's tokens as the Dashboard scene's drawing: seven blocks in thin ink standing on the
-/// horizon, today's the one orange fill, the week's total over them and the daily average dashed
-/// across. The day letters sit under the horizon. Pointing at a day prints its figure. The blocks
-/// grow in when the page opens, unless Reduce Motion is on.
-struct DashboardWeekArt: View {
-    let burn: SevenDayBurn?
-    /// The "9.4M tokens this week" line over the blocks; a tile that names the total leaves it out.
-    var showsTotal = true
-    @State private var grown = false
-    @State private var hovered: Int?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    static let barWidth: CGFloat = 28
-    static let gap: CGFloat = 8
-    /// The tallest block; the space above it holds its printed figure.
-    static let tallest: CGFloat = 104
-    static var width: CGFloat { 7 * barWidth + 6 * gap }
-    private static let headroom: CGFloat = 16
-
-    var body: some View {
-        if let burn, !burn.days.isEmpty {
-            chart(burn)
-        }
-    }
-
-    private func chart(_ burn: SevenDayBurn) -> some View {
-        let days = burn.days
-        let values = days.map(\.tokens)
-        let fractions = DashboardWeek.fractions(values)
-        let todayIndex = days.lastIndex { $0.isToday() }
-        let peakIndex = values.max().flatMap { peak in peak > 0 ? values.lastIndex(of: peak) : nil }
-        let labelled = Set([hovered ?? todayIndex, peakIndex].compactMap { $0 })
-        return VStack(alignment: .leading, spacing: 6) {
-            if showsTotal {
-                Text("\(burn.formattedTotalTokens) tokens this week")
-                    .font(BrandFonts.mono(10.5))
-                    .foregroundStyle(LanternPalette.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            ZStack(alignment: .bottomLeading) {
-                HStack(alignment: .bottom, spacing: Self.gap) {
-                    ForEach(days.indices, id: \.self) { i in
-                        block(fractions[i], today: i == todayIndex, labelled: labelled.contains(i), tokens: days[i].tokens)
-                            .frame(width: Self.barWidth, height: Self.tallest + Self.headroom, alignment: .bottom)
-                            .contentShape(Rectangle())
-                            .onHover { inside in
-                                if inside { hovered = i } else if hovered == i { hovered = nil }
-                            }
-                            .help("\(days[i].longLabel): \(SevenDayBurn.formatTokens(days[i].tokens)) tokens")
-                            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.86).delay(Double(i) * 0.035), value: grown)
-                    }
-                }
-                if let average = DashboardWeek.averageFraction(values) {
-                    averageLine(average)
-                }
-            }
-            // A path takes all the width it is offered; the week is exactly seven blocks wide.
-            .frame(width: Self.width)
-        }
-        .overlay(alignment: .bottomLeading) {
-            // Under the horizon, in the band the scene leaves below it.
-            HStack(spacing: Self.gap) {
-                ForEach(days.indices, id: \.self) { i in
-                    Text(days[i].weekdayInitial)
-                        .font(BrandFonts.mono(10.5, weight: i == todayIndex || i == hovered ? .bold : .regular))
-                        .foregroundStyle(i == todayIndex ? PopoverPalette.brandText : LanternPalette.secondary)
-                        .frame(width: Self.barWidth)
-                }
-            }
-            .offset(y: 20)
-        }
-        .onAppear { grown = true }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Tokens per day, last seven days, \(burn.formattedTotalTokens) in all")
-        .accessibilityValue(days.map { "\($0.longLabel) \(SevenDayBurn.formatTokens($0.tokens))" }.joined(separator: ", "))
-    }
-
-    private func block(_ fraction: Double, today: Bool, labelled: Bool, tokens: Int) -> some View {
-        let height = grown ? max(fraction > 0 ? 4 : 1.5, Self.tallest * fraction) : 1.5
-        return Rectangle()
-            .fill(today ? PopoverPalette.brand : LanternPalette.card)
-            .overlay(Rectangle().strokeBorder(LanternPalette.ink, lineWidth: 1.5))
-            .frame(height: height)
-            .overlay(alignment: .top) {
-                if labelled && tokens > 0 {
-                    Text(SevenDayBurn.formatTokens(tokens))
-                        .font(BrandFonts.mono(10, weight: .bold))
-                        .foregroundStyle(today ? PopoverPalette.brandText : LanternPalette.secondary)
-                        .fixedSize()
-                        .offset(y: -15)
-                        .transition(.opacity)
-                }
-            }
-    }
-
-    /// The dashed daily average, with a small "avg" over its left end.
-    private func averageLine(_ fraction: Double) -> some View {
-        let y = Self.tallest * fraction
-        return ZStack(alignment: .bottomLeading) {
-            Path { path in
-                path.move(to: .zero)
-                path.addLine(to: CGPoint(x: Self.width, y: 0))
-            }
-            .stroke(LanternPalette.ink.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            .frame(height: 1)
-            .padding(.bottom, y)
-            Text("avg")
-                .font(BrandFonts.mono(9, weight: .medium))
-                .foregroundStyle(LanternPalette.secondary)
-                .padding(.bottom, y + 3)
-                .offset(x: 1)
-        }
-        .frame(height: Self.tallest + Self.headroom, alignment: .bottom)
-        .opacity(grown ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.3).delay(0.25), value: grown)
-        .allowsHitTesting(false)
-    }
 }
 
 /// A row in the race: the rank, a bar as long as the day's figure against the leader's with the

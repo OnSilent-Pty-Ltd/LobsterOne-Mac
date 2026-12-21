@@ -65,33 +65,76 @@ enum DashboardCompare {
     }
 }
 
-/// The ring on the scene's horizon: how much of the session is used.
+/// The ring at the head of the Dashboard: how much of the session is used.
 struct DashboardSessionRing: View {
     let session: DashboardSession
-    var size: CGFloat = 150
+    var size: CGFloat = 84
 
     var body: some View {
         let fraction = session.percent / 100
+        let line = size * 0.11
         ZStack {
-            Circle().stroke(LanternPalette.actions, lineWidth: 14)
+            Circle().stroke(LanternPalette.actions, lineWidth: line)
             Circle()
                 .trim(from: 0, to: max(0.005, fraction))
                 .stroke(fraction >= 0.85 ? PopoverPalette.critical : PopoverPalette.brand,
-                        style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                        style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            VStack(spacing: 0) {
-                Text(session.percentText)
-                    .font(BrandFonts.sans(34, weight: .heavy))
-                    .tracking(-1)
-                Text("of this session")
-                    .font(BrandFonts.sans(11.5))
-                    .foregroundStyle(LanternPalette.secondary)
-            }
+            Text(session.percentText)
+                .font(BrandFonts.sans(size * 0.24, weight: .heavy))
+                .tracking(-0.5)
         }
         .frame(width: size, height: size)
-        .padding(.bottom, 10)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(session.percentText) of this session used")
+    }
+}
+
+/// The Dashboard's head: a short band of the scene's cream on its ink horizon, with the session
+/// ring, the headline on one line and one line of context. Leaves the window to the figures.
+struct DashboardHeader: View {
+    var session: DashboardSession?
+    let top: String
+    let accent: String
+    /// "Max 5x", "10K tokens a minute", "29 days in a row"...: joined with dots under the headline.
+    let facts: [String]
+    var streak: Bool = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 18) {
+            if let session { DashboardSessionRing(session: session) }
+            VStack(alignment: .leading, spacing: 6) {
+                (Text(top + " ") + Text(accent).foregroundColor(PopoverPalette.brand))
+                    .font(BrandFonts.sans(30, weight: .heavy))
+                    .tracking(-0.9)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 5) {
+                    if streak {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(PopoverPalette.brand)
+                            .accessibilityHidden(true)
+                    }
+                    Text(facts.joined(separator: "  \u{00B7}  "))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .font(BrandFonts.sans(13.5))
+                .foregroundStyle(LanternPalette.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 32)
+        .padding(.top, 48)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LanternPalette.ground)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(LanternPalette.ink).frame(height: 1.5).accessibilityHidden(true)
+        }
+        .foregroundStyle(LanternPalette.text)
     }
 }
 
