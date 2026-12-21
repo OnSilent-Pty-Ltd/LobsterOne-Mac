@@ -109,6 +109,8 @@ struct DashboardHeader: View {
     let top: String
     let accent: String
     var detail: String?
+    /// Under the detail: a countdown, chips of facts.
+    var extra: AnyView?
     var streak: Int = 0
     var weekPercent: Double?
 
@@ -138,6 +140,7 @@ struct DashboardHeader: View {
                         .foregroundStyle(LanternPalette.secondary)
                         .lineLimit(1)
                 }
+                if let extra { extra.padding(.top, 2) }
                 if streak > 0 || weekPercent != nil {
                     HStack(spacing: 6) {
                         if streak > 0 { chip("Day \(streak)", flame: true) }

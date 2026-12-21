@@ -241,6 +241,71 @@ struct LanternSectionHeader: View {
 
 /// One card: a drawing, a name, a line about it. The whole card opens its page; `accessory` sits
 /// in the top corner, outside the card's button, so a switch there works on its own.
+/// One row in a list card: a small drawing, a name and a line under it, a control or status on the
+/// right, and a chevron. The row opens its page; the control works on its own. Rows sit in one
+/// card with hairlines between, so a page lists its parts instead of tiling them.
+struct LanternListRow<Art: View, Accessory: View>: View {
+    let title: String
+    let caption: String
+    /// False on a card's first row: the hairline goes between rows only.
+    var divided = true
+    let open: () -> Void
+    @ViewBuilder var art: Art
+    @ViewBuilder var accessory: Accessory
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: open) {
+                HStack(spacing: 14) {
+                    art.frame(width: 52, height: 42)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(BrandFonts.sans(14.5, weight: .semibold))
+                            .lineLimit(1)
+                        Text(caption)
+                            .font(BrandFonts.sans(12.5))
+                            .foregroundStyle(LanternPalette.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            accessory
+            Button(action: open) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .frame(width: 16, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(title)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(hovering ? LanternPalette.cardQuiet : Color.clear)
+        .overlay(alignment: .top) {
+            if divided { Rectangle().fill(LanternPalette.cardLine).frame(height: 1).padding(.leading, 80) }
+        }
+        .onHover { hovering = $0 }
+        .foregroundStyle(LanternPalette.text)
+    }
+}
+
+/// Rows in one card; each row after the first draws the hairline above it.
+struct LanternList<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .lanternGroup()
+    }
+}
+
 struct LanternCard<Art: View, Accessory: View>: View {
     let title: String
     let caption: String

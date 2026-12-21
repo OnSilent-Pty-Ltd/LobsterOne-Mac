@@ -2107,8 +2107,6 @@ private struct SoundsPane: View {
     @State private var browsing: String?
     /// The first tile showing in the gallery, so the arrows know where to go from.
     @State private var leading: String?
-    /// The page's width, so the picture in the scene grows when the sidebar folds away.
-    @State private var pageWidth: CGFloat = 680
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let installer = SoundCueInstaller()
     private let systemSounds = SoundCueInstaller.systemSoundNames()
@@ -2218,7 +2216,6 @@ private struct SoundsPane: View {
             .padding(.bottom, 26)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .onAppear {
             detected = Set([CodexSoundCueInstaller.isDetected() ? SoundTool.codex : nil,
                             VibeSoundCueInstaller.isDetected() ? SoundTool.vibe : nil].compactMap { $0 })
@@ -2243,24 +2240,16 @@ private struct SoundsPane: View {
         SoundPack.all.first { $0.id == browsing } ?? settings.pack ?? SoundPack.all[0]
     }
 
-    /// The pack shown large on the horizon, named by one of its own sounds, with the button that
-    /// plays that sound and, while it isn't in use, the one that uses it.
+    /// The pack at the head of the page, named by one of its own sounds; its buttons are in the
+    /// page's action bar.
     private func scene(_ pack: SoundPack) -> some View {
         let cue = SoundPackHeadline.cue(for: pack)
         let inUse = settings.pack?.id == pack.id
-        return LanternScene(top: pack.name + ".", accent: SoundPackHeadline.line(pack.sound(for: cue))) {
-            // 246 points at the narrowest page, so the second line of the headline keeps clear of it.
-            SoundPackArt(pack: pack, width: min(300, max(246, (pageWidth * 0.38).rounded())))
-        } actions: {
-            // Its buttons are in the page's action bar; the scene says only whether it is in use.
-            if inUse { SoundPackInUse(title: settings.enabled ? "In use" : "Chosen") }
-        } extra: {
-            Text(pack.detail)
-                .font(BrandFonts.sans(14))
-                .foregroundStyle(LanternPalette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 300, alignment: .leading)
-        }
+        return DashboardHeader(
+            leading: AnyView(SoundPackArt(pack: pack, width: 150).frame(width: 150)),
+            overline: inUse ? (settings.enabled ? "SOUNDS \u{00B7} IN USE" : "SOUNDS \u{00B7} CHOSEN") : "SOUNDS \u{00B7} PACK",
+            top: pack.name + ".", accent: SoundPackHeadline.line(pack.sound(for: cue)),
+            detail: pack.detail)
     }
 
     private var gallery: some View {
