@@ -19,8 +19,10 @@ enum LanternPalette {
     static let actions = color(light: 0xEAE2D7, dark: 0x2C2521)
     static let chipHover = color(light: 0xFFFFFF, dark: 0x3A322C)
     static let card = color(light: 0xFFFFFF, dark: 0x26201C)
+    /// The page under the cards: a shade warmer than white, so white cards stand off it.
+    static let canvas = color(light: 0xF8F5F0, dark: 0x1A1614)
     static let cardQuiet = color(light: 0xFBF8F4, dark: 0x221C19)
-    static let cardLine = color(light: 0xEAE3D9, dark: 0x3A322C)
+    static let cardLine = color(light: 0xE6DED3, dark: 0x3A322C)
     static let cardLineHover = color(light: 0xD8CDBF, dark: 0x4A4039)
     /// The horizon, and the one dark button.
     static let ink = color(light: 0x1A1614, dark: 0xF2EDE6)
@@ -100,7 +102,13 @@ struct LanternActions<Content: View>: View {
 
 struct LanternButton: View {
     let title: String
+    /// The dark ink button: the lead action in a group that isn't the page's call to action.
     var primary = false
+    /// The page's call to action: brand orange, a size up, with an arrow. One per page, in its
+    /// action bar.
+    var cta = false
+    /// Removes, signs out or quits: red text, never filled, so it never reads as the lead.
+    var destructive = false
     var busy = false
     let action: () -> Void
     @State private var hovering = false
@@ -108,23 +116,96 @@ struct LanternButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                if busy { LanternDots(size: 5, tint: primary ? LanternPalette.onInk : LanternPalette.text) }
+                if busy { LanternDots(size: 5, tint: filled ? textColor : LanternPalette.text) }
                 Text(title)
+                if cta && !busy {
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .accessibilityHidden(true)
+                }
             }
-            .font(BrandFonts.sans(13.5, weight: primary ? .bold : .semibold))
-            .foregroundStyle(primary ? LanternPalette.onInk : LanternPalette.text)
-            .padding(.horizontal, primary ? 16 : 14)
-            .frame(height: 34)
+            .font(BrandFonts.sans(cta ? 14 : 13.5, weight: filled ? .bold : .semibold))
+            .foregroundStyle(textColor)
+            .padding(.horizontal, cta ? 18 : primary ? 16 : 14)
+            .frame(height: cta ? 38 : 34)
             .background(background, in: Capsule())
+            .shadow(color: cta ? PopoverPalette.brand.opacity(hovering ? 0.38 : 0.26) : .clear, radius: 8, y: 3)
             .contentShape(Capsule())
         }
         .buttonStyle(LanternPress())
         .onHover { hovering = $0 }
     }
 
+    private var filled: Bool { cta || primary }
+
+    private var textColor: Color {
+        // White on the light-mode orange, ink on the brighter dark-mode one, so both read.
+        if cta { return PopoverPalette.onBrand }
+        if primary { return LanternPalette.onInk }
+        if destructive { return PopoverPalette.criticalText }
+        return LanternPalette.text
+    }
+
     private var background: Color {
+        if cta { return hovering ? PopoverPalette.brand.opacity(0.88) : PopoverPalette.brand }
         if primary { return hovering ? LanternPalette.ink.opacity(0.85) : LanternPalette.ink }
         return hovering ? LanternPalette.chipHover : .clear
+    }
+}
+
+// MARK: - The action bar
+
+/// The bar pinned to the bottom of a page: a line on what the page's call to action does on the
+/// left, then any quieter actions, then the call to action. Every page that has one ends the
+/// same way, so the main thing to do is always in one place and never scrolls away. Pages with
+/// nothing to push have no bar.
+struct LanternActionBar<Actions: View>: View {
+    /// What the call to action does, or where things stand. Nil leaves the actions alone.
+    var note: String?
+    /// Shown before the note: a status mark, say.
+    var leading: AnyView?
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if let leading { leading }
+            if let note {
+                Text(note)
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 4) { actions }
+                .fixedSize()
+        }
+        .padding(.horizontal, LanternPage.side)
+        .padding(.vertical, 12)
+        .frame(minHeight: 64)
+        .frame(maxWidth: .infinity)
+        .background(LanternPalette.card)
+        .overlay(alignment: .top) { Rectangle().fill(LanternPalette.cardLine).frame(height: 1) }
+        .shadow(color: .black.opacity(0.05), radius: 12, y: -4)
+        .foregroundStyle(LanternPalette.text)
+    }
+}
+
+/// Whether the page on show has an action bar, so the window can keep its own controls clear of it.
+struct LanternActionBarShown: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+extension View {
+    /// Pins a `LanternActionBar` under this page.
+    func lanternActionBar<Actions: View>(_ note: String? = nil, leading: AnyView? = nil,
+                                         @ViewBuilder actions: () -> Actions) -> some View {
+        let bar = LanternActionBar(note: note, leading: leading, actions: actions)
+        return safeAreaInset(edge: .bottom, spacing: 0) { bar }
+            .preference(key: LanternActionBarShown.self, value: true)
     }
 }
 
@@ -215,10 +296,15 @@ struct LanternTag: View {
 // MARK: - Pages after the first
 
 extension View {
-    /// A group of rows on a page: white, with a hairline, like the cards under a scene.
+    /// A group of rows on a page: a white card with a hairline, resting on the page with a
+    /// soft shadow, like the cards under a scene.
     func lanternGroup(_ radius: CGFloat = 14) -> some View {
-        background(LanternPalette.card, in: RoundedRectangle(cornerRadius: radius))
-            .clipShape(RoundedRectangle(cornerRadius: radius))
+        clipShape(RoundedRectangle(cornerRadius: radius))
+            .background(
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(LanternPalette.card)
+                    .shadow(color: .black.opacity(0.035), radius: 0.5, y: 0.5)
+                    .shadow(color: .black.opacity(0.04), radius: 10, y: 3))
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(LanternPalette.cardLine).allowsHitTesting(false))
     }
 }
@@ -264,10 +350,63 @@ struct LanternGroupTitle: View {
 
     var body: some View {
         Text(text)
-            .font(BrandFonts.sans(14, weight: .bold))
-            .foregroundStyle(LanternPalette.text)
-            .padding(.leading, 2)
+            .font(BrandFonts.sans(13, weight: .semibold))
+            .foregroundStyle(LanternPalette.secondary)
+            .padding(.leading, 4)
+            .padding(.top, 4)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One row in a group of settings: an icon tile, what it is, a line on what it does, and its
+/// control on the right. Every settings row has this shape, so pages scan alike.
+struct LanternRow<Trailing: View>: View {
+    /// An SF Symbol for the tile; nil leaves the tile out.
+    var icon: String?
+    let title: String
+    var detail: String?
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let icon { LanternIconTile(symbol: icon) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(BrandFonts.sans(14, weight: .semibold))
+                if let detail {
+                    Text(detail)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            trailing
+        }
+        .foregroundStyle(LanternPalette.text)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+}
+
+extension LanternRow where Trailing == EmptyView {
+    init(icon: String? = nil, title: String, detail: String? = nil) {
+        self.init(icon: icon, title: title, detail: detail) { EmptyView() }
+    }
+}
+
+/// The small rounded square at the start of a row, with the row's symbol in the brand colour.
+struct LanternIconTile: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(PopoverPalette.brand)
+            .frame(width: 30, height: 30)
+            .background(PopoverPalette.brand.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
     }
 }
 

@@ -41,7 +41,11 @@ final class PaceNotifier: NSObject, UNUserNotificationCenterDelegate {
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
-    private static var canUseNotifications: Bool { Bundle.main.bundleIdentifier != nil }
+    /// Only an app bundle can talk to the notification centre; `swift run` and the test runner
+    /// can't, and asking from them crashes.
+    private static var canUseNotifications: Bool {
+        Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app"
+    }
 
     // MARK: Permission
 

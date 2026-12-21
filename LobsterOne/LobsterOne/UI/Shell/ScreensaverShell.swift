@@ -124,93 +124,34 @@ struct ScreensaverGallery: View {
     }
 }
 
-/// The page's controls, pinned to the bottom of the window so they never scroll away: the
-/// leaderboard and snow choices, then where things stand with the screensaver and its actions
-/// in one place: install it, or preview, open System Settings, remove. Choices show in the
-/// preview above at once.
-struct ScreensaverControlBar: View {
-    /// What the setup line says: installed and chosen, or what still needs doing.
-    struct Status {
-        var mark: SettingsStepMark.Mark
-        var title: String
-        var detail: String
-        /// Said in place of the detail, in red, when the last action failed.
-        var problem: String?
-    }
-
+/// The page's two choices, under the preview: the leaderboard on the rain, and snow. Each
+/// shows in the preview at once.
+struct ScreensaverChoices: View {
     let style: ScreensaverStyle
     let snow: ScreensaverSnow
     /// The leaderboard needs an account; signed out, its choice is off and says why.
     let signedIn: Bool
-    let installed: Bool
-    let status: Status
-    /// macOS shows this screensaver (or can't say), so a preview shows it.
-    var canPreview = false
-    var side: CGFloat = 24
     let setStyle: (ScreensaverStyle) -> Void
     let setSnow: (ScreensaverSnow) -> Void
-    var install: () -> Void = {}
-    var preview: () -> Void = {}
-    var openSettings: () -> Void = {}
-    var remove: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 28) {
-                choice("Leaderboard", note: signedIn ? "Lines, PRs, time" : "Sign in to show it") {
-                    ChoicePills(options: [(false, "Off"), (true, "On")], selected: style.showsLeaderboard && signedIn,
-                                label: "Leaderboard") { setStyle($0 ? .leaderboard : .matrix) }
-                        .disabled(!signedIn)
-                        .opacity(signedIn ? 1 : 0.5)
-                }
-                choice("Christmas snow", note: snow == .auto ? "Auto: 1 Dec to 6 Jan" : " ") {
-                    ChoicePills(options: ScreensaverSnow.allCases.map { ($0, $0.title) }, selected: snow,
-                                label: "Christmas snow", set: setSnow)
-                }
-                Spacer(minLength: 0)
+        HStack(alignment: .top, spacing: 28) {
+            choice("Leaderboard", note: signedIn ? "Lines, PRs and time, in turn" : "Sign in to show it") {
+                ChoicePills(options: [(false, "Off"), (true, "On")], selected: style.showsLeaderboard && signedIn,
+                            label: "Leaderboard") { setStyle($0 ? .leaderboard : .matrix) }
+                    .disabled(!signedIn)
+                    .opacity(signedIn ? 1 : 0.5)
             }
-            Group {
-                Rectangle().fill(LanternPalette.cardLine).frame(height: 1)
-                HStack(spacing: 12) {
-                    SettingsStepMark(mark: status.mark)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(status.title)
-                            .font(BrandFonts.sans(13.5, weight: .semibold))
-                        Text(status.problem ?? status.detail)
-                            .font(BrandFonts.sans(12))
-                            .foregroundStyle(status.problem == nil ? LanternPalette.secondary : PopoverPalette.criticalText)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    if !installed {
-                        LanternButton(title: "Install", primary: true, action: install)
-                            .accessibilityLabel("Install the screensaver")
-                    } else {
-                    LanternActions {
-                        if canPreview {
-                            LanternButton(title: "Preview", primary: true, action: preview)
-                                .accessibilityLabel("Preview full screen")
-                                .accessibilityHint("Starts the screensaver now; move the mouse to stop it")
-                        }
-                        // Without a preview, choosing LobsterOne in System Settings is the next step.
-                        LanternButton(title: "Open System Settings", primary: !canPreview, action: openSettings)
-                            .accessibilityLabel("Open Screen Saver in System Settings")
-                        RemoveButton(action: remove)
-                    }
-                    .fixedSize()
-                    }
-                }
+            choice("Christmas snow", note: snow == .auto ? "Auto: 1 Dec to 6 Jan" : snow == .on ? "Snows all year" : "Rain all year") {
+                ChoicePills(options: ScreensaverSnow.allCases.map { ($0, $0.title) }, selected: snow,
+                            label: "Christmas snow", set: setSnow)
             }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, side)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity)
-        .background(LanternPalette.card)
-        .overlay(alignment: .top) { Rectangle().fill(LanternPalette.cardLine).frame(height: 1) }
-        .shadow(color: .black.opacity(0.06), radius: 10, y: -4)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(LanternPalette.text)
+        .lanternGroup()
     }
 
     private func choice<Control: View>(_ title: String, note: String, @ViewBuilder control: () -> Control) -> some View {
@@ -229,8 +170,38 @@ struct ScreensaverControlBar: View {
     }
 }
 
-/// A bin in a round chip, last in the action group; red under the pointer.
-private struct RemoveButton: View {
+/// Where things stand with the screensaver, at the start of the page's action bar.
+struct ScreensaverStatusLine: View {
+    struct Status {
+        var mark: SettingsStepMark.Mark
+        var title: String
+        var detail: String
+        /// Said in place of the detail, in red, when the last action failed.
+        var problem: String?
+    }
+
+    let status: Status
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsStepMark(mark: status.mark)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(status.title)
+                    .font(BrandFonts.sans(13.5, weight: .semibold))
+                Text(status.problem ?? status.detail)
+                    .font(BrandFonts.sans(12))
+                    .foregroundStyle(status.problem == nil ? LanternPalette.secondary : PopoverPalette.criticalText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A bin in a round chip; red under the pointer.
+struct RemoveButton: View {
     let action: () -> Void
     @State private var hovering = false
 

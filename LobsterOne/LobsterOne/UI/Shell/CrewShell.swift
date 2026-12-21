@@ -42,6 +42,12 @@ struct CrewView: View {
         case .overview:
             overview
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .lanternActionBar(isReading ? nil : members.isEmpty
+                                  ? "A crew member takes jobs you give them, on a schedule."
+                                  : "Give the crew a job: once, or on a schedule.") {
+                    // Nothing to offer until it is known whether there is a crew to give a job to.
+                    if !isReading { actions(nobody: members.isEmpty) }
+                }
                 .task { await team.refresh(ifOlderThan: TeamMonitor.minimumInterval) }
         case .calendar:
             CrewCalendarView(calendar: calendar, team: team, mode: opening?.mode ?? .week, pick: opening?.pick,
@@ -126,8 +132,7 @@ struct CrewView: View {
             LanternScene(top: words.top, accent: words.accent) {
                 if !reading { portraits(today) }
             } actions: {
-                // Nothing to offer until it is known whether there is a crew to give a job to.
-                if !reading { actions(nobody: nobody) }
+                EmptyView()
             } extra: {
                 if let problem = team.digestProblem {
                     Text(problem)
@@ -164,18 +169,18 @@ struct CrewView: View {
     /// would be a guess.
     private var isReading: Bool { team.snapshot == nil }
 
+    /// The bar's actions: hire the first crew member, then give them jobs.
+    @ViewBuilder
     private func actions(nobody: Bool) -> some View {
-        LanternActions {
-            if nobody {
-                LanternButton(title: "Hire someone", primary: true) { page = .hire }
-            } else {
-                LanternButton(title: "New job", primary: true) { openCalendar(.editor(editing: nil)) }
-                if team.keeper != nil {
-                    LanternButton(title: team.isPreparingDigest ? "Writing digest" : "Ask for a digest",
-                                  busy: team.isPreparingDigest) { askForDigest() }
-                        .disabled(team.isPreparingDigest)
-                }
+        if nobody {
+            LanternButton(title: "Hire someone", cta: true) { page = .hire }
+        } else {
+            if team.keeper != nil {
+                LanternButton(title: team.isPreparingDigest ? "Writing digest" : "Ask for a digest",
+                              busy: team.isPreparingDigest) { askForDigest() }
+                    .disabled(team.isPreparingDigest)
             }
+            LanternButton(title: "New job", cta: true) { openCalendar(.editor(editing: nil)) }
         }
     }
 

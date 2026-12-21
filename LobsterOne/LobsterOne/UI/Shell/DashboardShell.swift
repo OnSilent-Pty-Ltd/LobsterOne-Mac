@@ -15,10 +15,7 @@ struct DashboardView: View {
             LanternScene(top: words.top, accent: words.accent) {
                 DashboardWeekArt(burn: service.burn)
             } actions: {
-                LanternActions {
-                    LanternButton(title: "Open the web dashboard", primary: true) { Self.open("/dashboard") }
-                    LanternButton(title: "Leaderboard") { go(.leaderboard) }
-                }
+                EmptyView()
             }
 
             VStack(alignment: .leading, spacing: 14) {
@@ -43,6 +40,10 @@ struct DashboardView: View {
             .padding(.bottom, 20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .lanternActionBar("History, boards and badges live on the web dashboard.") {
+            LanternButton(title: "Leaderboard") { go(.leaderboard) }
+            LanternButton(title: "Open the web dashboard", cta: true) { Self.open("/dashboard") }
+        }
         .task { await service.refresh() }
     }
 

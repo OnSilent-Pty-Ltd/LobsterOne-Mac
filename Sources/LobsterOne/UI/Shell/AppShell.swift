@@ -209,6 +209,8 @@ struct AppShellView: View {
     /// Wide enough that the window's three buttons (about 74 points from the edge) stay on it.
     static let railWidth: CGFloat = 78
     @AppStorage("shellSidebarCollapsed") private var collapsed = false
+    /// Whether the page on show has an action bar along its foot.
+    @State private var barShown = false
 
     /// The features in the sidebar, top to bottom; Settings sits apart at the bottom.
     private var features: [ShellFeature] {
@@ -232,13 +234,16 @@ struct AppShellView: View {
                 // Each page fades in over the last, so moving around reads as one place changing.
                 .id(router.place)
                 .transition(.opacity)
-                .overlay(alignment: .bottomTrailing) { if collapsed { pager.padding(18) } }
+                // Kept above the page's action bar, when it has one.
+                .overlay(alignment: .bottomTrailing) { if collapsed { pager.padding(18).padding(.bottom, barShown ? 64 : 0) } }
+                .onPreferenceChange(LanternActionBarShown.self) { barShown = $0 }
         }
         .environment(\.shellPill, pill)
         // The sidebar's pill glides to the new page and the open feature unfolds, together.
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88), value: router.place)
         .frame(width: AppWindow.fitted.width, height: AppWindow.fitted.height)
-        .background(PopoverPalette.background)
+        // Warmer than white, so cards stand off the page on every screen.
+        .background(LanternPalette.canvas)
         .foregroundStyle(PopoverPalette.text)
         .font(DiskFont.sans(14))
         .overlay { if let question = router.question { DiskDialog(question: question) { router.question = nil } } }

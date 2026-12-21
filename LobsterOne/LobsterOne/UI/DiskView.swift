@@ -257,6 +257,7 @@ struct DiskView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .lanternActionBar(overviewNote) { overviewActions }
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 banners
@@ -397,6 +398,34 @@ struct DiskView: View {
         return piles.filter { $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }
     }
 
+    /// The bar's actions: clear what is safe, or look again when nothing is left.
+    @ViewBuilder
+    private var overviewActions: some View {
+        let totals = DiskTotals(monitor)
+        if totals.measured, totals.safe > 0 {
+            if let first = piles.first {
+                LanternButton(title: "Review first") { page = first.page }
+            }
+            LanternButton(title: monitor.isWorking ? "Clearing" : "Clear it all", cta: true, busy: monitor.isWorking) {
+                ask(DiskQuestion(title: "Clear everything safe?",
+                                 message: "Frees \(WorktreeFormat.size(totals.safe)). Branches and your session history stay.") {
+                    await monitor.clearSafe()
+                })
+            }
+            .disabled(monitor.isWorking)
+        } else {
+            LanternButton(title: "Check again", cta: true, busy: monitor.isBusy) { Task { await monitor.refresh() } }
+                .disabled(monitor.isBusy)
+        }
+    }
+
+    private var overviewNote: String {
+        let totals = DiskTotals(monitor)
+        if !totals.measured { return "Adding up what can go." }
+        if totals.safe > 0 { return "Frees \(WorktreeFormat.size(totals.safe)). Branches and your session history stay." }
+        return "Nothing to clear right now. Check again after a busy day."
+    }
+
     /// One number, one button; then where the number comes from, as cards.
     private var overview: some View {
         let totals = DiskTotals(monitor)
@@ -409,23 +438,7 @@ struct DiskView: View {
             LanternScene(top: words.top, accent: words.accent) {
                 DiskArt(kind: .box, width: 190, glow: monitor.isWorking)
             } actions: {
-                LanternActions {
-                    if totals.measured, totals.safe > 0 {
-                        LanternButton(title: monitor.isWorking ? "Clearing" : "Clear it all", primary: true, busy: monitor.isWorking) {
-                            ask(DiskQuestion(title: "Clear everything safe?",
-                                             message: "Frees \(WorktreeFormat.size(totals.safe)). Branches and your session history stay.") {
-                                await monitor.clearSafe()
-                            })
-                        }
-                        .disabled(monitor.isWorking)
-                        if let first = piles.first {
-                            LanternButton(title: "Review first") { page = first.page }
-                        }
-                    } else {
-                        LanternButton(title: "Check again", primary: true, busy: monitor.isBusy) { Task { await monitor.refresh() } }
-                            .disabled(monitor.isBusy)
-                    }
-                }
+                EmptyView()
             }
 
             VStack(alignment: .leading, spacing: 16) {

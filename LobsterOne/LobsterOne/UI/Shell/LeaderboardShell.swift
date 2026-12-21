@@ -16,10 +16,7 @@ struct LeaderboardView: View {
             LanternScene(top: words.top, accent: words.accent) {
                 DashboardPodium(rank: boards?.best?.rank)
             } actions: {
-                LanternActions {
-                    LanternButton(title: "Open all boards", primary: true) { DashboardView.open("/leaderboard") }
-                    LanternButton(title: "Dashboard") { go(.dashboard) }
-                }
+                EmptyView()
             }
 
             VStack(alignment: .leading, spacing: 14) {
@@ -39,6 +36,10 @@ struct LeaderboardView: View {
             .padding(.bottom, 20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .lanternActionBar("Every board and every period, on the web.") {
+            LanternButton(title: "Dashboard") { go(.dashboard) }
+            LanternButton(title: "Open all boards", cta: true) { DashboardView.open("/leaderboard") }
+        }
         .task { await service.refresh() }
     }
 

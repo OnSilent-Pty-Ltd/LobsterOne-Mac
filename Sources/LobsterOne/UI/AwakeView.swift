@@ -150,6 +150,7 @@ struct AwakeView: View {
         if page == .overview {
             overview
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .lanternActionBar(barNote) { actions }
         } else {
             pane
                 .padding(.horizontal, LanternPage.side)
@@ -184,7 +185,7 @@ struct AwakeView: View {
                 // The lamp breathes while LobsterOne itself holds the Mac; another app's hold leaves it still.
                 AwakeArt(kind: lit ? .lighthouse : .moon, width: 170, glow: model.hold.isHolding)
             } actions: {
-                LanternActions { actions }
+                EmptyView()
             } extra: {
                 if case .quiet(let since, let until) = model.hold {
                     AwakeCountdownBar(since: since, until: until, now: model.now).frame(width: 300)
@@ -224,18 +225,28 @@ struct AwakeView: View {
         AwakeArt(kind: kind, width: min(54, 50 * AwakeArt.aspect(kind)))
     }
 
+    /// The bar's actions: the quieter choices first, the call to action last.
     @ViewBuilder
     private var actions: some View {
         switch model.hold {
         case .none:
-            LanternButton(title: "Keep awake", primary: true) { model.act(.keepAwake(until: nil)) }
-            LanternButton(title: "1 h") { model.act(.keepAwake(until: Date().addingTimeInterval(3600))) }
             LanternButton(title: "For a set time") { page = .timer }
+            LanternButton(title: "1 h") { model.act(.keepAwake(until: Date().addingTimeInterval(3600))) }
+            LanternButton(title: "Keep awake", cta: true) { model.act(.keepAwake(until: nil)) }
         case .quiet:
-            LanternButton(title: "Keep awake", primary: true) { model.act(.keepAwake(until: nil)) }
             LanternButton(title: "Let it sleep") { model.act(.letSleep) }
+            LanternButton(title: "Keep awake", cta: true) { model.act(.keepAwake(until: nil)) }
         default:
-            LanternButton(title: "Let it sleep", primary: true) { model.act(.letSleep) }
+            LanternButton(title: "Let it sleep", cta: true) { model.act(.letSleep) }
+        }
+    }
+
+    /// What the bar's call to action does.
+    private var barNote: String {
+        switch model.hold {
+        case .none: "Keeps this Mac awake until you let it sleep."
+        case .quiet: "Awake for now, on a timer. Keep it awake for good, or let it sleep."
+        default: "This Mac is kept awake. Let it sleep when you're done."
         }
     }
 
