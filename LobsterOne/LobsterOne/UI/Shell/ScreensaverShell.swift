@@ -125,8 +125,8 @@ struct ScreensaverGallery: View {
 }
 
 /// The page's controls, pinned to the bottom of the window so they never scroll away: the
-/// leaderboard and snow choices, and once installed, where things stand with the screensaver
-/// and its actions in one group: preview, System Settings, remove. Choices show in the
+/// leaderboard and snow choices, then where things stand with the screensaver and its actions
+/// in one place: install it, or preview, open System Settings, remove. Choices show in the
 /// preview above at once.
 struct ScreensaverControlBar: View {
     /// What the setup line says: installed and chosen, or what still needs doing.
@@ -142,13 +142,14 @@ struct ScreensaverControlBar: View {
     let snow: ScreensaverSnow
     /// The leaderboard needs an account; signed out, its choice is off and says why.
     let signedIn: Bool
-    /// Nil until installed; then the setup line and the action group show.
-    var status: Status?
+    let installed: Bool
+    let status: Status
     /// macOS shows this screensaver (or can't say), so a preview shows it.
     var canPreview = false
     var side: CGFloat = 24
     let setStyle: (ScreensaverStyle) -> Void
     let setSnow: (ScreensaverSnow) -> Void
+    var install: () -> Void = {}
     var preview: () -> Void = {}
     var openSettings: () -> Void = {}
     var remove: () -> Void = {}
@@ -168,7 +169,7 @@ struct ScreensaverControlBar: View {
                 }
                 Spacer(minLength: 0)
             }
-            if let status {
+            Group {
                 Rectangle().fill(LanternPalette.cardLine).frame(height: 1)
                 HStack(spacing: 12) {
                     SettingsStepMark(mark: status.mark)
@@ -183,6 +184,10 @@ struct ScreensaverControlBar: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
+                    if !installed {
+                        LanternButton(title: "Install", primary: true, action: install)
+                            .accessibilityLabel("Install the screensaver")
+                    } else {
                     LanternActions {
                         if canPreview {
                             LanternButton(title: "Preview", primary: true, action: preview)
@@ -195,6 +200,7 @@ struct ScreensaverControlBar: View {
                         RemoveButton(action: remove)
                     }
                     .fixedSize()
+                    }
                 }
             }
         }

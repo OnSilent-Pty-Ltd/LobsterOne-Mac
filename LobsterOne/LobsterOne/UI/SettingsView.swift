@@ -950,9 +950,7 @@ struct SettingsView: View {
     private var screensaverTab: some View {
         VStack(alignment: .leading, spacing: 18) {
             if screensaverAvailable {
-                // Before install, installing leads the page; after, the setup line and its
-                // actions sit in the bar pinned under it.
-                if !screensaverInstalled { screensaverStatus }
+                // The setup line and its actions, Install included, sit in the bar pinned under it.
                 ScreensaverGallery(style: screensaverStyle, snow: screensaverSnow, installed: screensaverInstalled)
             } else {
                 Text("The screensaver isn't included in this build.")
@@ -978,7 +976,8 @@ struct SettingsView: View {
             style: screensaverStyle,
             snow: screensaverSnow,
             signedIn: account.email != nil,
-            status: screensaverInstalled ? screensaverBarStatus : nil,
+            installed: screensaverInstalled,
+            status: screensaverBarStatus,
             canPreview: { if case .other = screensaverSystem.choice { return false }; return true }(),
             side: embedded ? LanternPage.side : 24,
             setStyle: { choose($0, install: false) },
@@ -986,16 +985,19 @@ struct SettingsView: View {
                 screensaverSnow = snow
                 onScreensaverSnowChanged(snow)
             },
+            install: { install() },
             preview: { ScreensaverInstaller.startNow() },
             openSettings: { ScreensaverInstaller.openScreenSaverSettings() },
             remove: { run { try ScreensaverInstaller.remove() } })
     }
 
-    /// Chosen in macOS, another screensaver chosen, or macOS can't say.
+    /// Not installed; chosen in macOS; another screensaver chosen; or macOS can't say.
     private var screensaverBarStatus: ScreensaverControlBar.Status {
         let pickIt = "Pick LobsterOne at the bottom of the list, under Other."
         var status: ScreensaverControlBar.Status
         switch screensaverSystem.choice {
+        case _ where !screensaverInstalled:
+            status = .init(mark: .todo(1), title: "Not installed", detail: "Installs in a few seconds, then System Settings opens to pick it.")
         case .lobsterOne:
             status = .init(mark: .done, title: "LobsterOne is your screensaver", detail: installedDetail)
         case .other(let name):
@@ -1022,28 +1024,6 @@ struct SettingsView: View {
 
     private var screensaverActive: Bool {
         screensaverInstalled && screensaverSystem.choice == .lobsterOne
-    }
-
-    /// Before install: the one step, with the error if installing failed.
-    private var screensaverStatus: some View {
-        VStack(spacing: 0) {
-            checklistStep(.todo(1), title: "Not installed",
-                          detail: "Installs with \(screensaverStyle.title.lowercased()). Takes a few seconds.") {
-                LanternButton(title: "Install", primary: true) { install() }
-                    .accessibilityLabel("Install the screensaver")
-            }
-            if let screensaverError {
-                rowDivider
-                Text(screensaverError)
-                    .font(BrandFonts.sans(12.5))
-                    .foregroundStyle(PopoverPalette.criticalText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .lanternGroup()
     }
 
     /// "Version 2026.11.18 · Starts after 5 minutes idle", with the fix when it never starts.
