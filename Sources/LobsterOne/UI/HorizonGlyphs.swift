@@ -14,6 +14,7 @@ enum HorizonGlyphs {
     static let warning = "M12 4l9 15.5H3L12 4ZM12 10v4.5M12 17v.5"
     static let check = "M5 12.5l4.5 4.5L19 7.5"
     static let plus = "M12 5v14M5 12h14"
+    static let trash = "M4.5 7h15M9.5 7V5h5v2M6.5 7l1 12a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1l1-12M10.5 11v5M13.5 11v5"
     static let people = "M12.2 8a3.2 3.2 0 1 1-6.4 0a3.2 3.2 0 1 1 6.4 0M3 19.5a6 6 0 0 1 12 0M19.3 9.2a2.4 2.4 0 1 1-4.8 0a2.4 2.4 0 1 1 4.8 0M17.2 14.6a4.6 4.6 0 0 1 3.8 4.9"
 
     /// Template image of a path, stroked (line glyphs) or filled (the claw), so AppKit can tint it.

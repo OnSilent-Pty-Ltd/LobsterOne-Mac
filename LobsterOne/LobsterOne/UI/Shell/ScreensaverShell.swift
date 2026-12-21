@@ -192,8 +192,7 @@ struct ScreensaverControlBar: View {
                         // Without a preview, choosing LobsterOne in System Settings is the next step.
                         LanternButton(title: "Open System Settings", primary: !canPreview, action: openSettings)
                             .accessibilityLabel("Open Screen Saver in System Settings")
-                        LanternButton(title: "Remove", action: remove)
-                            .accessibilityLabel("Remove the screensaver")
+                        RemoveButton(action: remove)
                     }
                     .fixedSize()
                 }
@@ -221,6 +220,26 @@ struct ScreensaverControlBar: View {
                 .fixedSize()
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// A bin in a round chip, last in the action group; red under the pointer.
+private struct RemoveButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            LineGlyph(data: HorizonGlyphs.trash, size: 17, lineWidth: 1.8)
+                .foregroundStyle(hovering ? PopoverPalette.criticalText : LanternPalette.text)
+                .frame(width: 34, height: 34)
+                .background(hovering ? LanternPalette.chipHover : .clear, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(LanternPress())
+        .onHover { hovering = $0 }
+        .help("Remove the screensaver")
+        .accessibilityLabel("Remove the screensaver")
     }
 }
 
