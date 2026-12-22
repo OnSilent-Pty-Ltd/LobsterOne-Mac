@@ -4,6 +4,8 @@ import SwiftUI
 /// horizon, then today's race on the board of your choice beside your ranks, for today or the week.
 struct LeaderboardView: View {
     @ObservedObject var service: DashboardService
+    /// Opens the sign-in window.
+    var signIn: () -> Void = {}
     /// Moves the window to another page: the scene's second button goes back to the Dashboard.
     var go: (ShellPlace) -> Void = { _ in }
     @State private var period: Period = .today
@@ -11,11 +13,32 @@ struct LeaderboardView: View {
     enum Period: Hashable { case today, week }
 
     var body: some View {
+        if service.boardsNeedSignIn { invite } else { page }
+    }
+
+    private var invite: some View {
+        let words = DashboardWords.headline(.signedOut)
+        return DashboardSignIn(leading: podium(nil), overline: "LEADERBOARD", top: words.top, accent: words.accent,
+                               points: [
+                                   .init(symbol: "flag.checkered", title: "Today\u{2019}s race",
+                                         detail: "Lines, PRs, commits and active time, against everyone building today."),
+                                   .init(symbol: "trophy", title: "Your ranks",
+                                         detail: "Where you stand on each board, today and over 7 days."),
+                               ], signIn: signIn)
+            // Coming back to the page tries the session again.
+            .task { await service.refresh() }
+    }
+
+    private func podium(_ rank: Int?) -> AnyView {
+        AnyView(DashboardPodium(rank: rank).scaleEffect(0.82, anchor: .bottomLeading)
+            .frame(height: 118, alignment: .bottom))
+    }
+
+    private var page: some View {
         let words = DashboardWords.headline(service.state)
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                DashboardHeader(leading: AnyView(DashboardPodium(rank: boards?.best?.rank).scaleEffect(0.82, anchor: .bottomLeading)
-                                                    .frame(height: 118, alignment: .bottom)),
+                DashboardHeader(leading: podium(boards?.best?.rank),
                                 overline: "LEADERBOARD \u{00B7} TODAY", top: words.top, accent: words.accent,
                                 detail: raceNote)
 
@@ -67,7 +90,7 @@ struct LeaderboardView: View {
                              summary: raceSummary(metric) ?? boardsLoading) {
             switch service.race(metric) {
             case nil:
-                DashboardBoardsQuiet(state: service.state, signedOut: "See today\u{2019}s race on the web.")
+                DashboardBoardsQuiet(state: service.state)
             case .loading:
                 LanternLoader(label: "Reading the \(DashboardRaceBoard.label(metric).lowercased()) board")
             case .failed:
@@ -154,7 +177,7 @@ struct LeaderboardView: View {
                 .accessibilityLabel(ranksSummary ?? "Your ranks")
             }
         default:
-            DashboardBoardsQuiet(state: service.state, signedOut: "Your ranks are on the web.")
+            DashboardBoardsQuiet(state: service.state)
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .lanternGroup()

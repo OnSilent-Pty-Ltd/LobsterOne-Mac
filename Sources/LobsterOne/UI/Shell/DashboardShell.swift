@@ -6,12 +6,30 @@ import SwiftUI
 /// page on the web; where you stand against others is on the Leaderboard.
 struct DashboardView: View {
     @ObservedObject var service: DashboardService
+    /// Opens the sign-in window.
+    var signIn: () -> Void = {}
     /// Moves the window to another page: the scene's second button goes to the Leaderboard.
     var go: (ShellPlace) -> Void = { _ in }
 
     var body: some View {
+        if service.signedIn { page } else { invite }
+    }
+
+    private var invite: some View {
+        DashboardSignIn(overline: "DASHBOARD", top: "Your day, in numbers.", accent: "Sign in to see it.",
+                        points: [
+                            .init(symbol: "chart.bar", title: "Today and this week",
+                                  detail: "Tokens, cost, lines and merged PRs, next to your usual day."),
+                            .init(symbol: "gauge.with.needle", title: "Your limits",
+                                  detail: "How much of your session and week is left, and when it resets."),
+                            .init(symbol: "flame", title: "Streaks and records",
+                                  detail: "Days in a row, and how today compares with your best."),
+                        ], signIn: signIn)
+    }
+
+    private var page: some View {
         let session = DashboardSession.from(service.quota)
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header(session)
 
@@ -27,7 +45,7 @@ struct DashboardView: View {
                             .lanternGroup()
                     }
                     LanternSectionHeader(title: "Records").padding(.top, 14)
-                    recordsCard
+                    if service.state == .signedOut { recordsSignIn } else { recordsCard }
                 }
                 .padding(.horizontal, 32)
                 .padding(.top, 18)
@@ -101,6 +119,18 @@ struct DashboardView: View {
 
     // MARK: Records
 
+    /// The account is here but its web session has ended: today's figures still come in, and the
+    /// records wait for a new sign-in.
+    private var recordsSignIn: some View {
+        HStack(spacing: 14) {
+            quiet("Sign in again to see your streak and best days.")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            LanternButton(title: "Sign in", primary: true, action: signIn)
+        }
+        .padding(18)
+        .lanternGroup()
+    }
+
     /// The streak and the best days in one card, side by side.
     private var recordsCard: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -133,7 +163,7 @@ struct DashboardView: View {
                     .foregroundStyle(LanternPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                boardsQuiet("Your streak is on the web.")
+                DashboardBoardsQuiet(state: service.state)
             }
         }
         .accessibilityElement(children: .combine)
@@ -159,7 +189,7 @@ struct DashboardView: View {
                     }
                 }
             default:
-                boardsQuiet("Your best days are on the web.")
+                DashboardBoardsQuiet(state: service.state)
             }
         }
     }
@@ -198,11 +228,46 @@ struct DashboardView: View {
     private func quiet(_ text: String) -> some View {
         DashboardQuiet(text: text)
     }
+}
 
-    /// What a board tile says while the boards are not in hand.
-    @ViewBuilder
-    private func boardsQuiet(_ signedOut: String) -> some View {
-        DashboardBoardsQuiet(state: service.state, signedOut: signedOut)
+/// The Dashboard or the Leaderboard with no account to fill it: what the page would show, and
+/// signing in as its call to action.
+struct DashboardSignIn: View {
+    struct Point {
+        let symbol: String
+        let title: String
+        let detail: String
+    }
+
+    var leading: AnyView?
+    let overline: String
+    let top: String
+    let accent: String
+    let points: [Point]
+    let signIn: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                DashboardHeader(leading: leading, overline: overline, top: top, accent: accent)
+                VStack(alignment: .leading, spacing: 20) {
+                    ForEach(points, id: \.title) { point in
+                        GuidePoint(symbol: point.symbol, title: point.title, detail: point.detail)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .lanternGroup()
+                .padding(.horizontal, 32)
+                .padding(.vertical, 24)
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(LanternPalette.text)
+        .lanternActionBar("An account is free.") {
+            LanternButton(title: "Sign in", cta: true, action: signIn)
+        }
     }
 }
 
@@ -222,13 +287,12 @@ struct DashboardQuiet: View {
 /// What a board tile says while the boards are not in hand.
 struct DashboardBoardsQuiet: View {
     let state: DashboardState
-    let signedOut: String
 
     var body: some View {
         switch state {
         case .loading: LanternLoader(label: "Reading the board")
-        case .unavailable: DashboardQuiet(text: "The board is out of reach just now. Open it on the web.")
-        default: DashboardQuiet(text: signedOut)
+        // Signed out, the pages offer to sign in instead of showing this.
+        default: DashboardQuiet(text: "The board is out of reach just now. Open it on the web.")
         }
     }
 }
