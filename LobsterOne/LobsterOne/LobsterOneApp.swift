@@ -697,6 +697,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 try ScreensaverInstaller.install()
                 if ScreensaverSystemState.read().choice != .lobsterOne { ScreensaverInstaller.openScreenSaverSettings() }
             },
+            screensaverChosen: { ScreensaverSystemState.read().choice == .lobsterOne },
+            openScreensaverPicker: { ScreensaverInstaller.openScreenSaverSettings() },
             awsConnected: { [weak self] in self?.awsCosts.isConnected ?? false },
             claudeCodeMod: { await ClaudeCodeMod.live().state() },
             addClaudeCodeMod: {

@@ -114,6 +114,9 @@ final class SetupGuide: ObservableObject {
         var setScreensaverStyle: (ScreensaverStyle) -> Void
         /// Installs it and opens the picker in System Settings, as Settings' Install button does.
         var installScreensaver: () throws -> Void
+        /// Whether macOS uses LobsterOne as its screensaver. Only the person can choose it.
+        var screensaverChosen: () -> Bool = { true }
+        var openScreensaverPicker: () -> Void = {}
         var awsConnected: () -> Bool
         /// What Claude Code says about the LobsterOne mod, as Settings, Tools shows it.
         var claudeCodeMod: () async -> ClaudeCodeMod.State = { .notBundled }
@@ -174,6 +177,9 @@ final class SetupGuide: ObservableObject {
     // Screensaver
     @Published var screensaverStyle: ScreensaverStyle
     @Published private(set) var screensaverInstalled: Bool
+    @Published private(set) var screensaverChosen: Bool
+    /// Installed and not chosen in macOS: the screen stays, to say how.
+    @Published private(set) var isPickingScreensaver = false
     let screensaverAvailable: Bool
 
     // Claude Code
@@ -202,6 +208,7 @@ final class SetupGuide: ObservableObject {
         self.paceAlertsOn = env.paceAlertsEnabled()
         self.screensaverStyle = env.screensaverStyle()
         self.screensaverInstalled = env.screensaverInstalled()
+        self.screensaverChosen = env.screensaverChosen()
         self.screensaverAvailable = env.screensaverAvailable()
         self.awsConnected = env.awsConnected()
         if !startAt.isSignIn { Self.markSeen(env.defaults) }
@@ -324,6 +331,7 @@ final class SetupGuide: ObservableObject {
     func back() {
         guard canGoBack, let previousStep else { return }
         problem = nil
+        isPickingScreensaver = false
         step = previousStep
     }
 
@@ -353,7 +361,7 @@ final class SetupGuide: ObservableObject {
         case .aws: applyAWS()
         case .signIn, .account, .done: break
         }
-        if problem == nil { advance() }
+        if problem == nil, !isPickingScreensaver { advance() }
     }
 
     private func advance() {
@@ -365,6 +373,8 @@ final class SetupGuide: ObservableObject {
         if step == .claudeCode, claudeCodeMod == nil {
             Task { await refreshClaudeCodeMod() }
         }
+        // It may have been chosen in System Settings since that screen.
+        if step == .done, let outcome = outcomes[.screensaver], outcome != .skipped { refreshScreensaverChoice() }
     }
 
     // MARK: Tools
@@ -499,7 +509,8 @@ final class SetupGuide: ObservableObject {
             return
         }
         if screensaverStyle != env.screensaverStyle() { env.setScreensaverStyle(screensaverStyle) }
-        if !env.screensaverInstalled() {
+        let isNew = !env.screensaverInstalled()
+        if isNew {
             do {
                 try env.installScreensaver()
             } catch {
@@ -508,8 +519,21 @@ final class SetupGuide: ObservableObject {
             }
         }
         screensaverInstalled = env.screensaverInstalled()
-        outcomes[.screensaver] = .on(screensaverStyle.title)
+        refreshScreensaverChoice()
+        // On to the next screen at the second press, chosen or not.
+        isPickingScreensaver = !screensaverChosen && !isPickingScreensaver
+        // Installing opens the picker itself; one installed before still has to be chosen.
+        if isPickingScreensaver, !isNew { env.openScreensaverPicker() }
     }
+
+    /// Looks again at what macOS uses, as the person comes back from System Settings.
+    func refreshScreensaverChoice() {
+        screensaverChosen = env.screensaverChosen()
+        guard screensaverInstalled else { return }
+        outcomes[.screensaver] = screensaverChosen ? .on(screensaverStyle.title) : .off("Installed, not chosen in macOS yet")
+    }
+
+    func openScreensaverPicker() { env.openScreensaverPicker() }
 
     // MARK: Claude Code
 

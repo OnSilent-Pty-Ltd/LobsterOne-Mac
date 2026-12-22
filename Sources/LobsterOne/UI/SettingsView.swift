@@ -972,7 +972,7 @@ struct SettingsView: View {
 
     /// Not installed; chosen in macOS; another screensaver chosen; or macOS can't say.
     private var screensaverBarStatus: ScreensaverStatusLine.Status {
-        let pickIt = "Pick LobsterOne at the bottom of the list, under Other."
+        let pickIt = ScreensaverInstaller.pickerSteps
         var status: ScreensaverStatusLine.Status
         switch screensaverSystem.choice {
         case _ where !screensaverInstalled:
@@ -983,7 +983,7 @@ struct SettingsView: View {
             status = .init(mark: .warning, title: "Not your screensaver yet",
                            detail: "macOS is using \(name ?? "another screensaver"). \(pickIt)")
         default:
-            status = .init(mark: .neutral, title: "Installed", detail: "Check that LobsterOne is chosen in System Settings. \(pickIt)")
+            status = .init(mark: .neutral, title: "Installed", detail: pickIt)
         }
         status.problem = screensaverError
         return status

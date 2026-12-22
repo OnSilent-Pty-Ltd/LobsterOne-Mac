@@ -67,6 +67,17 @@ final class SetupShotsTests: XCTestCase {
         let dictating = SetupGuide(env: Self.env(), startAt: .dictation)
         dictating.dictationOn = true
         await shot("c5-dictation-on", SetupWizard(guide: dictating, dictation: dictation, onFinish: { _ in }), folder)
+        var notChosen = Self.env()
+        var installed = false
+        notChosen.screensaverInstalled = { installed }
+        notChosen.installScreensaver = { installed = true }
+        notChosen.screensaverChosen = { false }
+        let picking = SetupGuide(env: notChosen, startAt: .screensaver)
+        await picking.confirm()
+        await shot("c6-choose-screensaver", SetupWizard(guide: picking, onFinish: { _ in }), folder)
+        await picking.confirm()
+        picking.skip()
+        await shot("c7-done-not-chosen", SetupWizard(guide: picking, onFinish: { _ in }), folder)
     }
 
     /// Every screen from where the guide is, taking each offer but the screensaver.

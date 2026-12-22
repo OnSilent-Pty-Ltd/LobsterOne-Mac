@@ -133,7 +133,7 @@ final class ClaudeCredentialService {
         refreshBackoff.attempted(login: login, now: Date())
 
         guard let claudePath = Self.resolveClaudeBinary() else {
-            DebugLog.shared.log("Delegated refresh failed: claude CLI not found in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, ~/.claude/local or PATH")
+            DebugLog.shared.log("Delegated refresh failed: claude CLI not found in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, ~/.claude/local, PATH or the Claude app")
             return nil
         }
 
@@ -168,7 +168,8 @@ final class ClaudeCredentialService {
     }
 
     /// Locates the claude binary. GUI apps don't inherit the user's shell PATH,
-    /// so check common install locations before falling back to a PATH lookup.
+    /// so check common install locations before falling back to a PATH lookup,
+    /// and then to the copy the Claude desktop app keeps for itself.
     nonisolated static func resolveClaudeBinary() -> String? {
         let home = NSHomeDirectory()
         let candidates = [
@@ -180,6 +181,28 @@ final class ClaudeCredentialService {
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             return path
         }
+        return claudeOnPath() ?? desktopClaudeBinary()
+    }
+
+    /// The Claude Code the desktop app downloads and runs, on a Mac without the command line
+    /// install: `claude-code/<version>/<build>/claude.app`. The newest one; the app updates it
+    /// often and clears out old ones, so the path is looked up each time, never kept.
+    nonisolated static func desktopClaudeBinary(home: String = NSHomeDirectory(), fileManager: FileManager = .default) -> String? {
+        let root = home + "/Library/Application Support/Claude/claude-code"
+        func folders(_ path: String) -> [String] { (try? fileManager.contentsOfDirectory(atPath: path)) ?? [] }
+        let versions = folders(root).filter { $0.first?.isNumber == true }
+            .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+        for version in versions {
+            let folder = root + "/" + version
+            for bundle in [folder] + folders(folder).sorted().map({ folder + "/" + $0 }) {
+                let binary = bundle + "/claude.app/Contents/MacOS/claude"
+                if fileManager.isExecutableFile(atPath: binary) { return binary }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func claudeOnPath() -> String? {
         let which = Process()
         which.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         which.arguments = ["which", "claude"]
