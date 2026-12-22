@@ -789,6 +789,29 @@ private struct ScreensaverScreen: View {
     @ObservedObject var guide: SetupGuide
 
     var body: some View {
+        if guide.isPickingScreensaver { picking } else { designs }
+    }
+
+    /// Installed; the rest is in System Settings, which hides the list until "Custom" is on.
+    private var picking: some View {
+        GuidePage(title: guide.screensaverChosen ? "It's your screensaver" : "Now choose it in macOS",
+                  detail: guide.screensaverChosen ? "macOS starts LobsterOne when your Mac is idle."
+                      : "It's installed. macOS only lets you pick the screensaver yourself, in System Settings.") {
+            if !guide.screensaverChosen {
+                VStack(alignment: .leading, spacing: 18) {
+                    GuidePoint(symbol: "1.circle", title: "Turn on Custom", detail: "Next to Use Screen Saver. On Automatic there's no list. If you only see wallpapers, click Screen Saver\u{2026} first.")
+                    GuidePoint(symbol: "2.circle", title: "Scroll down to Other", detail: "It's the last row.")
+                    GuidePoint(symbol: "3.circle", title: "Click LobsterOne", detail: "It's at the far right: scroll sideways, or click Show All. Then Done.")
+                }
+                .padding(.top, 4)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guide.refreshScreensaverChoice()
+        }
+    }
+
+    private var designs: some View {
         GuidePage(title: "Watch your tokens fall",
                   detail: "A screensaver drawn from your day's work. Pick a design; you can switch any time.") {
             GuideCard {

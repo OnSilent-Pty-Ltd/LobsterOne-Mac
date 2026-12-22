@@ -74,17 +74,20 @@ enum ScreensaverInstaller {
         }
     }
 
-    /// On macOS 26 the screen saver picker is a sheet in the Wallpaper pane. A link only reaches
-    /// the pane; the sheet opens when System Settings is asked over Apple Events to reveal the
-    /// pane's "ScreenSaver" anchor, which is what its own search does (Wallpaper.searchTerms).
-    /// macOS does not let apps choose the screensaver for the user.
+    /// The screen saver picker is a sheet in the Wallpaper pane. On macOS 27 a link opens it
+    /// (`pickerURL`). On macOS 26 a link only reaches the pane; the
+    /// sheet opens when System Settings is asked over Apple Events to reveal the pane's "ScreenSaver" anchor, which is what its own search does (Wallpaper.searchTerms).
+    /// macOS does not let apps choose the screensaver for the user, and the sheet lists none
+    /// until its "Custom" is on: a new Mac starts on "Automatic".
     static let paneURL = URL(string: "x-apple.systempreferences:com.apple.Wallpaper-Settings.extension")!
+    static let pickerURL = URL(string: "x-apple.systempreferences:com.apple.Wallpaper-Settings.extension?ScreenSaver")!
+    static let pickerSteps = "In System Settings, turn on Custom, scroll down to Other, and pick LobsterOne at the far right."
     nonisolated static let revealPicker = """
         tell application "System Settings" to reveal anchor "ScreenSaver" of pane id "com.apple.Wallpaper-Settings.extension"
         """
 
-    /// Opens the Wallpaper pane, then the picker sheet in it. Without permission to control
-    /// System Settings (macOS asks once), it stops at the pane.
+    /// Opens the Wallpaper pane, then the picker sheet in it. On macOS 26, without permission to
+    /// control System Settings (macOS asks once), it stops at the pane.
     /// Waits briefly for a System Settings that is quitting, so the link opens a fresh one.
     static func openScreenSaverSettings() {
         Task {
@@ -96,6 +99,16 @@ enum ScreensaverInstaller {
             }
             quitting.removeAll()
             NSWorkspace.shared.open(paneURL)
+
+            // macOS 27 takes the sheet's name in the link. Asking over Apple Events fails there on an
+            // account whose System Settings lists no anchors, as a new one's may not. The sheet reads
+            // the current choice as it opens: before the pane has loaded it comes up on "Automatic",
+            // with no list, whatever is chosen. So the pane gets time to load first.
+            if #available(macOS 27, *) {
+                try? await Task.sleep(for: .seconds(4))
+                NSWorkspace.shared.open(pickerURL)
+                return
+            }
 
             // A freshly launched System Settings can take the request before the pane is up;
             // asking again once it has loaded is harmless when the sheet is already showing.
