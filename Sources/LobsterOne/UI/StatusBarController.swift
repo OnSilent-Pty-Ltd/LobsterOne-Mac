@@ -18,6 +18,8 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// Signed in, and the first status poll has not answered yet: the Code page waits for it
     /// instead of asking the person to connect a tool.
     @Published var awaitingFirstPoll = false
+    /// False with no account: the popover then offers to sign in where the limits would be.
+    @Published var signedIn = true
     /// Open invites into the harbour town, one popover row each.
     @Published var townInvites: [TownInvite] = []
     /// Unread direct messages. Not cleared when the popover opens: it goes when they are read on the web.
@@ -322,6 +324,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         AppShellWindow.shared.show(place)
     }
 
+    var onSignIn: (() -> Void)?
     var onSignOut: (() -> Void)?
     var onQuit: (() -> Void)?
     var onSettings: (() -> Void)?
@@ -347,7 +350,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     var onPolicyDownload: ((String) -> Void)?
 
     enum PopoverAction: Equatable {
-        case dashboard, refresh, settings, diagnostics, checkForUpdates, signOut, quit, banner
+        case dashboard, refresh, settings, diagnostics, checkForUpdates, signIn, signOut, quit, banner
         /// Opens the app window where it was left, or at the Dashboard the first time.
         case openApp
         /// Opens the app window at a page.
@@ -406,6 +409,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         case .settings: onSettings?()
         case .diagnostics: onShowDiagnostics?()
         case .checkForUpdates: onCheckForUpdates?()
+        case .signIn: onSignIn?()
         case .signOut: onSignOut?()
         case .quit: onQuit?()
         case .joinTown(let inviteId): onJoinTown?(inviteId)

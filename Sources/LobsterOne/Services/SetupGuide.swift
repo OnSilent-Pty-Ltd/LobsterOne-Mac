@@ -1,20 +1,29 @@
 import Combine
 import Foundation
 
-/// The guide that follows sign-in: one optional feature per screen, each with a default and a
-/// way to leave it for later. Holds what the person picks and applies each pick, when they
-/// confirm that screen, through the same calls Settings makes. "Not now" changes nothing.
+/// The first-run guide: one optional feature per screen, each with a default and a way to leave
+/// it for later. Holds what the person picks and applies each pick, when they confirm that
+/// screen, through the same calls Settings makes. "Skip" changes nothing.
+///
+/// Signing in comes first but can be skipped. Someone who skips it sets up everything that works
+/// without an account, then is asked once more, with what the account adds.
 @MainActor
 final class SetupGuide: ObservableObject {
     enum Step: Int, CaseIterable, Comparable {
-        case signIn, tools, claudeCode, sounds, awake, dictation, alerts, screensaver, aws, done
+        case signIn, tools, claudeCode, sounds, awake, dictation, alerts, screensaver, aws, account, done
 
         static func < (lhs: Step, rhs: Step) -> Bool { lhs.rawValue < rhs.rawValue }
+
+        /// Works only signed in: the rest runs on this Mac alone.
+        var needsAccount: Bool { self == .tools || self == .alerts }
+
+        /// A screen that offers to sign in.
+        var isSignIn: Bool { self == .signIn || self == .account }
 
         /// The line on the summary.
         var summaryTitle: String {
             switch self {
-            case .signIn: "Account"
+            case .signIn, .account: "Account"
             case .tools: "Tools"
             case .claudeCode: "In Claude Code"
             case .sounds: "Sounds"
@@ -110,13 +119,27 @@ final class SetupGuide: ObservableObject {
         var claudeCodeMod: () async -> ClaudeCodeMod.State = { .notBundled }
         /// Settings' "Add to Claude Code": adds the mod, or turns it back on.
         var addClaudeCodeMod: () async throws -> Void = {}
+        /// False draws the screensaver as a still, for renders off screen, where it never runs.
+        var previewsMove = true
+    }
+
+    /// Which screens this run walks through.
+    enum Route {
+        /// Signed in at the start, or reopened from Settings by someone who is.
+        case signedIn
+        /// Sign-in skipped: what works without an account, then the account.
+        case skipped
+        /// Signing in later, from the menu bar or Settings: only what the account adds.
+        case accountOnly
     }
 
     let env: Environment
-    /// Where this run began: sign-in for a new Mac, tools when reopened from Settings.
+    /// Where this run began: sign-in for a new Mac, a later screen when reopened.
     let firstStep: Step
 
     @Published private(set) var step: Step
+    @Published private(set) var route: Route
+    @Published private(set) var hasAccount: Bool
     @Published private(set) var isApplying = false
     /// Why the last confirm didn't go through; the screen stays put while it shows.
     @Published var problem: String?
@@ -161,10 +184,13 @@ final class SetupGuide: ObservableObject {
     @Published private(set) var wantsAWS = false
     let awsConnected: Bool
 
-    init(env: Environment, startAt: Step = .signIn) {
+    init(env: Environment, startAt: Step = .signIn, signedIn: Bool? = nil) {
         self.env = env
         self.firstStep = startAt
         self.step = startAt
+        let hasAccount = signedIn ?? !startAt.isSignIn
+        self.hasAccount = hasAccount
+        self.route = startAt == .account ? .accountOnly : hasAccount || startAt == .signIn ? .signedIn : .skipped
         let sounds = SoundCueSettings.load(env.defaults)
         // Sounds already on keep their pack; a new Mac starts on Garry's, which is the app's own.
         self.packID = sounds.enabled ? sounds.pack?.id ?? Self.customPackID : SoundPack.all.first?.id
@@ -178,7 +204,7 @@ final class SetupGuide: ObservableObject {
         self.screensaverInstalled = env.screensaverInstalled()
         self.screensaverAvailable = env.screensaverAvailable()
         self.awsConnected = env.awsConnected()
-        if startAt > .signIn { Self.markSeen(env.defaults) }
+        if !startAt.isSignIn { Self.markSeen(env.defaults) }
     }
 
     /// Sounds that are on with picks of the person's own, matching no pack. Kept as they are
@@ -188,6 +214,9 @@ final class SetupGuide: ObservableObject {
     // MARK: First run
 
     static let seenKey = "setupGuideSeen"
+    /// Set when sign-in is skipped, until someone signs in. The app then starts without the
+    /// setup window, and signing in later still leads to the screens that needed an account.
+    static let skippedSignInKey = "setupSignInSkipped"
 
     /// Settings people change by hand. Any of them saved means this Mac has been set up before
     /// the guide existed, so signing in again shouldn't walk them through it.
@@ -201,10 +230,22 @@ final class SetupGuide: ObservableObject {
         defaults.set(true, forKey: seenKey)
     }
 
-    /// Whether to walk someone through the guide after they sign in: only on a Mac that has
-    /// never shown it and has no settings of its own yet.
-    static func shouldShowAfterSignIn(_ defaults: UserDefaults) -> Bool {
+    /// Whether this Mac has never shown the guide and has no settings of its own yet.
+    static func isNewMac(_ defaults: UserDefaults) -> Bool {
         !defaults.bool(forKey: seenKey) && !savedSetupKeys.contains { defaults.object(forKey: $0) != nil }
+    }
+
+    static func skippedSignIn(_ defaults: UserDefaults) -> Bool { defaults.bool(forKey: skippedSignInKey) }
+
+    /// Whether more screens follow signing in: on a new Mac, or one whose owner skipped it before.
+    static func shouldShowAfterSignIn(_ defaults: UserDefaults) -> Bool {
+        isNewMac(defaults) || skippedSignIn(defaults)
+    }
+
+    /// Whether the app opens the setup window by itself. Not every morning for someone who
+    /// chose to go without an account.
+    static func shouldShowAtLaunch(signedIn: Bool, defaults: UserDefaults) -> Bool {
+        !signedIn && !skippedSignIn(defaults)
     }
 
     /// At launch. Someone already signed in set the app up before this guide existed (or saw
@@ -213,11 +254,35 @@ final class SetupGuide: ObservableObject {
         if signedIn { markSeen(defaults) }
     }
 
-    /// Sign-in is done; on to the first choice.
+    /// Sign-in is done; on to the first choice, or to what an account adds for someone who has
+    /// already been through the rest.
     func begin() {
+        if route == .signedIn, Self.skippedSignIn(env.defaults), !Self.isNewMac(env.defaults) { route = .accountOnly }
+        // Back to the first screen after skipping, then signed in: the whole guide, in order.
+        if route == .skipped, step == .signIn { route = .signedIn }
         Self.markSeen(env.defaults)
+        env.defaults.removeObject(forKey: Self.skippedSignInKey)
+        hasAccount = true
+        problem = nil
         step = .tools
         Task { await detectTools() }
+    }
+
+    /// Whether skipping sign-in leads anywhere. On a Mac that's already set up it doesn't, and
+    /// the window just closes.
+    var skipLeadsOn: Bool { step == .account ? route == .skipped : route == .skipped || Self.isNewMac(env.defaults) }
+
+    /// "Skip" on the first screen: on to everything that works without an account.
+    func skipSignIn() {
+        guard step == .signIn, !hasAccount else { return }
+        let leadsOn = skipLeadsOn
+        Self.markSeen(env.defaults)
+        env.defaults.set(true, forKey: Self.skippedSignInKey)
+        guard leadsOn else { return }
+        route = .skipped
+        // Only looked for, not connected: sounds and stay awake need to know what's here.
+        Task { await detectTools() }
+        advance()
     }
 
     func detectTools() async {
@@ -228,22 +293,41 @@ final class SetupGuide: ObservableObject {
 
     // MARK: Moving
 
-    /// The steps this run walks through: every one, less any this Mac can't offer.
-    var steps: [Step] { Step.allCases.filter { $0 != .awake || awakeAvailable } }
+    /// The steps this run walks through, less any this Mac can't offer.
+    var steps: [Step] {
+        let steps: [Step]
+        switch route {
+        case .signedIn:
+            steps = Step.allCases.filter { $0 != .account && ($0 != .signIn || firstStep == .signIn) }
+        case .skipped:
+            steps = Step.allCases.filter { !$0.needsAccount && $0 != .done && ($0 != .signIn || firstStep == .signIn) }
+                + (hasAccount ? [.tools, .alerts] : []) + [.done]
+        case .accountOnly:
+            steps = [firstStep.isSignIn ? firstStep : .account, .tools, .alerts, .done]
+        }
+        return steps.filter { $0 != .awake || awakeAvailable }
+    }
 
     /// "3 of 9", counting sign-in as the first.
     var stepNumber: Int { (steps.firstIndex(of: step) ?? 0) + 1 }
     var stepCount: Int { steps.count }
 
-    var canGoBack: Bool { step > firstStep && step > .tools && !isApplying }
-
-    func back() {
-        guard canGoBack, let index = steps.firstIndex(of: step), index > 0 else { return }
-        problem = nil
-        step = steps[index - 1]
+    private var previousStep: Step? {
+        guard let index = steps.firstIndex(of: step), index > 0 else { return nil }
+        let previous = steps[index - 1]
+        // Nothing to go back to once signed in.
+        return previous.isSignIn && hasAccount ? nil : previous
     }
 
-    /// "Not now": leaves this one as it is. A screen that can't apply here passes its reason.
+    var canGoBack: Bool { previousStep != nil && !isApplying }
+
+    func back() {
+        guard canGoBack, let previousStep else { return }
+        problem = nil
+        step = previousStep
+    }
+
+    /// "Skip": leaves this one as it is. A screen that can't apply here passes its reason.
     func skip(_ outcome: Outcome = .skipped) {
         guard !isApplying else { return }
         if step == .aws { wantsAWS = false }
@@ -254,7 +338,7 @@ final class SetupGuide: ObservableObject {
     /// The primary button: applies what this screen shows, then moves on. Safe to repeat;
     /// a choice that matches what's already set changes nothing.
     func confirm() async {
-        guard !isApplying, step != .signIn, step != .done else { return }
+        guard !isApplying, !step.isSignIn, step != .done else { return }
         isApplying = true
         problem = nil
         defer { isApplying = false }
@@ -267,14 +351,14 @@ final class SetupGuide: ObservableObject {
         case .alerts: await applyAlerts()
         case .screensaver: applyScreensaver()
         case .aws: applyAWS()
-        case .signIn, .done: break
+        case .signIn, .account, .done: break
         }
         if problem == nil { advance() }
     }
 
     private func advance() {
         problem = nil
-        if let next = steps.first(where: { $0 > step }) { step = next }
+        if let index = steps.firstIndex(of: step), index + 1 < steps.count { step = steps[index + 1] }
         if step == .alerts, notificationPermission == nil {
             Task { notificationPermission = await env.notificationPermission() }
         }

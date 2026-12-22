@@ -167,6 +167,7 @@ struct SettingsView: View {
     var onLoadInstances: (() async -> [Instance]?)?
     /// Reopens the setup guide at its first choice. Nil leaves the row out.
     var onRunSetupGuide: (() -> Void)?
+    var onSignIn: (() -> Void)?
     /// Shown inside the app window, whose sidebar picks the tab: no tab bar of its own.
     var embedded = false
     @State private var showCredits = false
@@ -1086,7 +1087,32 @@ struct SettingsView: View {
 
     // MARK: Account
 
+    @ViewBuilder
     private var accountTab: some View {
+        if account.email == nil && account.keyPrefix == nil { signedOutAccount } else { signedInAccount }
+    }
+
+    private var signedOutAccount: some View {
+        HStack(spacing: 14) {
+            ClawMark(size: 22)
+                .frame(width: 52, height: 52)
+                .background(LanternPalette.ground, in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Not signed in")
+                    .font(BrandFonts.sans(17, weight: .semibold))
+                Text("A free account adds your limits, cap alerts and the leaderboards. The rest works without one.")
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            PillButton(title: "Sign in", prominent: true) { onSignIn?() }
+        }
+        .padding(16)
+        .lanternGroup()
+    }
+
+    private var signedInAccount: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 14) {
                 Text(String((account.email ?? "?").prefix(1)).uppercased())

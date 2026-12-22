@@ -50,3 +50,12 @@ import Foundation
     #expect(!state.isEmpty)
     #expect(state.count >= 32)
 }
+
+@MainActor @Test func signUpOpensItsOwnPageAndComesBackToTheAppLikeSignIn() {
+    let login = AuthService.buildAuthURL(page: .login, codeChallenge: "c", state: "s")
+    let signup = AuthService.buildAuthURL(page: .signup, codeChallenge: "c", state: "s")
+    #expect(login.path == "/auth/login")
+    #expect(signup.path == "/auth/signup")
+    #expect(login.query == signup.query)
+    #expect(signup.query?.contains("desktop=1") == true)
+}
