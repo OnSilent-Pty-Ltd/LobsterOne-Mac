@@ -10,6 +10,8 @@ final class ScreensaverSnapshotWriter {
     private var hasSeenData = false
     private var lastQuota: QuotaState?
     private var lastBurn: SevenDayBurn?
+    /// The figures are this Mac's own count, with nobody signed in.
+    private var isLocal = false
 
     /// Extras beyond the polled figures. Setting one rewrites the file if there is data.
     var style: ScreensaverStyle = .standard { didSet { rewrite() } }
@@ -22,18 +24,37 @@ final class ScreensaverSnapshotWriter {
     }
 
     func update(quota: QuotaState, burn: SevenDayBurn?) {
-        if !quota.isOffline { hasSeenData = true }
+        if !quota.isOffline {
+            hasSeenData = true
+            isLocal = false
+        }
+        // The empty state of a signed-out app must not replace this Mac's own count.
+        guard !isLocal else { return }
         lastQuota = quota
         lastBurn = burn
+        rewrite()
+    }
+
+    /// Signed out: today's tokens counted on this Mac, and nothing the account would know.
+    func update(localTokens: Int, at date: Date = Date()) {
+        var quota = QuotaState.empty
+        quota.usedTokens = localTokens
+        quota.lastUpdated = date
+        quota.isOffline = false
+        hasSeenData = true
+        isLocal = true
+        lastQuota = quota
+        lastBurn = nil
         rewrite()
     }
 
     private func rewrite() {
         guard hasSeenData, let quota = lastQuota else { return }
         var snapshot = ScreensaverSnapshot.from(quota: quota, burn: lastBurn)
-        snapshot.style = style
+        // The leaderboard needs an account.
+        snapshot.style = isLocal ? .matrix : style
         snapshot.snow = snow
-        if style.showsLeaderboard, !leaderboards.isEmpty {
+        if !isLocal, style.showsLeaderboard, !leaderboards.isEmpty {
             snapshot.leaderboards = leaderboards
             // Screensavers from before several boards show the first.
             snapshot.leaderboard = leaderboards.first
@@ -56,6 +77,7 @@ final class ScreensaverSnapshotWriter {
     func remove() {
         lastWritten = nil
         hasSeenData = false
+        isLocal = false
         lastQuota = nil
         lastBurn = nil
         leaderboards = []

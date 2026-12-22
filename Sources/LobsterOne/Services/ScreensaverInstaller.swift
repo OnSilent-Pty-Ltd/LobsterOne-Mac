@@ -5,6 +5,9 @@ import AppKit
 /// usually do not, and then nothing here does anything.
 @MainActor
 enum ScreensaverInstaller {
+    /// Posted when the screensaver is installed or removed, wherever in the app that happened.
+    static let changed = Notification.Name("ai.lobsterone.screensaver.changed")
+
     static let installedURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Screen Savers/LobsterOne.saver")
 
@@ -32,6 +35,7 @@ enum ScreensaverInstaller {
         }
         DebugLog.shared.log("Screensaver installed (build \(version(at: installedURL) ?? "?"))")
         refreshSystemList(quitSettings: quitSettings)
+        NotificationCenter.default.post(name: changed, object: nil)
     }
 
     /// System Settings lists screensavers through a helper that scans the folder once, when it
@@ -55,6 +59,7 @@ enum ScreensaverInstaller {
         try FileManager.default.trashItem(at: installedURL, resultingItemURL: nil)
         DebugLog.shared.log("Screensaver moved to the Trash")
         refreshSystemList()
+        NotificationCenter.default.post(name: changed, object: nil)
     }
 
     /// On launch: an installed copy from an older app build is replaced. Someone who never

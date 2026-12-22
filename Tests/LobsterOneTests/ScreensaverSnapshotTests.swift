@@ -181,3 +181,28 @@ private func onlineQuota(tokens: Int = 7_600_000, updated: Date = Date(timeInter
     // Older screensavers read the first board from the old field.
     #expect(written.leaderboard?.key == "lines_net")
 }
+
+@MainActor
+@Test func writerShowsThisMacsCountWhenSignedOut() throws {
+    let url = tempFile()
+    let writer = ScreensaverSnapshotWriter(fileURL: url)
+    // A choice left from before signing out: the board needs an account.
+    writer.style = .leaderboard
+    writer.update(localTokens: 4_200, at: Date(timeIntervalSince1970: 1_800_000_000))
+    writer.snow = .off
+    // The signed-out app's empty state arrives too, and must not wipe the count.
+    writer.update(quota: .empty, burn: nil)
+
+    let local = try #require(ScreensaverSnapshot.decode(try Data(contentsOf: url)))
+    #expect(local.tokens == 4_200)
+    #expect(!local.isOffline)
+    #expect(local.style == .matrix)
+    #expect(local.snow == .off)
+    #expect(local.resetsAt == nil && local.percentUsed == 0 && local.sevenDay.isEmpty)
+
+    // Signing in: the account's figures and the choice take over.
+    writer.update(quota: onlineQuota(), burn: nil)
+    let account = try #require(ScreensaverSnapshot.decode(try Data(contentsOf: url)))
+    #expect(account.tokens == 7_600_000)
+    #expect(account.style == .leaderboard)
+}
