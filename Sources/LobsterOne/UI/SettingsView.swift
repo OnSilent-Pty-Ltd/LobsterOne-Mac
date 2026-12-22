@@ -147,7 +147,6 @@ struct SettingsView: View {
     let onDisconnect: (String) -> Void
     let onAddTool: (String) async throws -> Void
     let onRefreshSources: () async -> [SourceStatus]
-    var onScreensaverChanged: (Bool) -> Void = { _ in }
     var onTownInvitesChanged: (Bool) -> Void = { _ in }
     var onScreensaverStyleChanged: (ScreensaverStyle) -> Void = { _ in }
     var onScreensaverSnowChanged: (ScreensaverSnow) -> Void = { _ in }
@@ -1069,7 +1068,6 @@ struct SettingsView: View {
             screensaverError = error.localizedDescription
         }
         refreshScreensaver()
-        onScreensaverChanged(screensaverInstalled)
     }
 
     private func refreshScreensaver() {

@@ -74,7 +74,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let claudeSignInNotifier = ClaudeSignInNotifier()
     private let pushRegistration = PushRegistration()
     private let updateGate = UpdateInstallGate()
-    private let liveActivity = LiveActivityWatcher()
+    private lazy var liveActivity = LiveActivityWatcher(post: { [weak self] event in
+        ActivityEvent.broadcast(event)
+        MainActor.assumeIsolated { self?.localDayTokens.add(event.tokens) }
+    })
+    private lazy var localDayTokens = LocalDayTokens { [weak self] in self?.screensaverSnapshot.update(localTokens: $0) }
+    /// Signed in and reporting. Without it the screensaver runs on what this Mac knows.
+    private var isMonitoring = false
     private let dictation = DictationController()
     private lazy var dictationHUD = DictationHUD(controller: dictation)
     private let awsCosts = AWSCostService()
@@ -270,11 +276,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DebugLog.shared.log("Sparkle auto-install: \(updaterController.updater.automaticallyDownloadsUpdates)")
         DebugLog.shared.log("Sparkle auto-check: \(updaterController.updater.automaticallyChecksForUpdates), interval: \(Int(updaterController.updater.updateCheckInterval))s")
 
+        NotificationCenter.default.publisher(for: ScreensaverInstaller.changed)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.feedScreensaver() }
+            .store(in: &cancellables)
+
         let signedInKey = keychainService.readAPIKeyOrConfig()
         SetupGuide.noteLaunch(signedIn: signedInKey != nil, defaults: .standard)
         if let apiKey = signedInKey {
             startMonitoring(apiKey: apiKey)
         } else {
+            feedScreensaver()
             showSetupWizard()
         }
 
@@ -499,7 +511,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The app announces each response to the screensaver and, with nobody signed in, counts
+    /// the day's tokens from this Mac's logs. Only the screensaver listens, so none of it runs
+    /// unless it is installed.
+    private func feedScreensaver() {
+        guard ScreensaverWatch.isInstalled else {
+            liveActivity.stop()
+            localDayTokens.stop()
+            return
+        }
+        liveActivity.start()
+        if isMonitoring { localDayTokens.stop() } else { localDayTokens.start() }
+    }
+
     private func startMonitoring(apiKey: String) {
+        isMonitoring = true
         activityMonitor.start()
         pollingService.start(apiKey: apiKey)
         if configService.isCodexConfigured(), let codexKey = configService.readCodexAPIKey() {
@@ -518,8 +544,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         claudeScanner.start(apiKey: apiKey)
         pushRegistration.start(apiKey: apiKey)
-        // Only the screensaver listens, so there is nothing to announce without it.
-        if ScreensaverWatch.isInstalled { liveActivity.start() }
+        feedScreensaver()
         startConfigWatcher()
         // Checks hourly whether the daily AWS refresh is due; does nothing until AWS is connected.
         awsCosts.monitor.startDailySchedule()
@@ -644,9 +669,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             screensaverInstalled: { ScreensaverInstaller.isInstalled },
             screensaverStyle: { ScreensaverInstaller.chosenStyle },
             setScreensaverStyle: { [weak self] style in self?.screensaverStyleChanged(style) },
-            installScreensaver: { [weak self] in
+            installScreensaver: {
                 try ScreensaverInstaller.install()
-                self?.liveActivity.start()
                 if ScreensaverSystemState.read().choice != .lobsterOne { ScreensaverInstaller.openScreenSaverSettings() }
             },
             awsConnected: { [weak self] in self?.awsCosts.isConnected ?? false },
@@ -748,10 +772,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 self.townNotifier.removeAll()
             }
-        }
-        settingsView.onScreensaverChanged = { [weak self] installed in
-            guard let self else { return }
-            if installed { self.liveActivity.start() } else { self.liveActivity.stop() }
         }
 
         return settingsView
@@ -1190,6 +1210,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DebugLog.shared.log("Auth recovery exhausted — clearing credentials and showing setup wizard")
         try? keychainService.deleteAll()
         screensaverSnapshot.remove()
+        isMonitoring = false
+        feedScreensaver()
         townNotifier.removeAll()
         townNotifier.removeMessageBanners(threadId: nil)
         townNotifier.removeReactionBanners()
@@ -1364,7 +1386,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         codexScanner.stop()
         mistralVibeScanner.stop()
         claudeScanner.stop()
-        liveActivity.stop()
         activityMonitor.stop()
         configWatcher?.stop()
         configWatcher = nil
@@ -1385,6 +1406,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         try? keychainService.deleteAll()
         screensaverSnapshot.remove()
+        isMonitoring = false
+        feedScreensaver()
         townNotifier.removeAll()
         townNotifier.removeMessageBanners(threadId: nil)
         townNotifier.removeReactionBanners()
