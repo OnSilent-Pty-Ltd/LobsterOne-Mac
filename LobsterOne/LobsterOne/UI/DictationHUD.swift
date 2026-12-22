@@ -174,7 +174,7 @@ private struct DictationHUDView: View {
 
 /// Five Lobster bars that follow the voice. With Reduce Motion they hold still and brighten
 /// with the level instead of growing.
-private struct DictationLevelMeter: View {
+struct DictationLevelMeter: View {
     let level: Float
     /// False once the key is released and the last words are being read out.
     let live: Bool

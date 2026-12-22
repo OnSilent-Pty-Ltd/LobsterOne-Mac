@@ -20,7 +20,7 @@ The source is public so you can check exactly what the app does with your data. 
 ## Requirements
 
 - macOS 14 (Sonoma) or later. Dictation needs macOS 26.
-- A [LobsterOne](https://lobsterone.ai) account.
+- A [LobsterOne](https://lobsterone.ai) account for limits, dashboard, leaderboards and Town. The rest works without one.
 
 ## Building
 

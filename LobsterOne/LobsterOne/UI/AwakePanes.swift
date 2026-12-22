@@ -286,7 +286,7 @@ struct AwakeDonePicture: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             AwakeTimeline(tokens: Self.burst(0.03...0.13) + Self.burst(0.33...0.41), silence: 0.15...0.31,
-                          silenceNote: "40 min of tests, no tokens", turnEnds: 0.44, restart: 0.58, sleeps: 0.86,
+                          silenceNote: "40 min of tests, no tokens", turnEnds: 0.42, restart: 0.61, sleeps: 0.88,
                           quietNote: "\(quietMinutes) min quiet")
             HStack(spacing: 8) {
                 Text("A silent turn is still work. A late token starts the wait again.")

@@ -10,7 +10,7 @@ struct SetupGuideScreen: View {
 
     var body: some View {
         switch guide.step {
-        case .signIn: EmptyView()
+        case .signIn, .account: EmptyView()
         case .tools: ToolsScreen(guide: guide)
         case .claudeCode: ClaudeCodeScreen(guide: guide)
         case .sounds: SoundsScreen(guide: guide)
@@ -19,7 +19,7 @@ struct SetupGuideScreen: View {
             if let dictation {
                 DictationScreen(guide: guide, controller: dictation)
             } else {
-                GuidePage(title: "Dictation", detail: "Not available in this build.", prop: .symbol("mic")) { EmptyView() }
+                GuidePage(title: "Dictation", detail: "Not available in this build.") { EmptyView() }
             }
         case .alerts: AlertsScreen(guide: guide)
         case .screensaver: ScreensaverScreen(guide: guide)
@@ -31,98 +31,136 @@ struct SetupGuideScreen: View {
 
 // MARK: - Page
 
-/// What Garry holds up beside the headline: the step's own icon, from the Settings tab bar.
-enum GarryProp {
-    case glyph(AccentGlyph.Geometry)
-    case symbol(String)
-    case none
-}
-
-/// A headline, at most two lines on what it does and costs, Garry on his line, then the choice.
+/// A headline and a line or two on what it does and costs, then the choice. The picture beside
+/// it is `SetupStageView`'s.
 struct GuidePage<Content: View>: View {
     let title: String
     let detail: String
-    var prop: GarryProp = .none
-    /// Garry walks in place while something is switched on, and rests otherwise.
-    var walking = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title)
-                        .font(BrandFonts.sans(22, weight: .semibold))
-                        .tracking(-0.03 * 22)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(detail)
-                        .font(BrandFonts.sans(13.5))
-                        .foregroundStyle(PopoverPalette.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                GarryOnHisLine(walking: walking, prop: prop)
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(BrandFonts.sans(30, weight: .heavy))
+                    .tracking(-0.9)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(detail)
+                    .font(BrandFonts.sans(14.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.bottom, 4)
             content()
             Spacer(minLength: 0)
         }
         .padding(.horizontal, SetupWizard.sideMargin)
-        .padding(.top, 8)
+        .padding(.top, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
-/// Garry standing on a short line, as on the About tab, with the step's icon at his shoulder.
-struct GarryOnHisLine: View {
-    var walking: Bool
-    var prop: GarryProp = .none
-    var scale: CGFloat = 0.72
+// MARK: - Signing in
+
+/// The first thing anyone sees: whose app this is, what it does, and beside it the thing itself.
+struct WelcomeScreen: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                ClawMark(size: 26)
+                Text("LobsterOne").font(BrandFonts.sans(21, weight: .bold)).tracking(-0.6)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 20)
+            (Text("The social toolbox for ") + Text("AI engineers.").foregroundColor(PopoverPalette.brand))
+                .font(BrandFonts.sans(44, weight: .heavy))
+                .tracking(-1.5)
+                .lineSpacing(-3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 16) {
+                GuidePoint(glyph: LauncherGlyphs.dashboard, title: "See your limits before you hit them",
+                           detail: "Session, week and spend, in the menu bar.")
+                GuidePoint(glyph: LauncherGlyphs.crew, title: "Build alongside other people",
+                           detail: "Daily leaderboards, a town, and a crew of agents.")
+                GuidePoint(glyph: LauncherGlyphs.awake, title: "Better tools for your Mac",
+                           detail: "Stay awake, dictation, sounds. No account needed.")
+            }
+            .padding(.top, 28)
+            Spacer(minLength: 20)
+        }
+        .padding(.horizontal, SetupWizard.sideMargin)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+/// Asked again once everything that works without an account is set up, or when someone signs
+/// in later: what the account adds, and what it sends.
+struct AccountScreen: View {
+    @ObservedObject var guide: SetupGuide
 
     var body: some View {
-        VStack(spacing: 0) {
-            GarrySprite(walking: walking, scale: scale)
-                .overlay(alignment: .topTrailing) { propView.offset(x: 24, y: -6) }
-            Rectangle().fill(PopoverPalette.lineStrong).frame(width: 84 * scale + 20, height: 1)
-        }
-        // Room for the icon, so it stays inside the page margin.
-        .padding(.trailing, hasProp ? 14 : 0)
-        .accessibilityHidden(true)
-    }
-
-    private var hasProp: Bool {
-        if case .none = prop { return false }
-        return true
-    }
-
-    @ViewBuilder
-    private var propView: some View {
-        switch prop {
-        case .glyph(let geometry):
-            AccentGlyph(shape: geometry, size: 16)
-                .frame(width: 28, height: 28)
-                .background(PopoverPalette.blush, in: Circle())
-        case .symbol(let name):
-            Image(systemName: name)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(PopoverPalette.brand)
-                .frame(width: 28, height: 28)
-                .background(PopoverPalette.blush, in: Circle())
-        case .none:
-            EmptyView()
+        GuidePage(title: guide.route == .skipped ? "Now add your numbers" : "Sign in to LobsterOne",
+                  detail: guide.route == .skipped
+                      ? "What you've set up works on this Mac alone. A free account adds the rest."
+                      : "A free account adds the parts that need your usage.") {
+            VStack(alignment: .leading, spacing: 18) {
+                GuidePoint(glyph: LauncherGlyphs.dashboard, title: "Limits and spend",
+                           detail: "How much of your session and week is left, and when it resets.")
+                GuidePoint(symbol: "bell", title: "A warning before you're capped",
+                           detail: "A notification when your pace will run out early.")
+                GuidePoint(symbol: "trophy", title: "Leaderboards and the town",
+                           detail: "Today's lines, pull requests and active time against other builders.")
+            }
+            .padding(.top, 6)
+            GuideNote("We don't read your files. Your Mac sends usage numbers, plus the first prompt and file paths that sort your Claude Code sessions by project.")
+                .padding(.top, 8)
         }
     }
 }
 
-/// The Sand card every choice sits on.
+/// One reason, with the app's own line icon beside it.
+struct GuidePoint: View {
+    var glyph: String?
+    var symbol: String?
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 13) {
+            Group {
+                if let glyph {
+                    LauncherGlyph(data: glyph, size: 19)
+                } else if let symbol {
+                    Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+                }
+            }
+            .foregroundStyle(PopoverPalette.brand)
+            .frame(width: 22, height: 20)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(BrandFonts.sans(15, weight: .bold))
+                Text(detail)
+                    .font(BrandFonts.sans(13.5))
+                    .foregroundStyle(LanternPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The white card every choice sits on.
 struct GuideCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(spacing: 0, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PopoverPalette.card)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .lanternGroup()
     }
 }
 
@@ -203,10 +241,8 @@ private struct ToolsScreen: View {
     @ObservedObject var guide: SetupGuide
 
     var body: some View {
-        GuidePage(title: "Your tools",
-                  detail: "LobsterOne counts tokens in the coding tools you switch on. Each one gets a LobsterOne key in its settings file.",
-                  prop: .glyph(SettingsTab.tools.glyph),
-                  walking: !guide.tracked.isEmpty) {
+        GuidePage(title: "Which tools do you use?",
+                  detail: "LobsterOne counts tokens in the ones you switch on. Each gets a LobsterOne key in its settings file.") {
             if let tools = guide.tools {
                 GuideCard {
                     ForEach(Array(SetupGuide.Tool.allCases.enumerated()), id: \.element) { index, tool in
@@ -246,7 +282,7 @@ private struct ToolsScreen: View {
             Text(SettingsView.monogram(tool.title))
                 .font(BrandFonts.mono(12.5, weight: .bold))
                 .frame(width: 36, height: 36)
-                .background(PopoverPalette.background, in: RoundedRectangle(cornerRadius: 9))
+                .background(LanternPalette.ground, in: RoundedRectangle(cornerRadius: 9))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tool.title)
@@ -273,13 +309,10 @@ private struct ClaudeCodeScreen: View {
     @ObservedObject var guide: SetupGuide
 
     var body: some View {
-        GuidePage(title: "LobsterOne in Claude Code",
-                  detail: "A band above Claude Code's prompt: your project, a live trace of the work, and your crew while they're at it.",
-                  prop: .symbol("rectangle.bottomhalf.inset.filled"),
-                  walking: guide.claudeCodeMod == .notInstalled || guide.isApplying) {
+        GuidePage(title: "Add a band to Claude Code",
+                  detail: "It sits above the prompt, in the app and the terminal.") {
             switch guide.claudeCodeMod {
             case .claudeMissing:
-                ClaudeCodeBandPreview().opacity(0.45)
                 GuideCard {
                     GuideRow(title: "Claude Code isn't on this Mac",
                              detail: "The band lives inside Claude Code, so there's nothing to add yet.") { EmptyView() }
@@ -291,19 +324,23 @@ private struct ClaudeCodeScreen: View {
                              detail: "This build of LobsterOne doesn't include the band, so there's nothing to add.") { EmptyView() }
                 }
             case .installed:
-                ClaudeCodeBandPreview()
                 GuideCard {
                     GuideRow(title: "Already added", detail: "Manage it in Settings, Tools.", dot: PopoverPalette.dotActive) { EmptyView() }
                 }
             case .switchedOff:
-                ClaudeCodeBandPreview()
                 GuideCard {
                     GuideRow(title: "Switched off in Claude Code",
                              detail: "It was turned off from Claude Code's /plugin menu. Turn back on, or leave it off.",
                              dot: PopoverPalette.dotWaiting) { EmptyView() }
                 }
             case .notInstalled, nil:
-                ClaudeCodeBandPreview()
+                VStack(alignment: .leading, spacing: 18) {
+                    GuidePoint(symbol: "folder", title: "Which project you're in", detail: "Handy with several sessions open.")
+                    GuidePoint(symbol: "waveform.path", title: "What it's doing now", detail: "The file it's reading, the command it's running.")
+                    GuidePoint(glyph: LauncherGlyphs.crew, title: "Your crew at work", detail: "Agents you hire show up while they're on a job.")
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 8)
                 GuideNote("Adds a plugin to Claude Code from LobsterOne's folder. New sessions show it; a session that's already open shows it after /reload-plugins.")
             }
             if let problem = guide.problem {
@@ -346,41 +383,9 @@ struct ClaudeCodeBandPreview: View {
     var repo = "my-app"
     var status = "reading auth.ts"
 
-    private static let ground = Color(red: 0x1B / 255, green: 0x19 / 255, blue: 0x16 / 255)
-    private static let ink = Color(red: 0xF5 / 255, green: 0xF0 / 255, blue: 0xEA / 255)
-    private static let muted = Color(red: 0xA8 / 255, green: 0xA0 / 255, blue: 0x97 / 255)
-    private static let bubble = Color(red: 0x2C / 255, green: 0x28 / 255, blue: 0x23 / 255)
-    private static let bubbleLine = Color(red: 0x4A / 255, green: 0x44 / 255, blue: 0x3D / 255)
-    private static let working = Color(red: 0x2F / 255, green: 0xA3 / 255, blue: 0x6B / 255)
-
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    ClawMark(size: 15, color: .white)
-                    Text("LobsterOne").font(BrandFonts.sans(14, weight: .semibold)).tracking(-0.14)
-                }
-                Text(repo).font(BrandFonts.sans(12)).foregroundStyle(Self.muted)
-                HStack(spacing: 5) {
-                    CrewFace(face: "wren", name: "Wren", size: 20)
-                        .overlay(Circle().strokeBorder(Self.working, lineWidth: 1.5))
-                    HStack(spacing: 6) {
-                        Text("Wren").font(BrandFonts.sans(11.5, weight: .semibold))
-                        Text(status).font(BrandFonts.sans(11.5)).foregroundStyle(Self.ink.opacity(0.8))
-                    }
-                    .padding(.horizontal, 9)
-                    .frame(height: 20)
-                    .background(Self.bubble, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Self.bubbleLine, lineWidth: 1))
-                }
-                Spacer(minLength: 8)
-                Circle().fill(Self.working).frame(width: 8, height: 8)
-                Text("working").font(BrandFonts.sans(12)).foregroundStyle(Self.muted)
-            }
-            .foregroundStyle(Self.ink)
-            .padding(.horizontal, 14)
-            .frame(height: 44)
-            .background(Self.ground, in: RoundedRectangle(cornerRadius: 12))
+            ClaudeCodeBand(repo: repo, status: status)
             Text("How it looks above the prompt, in the Claude Code app and the terminal.")
                 .font(BrandFonts.sans(11.5))
                 .foregroundStyle(PopoverPalette.secondary)
@@ -391,20 +396,60 @@ struct ClaudeCodeBandPreview: View {
     }
 }
 
+/// The band alone.
+struct ClaudeCodeBand: View {
+    var repo = "my-app"
+    var status = "reading auth.ts"
+
+    private static let ground = Color(red: 0x1B / 255, green: 0x19 / 255, blue: 0x16 / 255)
+    private static let ink = Color(red: 0xF5 / 255, green: 0xF0 / 255, blue: 0xEA / 255)
+    private static let muted = Color(red: 0xA8 / 255, green: 0xA0 / 255, blue: 0x97 / 255)
+    private static let bubble = Color(red: 0x2C / 255, green: 0x28 / 255, blue: 0x23 / 255)
+    private static let bubbleLine = Color(red: 0x4A / 255, green: 0x44 / 255, blue: 0x3D / 255)
+    private static let working = Color(red: 0x2F / 255, green: 0xA3 / 255, blue: 0x6B / 255)
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                ClawMark(size: 15, color: .white)
+                Text("LobsterOne").font(BrandFonts.sans(14, weight: .semibold)).tracking(-0.14)
+            }
+            Text(repo).font(BrandFonts.sans(12)).foregroundStyle(Self.muted)
+            HStack(spacing: 5) {
+                CrewFace(face: "wren", name: "Wren", size: 20)
+                    .overlay(Circle().strokeBorder(Self.working, lineWidth: 1.5))
+                HStack(spacing: 6) {
+                    Text("Wren").font(BrandFonts.sans(11.5, weight: .semibold))
+                    Text(status).font(BrandFonts.sans(11.5)).foregroundStyle(Self.ink.opacity(0.8))
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 20)
+                .background(Self.bubble, in: Capsule())
+                .overlay(Capsule().strokeBorder(Self.bubbleLine, lineWidth: 1))
+            }
+            Spacer(minLength: 8)
+            Circle().fill(Self.working).frame(width: 8, height: 8)
+            Text("working").font(BrandFonts.sans(12)).foregroundStyle(Self.muted)
+        }
+        .foregroundStyle(Self.ink)
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(Self.ground, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
 // MARK: - Sounds
 
 private struct SoundsScreen: View {
     @ObservedObject var guide: SetupGuide
 
-    /// Six across fills the page's width; ten tiles make a row of six and a row of four.
-    private let columns = Array(repeating: GridItem(.fixed(82), spacing: 18, alignment: .top), count: 6)
+    /// Five across fills the page's width.
+    private let columns = Array(repeating: GridItem(.fixed(82), spacing: 11, alignment: .top), count: 5)
 
     var body: some View {
-        GuidePage(title: "Sounds",
-                  detail: "A short sound when a session starts, needs you, or finishes. Pick a pack, or keep it quiet.",
-                  prop: .glyph(SettingsTab.sounds.glyph),
-                  walking: guide.chosenPack != nil) {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+        GuidePage(title: "Hear when it needs you",
+                  detail: "A short sound when a session starts, needs you, or finishes. Pick a pack, or keep it quiet.") {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
                 NoSoundsTile(selected: guide.packID == nil) { guide.choosePack(nil) }
                 ForEach(SoundPack.all) { pack in
                     SoundPackCover(pack: pack, selected: guide.packID == pack.id, play: { guide.playSample(pack) }) { guide.choosePack(pack.id) }
@@ -448,7 +493,7 @@ private struct NoSoundsTile: View {
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(PopoverPalette.secondary)
                     .frame(width: 76, height: 52)
-                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: 8))
+                    .background(LanternPalette.ground, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 11)
                         .strokeBorder(selected ? PopoverPalette.brand : Color.clear, lineWidth: 2)
                         .padding(-4))
@@ -479,10 +524,8 @@ private struct DictationScreen: View {
     private var isAvailable: Bool { controller.availability == .available }
 
     var body: some View {
-        GuidePage(title: "Dictation",
-                  detail: "Hold a key, talk, and the words are typed where your cursor is. Speech is turned into text on this Mac.",
-                  prop: .symbol("mic"),
-                  walking: guide.dictationOn && isAvailable) {
+        GuidePage(title: "Talk instead of type",
+                  detail: "Hold a key, talk, and the words are typed where your cursor is. Speech is turned into text on this Mac.") {
             GuideCard {
                 if let explanation = DictationController.unavailableExplanation(
                     controller.availability, osVersion: ProcessInfo.processInfo.operatingSystemVersion) {
@@ -564,8 +607,7 @@ private struct DictationScreen: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .background(PopoverPalette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("How it works: hold \(controller.shortcut.displayName), talk, let go, and the words are typed where your cursor is.")
     }
@@ -652,10 +694,8 @@ private struct AwakeScreen: View {
     @ObservedObject var guide: SetupGuide
 
     var body: some View {
-        GuidePage(title: "Stay awake",
-                  detail: "Your Mac stays up while an agent is working, then sleeps once they are all done.",
-                  prop: .symbol("moon"),
-                  walking: guide.awakeOn) {
+        GuidePage(title: "Awake while agents work",
+                  detail: "Your Mac stays up while an agent is busy, then sleeps once they are all done.") {
             GuideCard {
                 GuideRow(title: "Stay awake while agents work", detail: "Claude Code and Codex.") {
                     GuideSwitch(label: "Stay awake while agents work", isOn: $guide.awakeOn)
@@ -699,10 +739,8 @@ private struct AlertsScreen: View {
     @ObservedObject var guide: SetupGuide
 
     var body: some View {
-        GuidePage(title: "Usage cap alerts",
-                  detail: "A notification when your pace will hit the session or weekly cap before it resets.",
-                  prop: .glyph(SettingsTab.notifications.glyph),
-                  walking: guide.paceAlertsOn) {
+        GuidePage(title: "Know before you're capped",
+                  detail: "A notification when your pace will hit the session or weekly cap before it resets.") {
             GuideCard {
                 GuideRow(title: "Alert me", detail: "At most one per cap each time it resets.") {
                     GuideSwitch(label: "Usage cap alerts", isOn: $guide.paceAlertsOn)
@@ -720,15 +758,6 @@ private struct AlertsScreen: View {
                     }
                 }
             }
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("What one looks like")
-                    .font(BrandFonts.sans(13, weight: .medium))
-                    .foregroundStyle(PopoverPalette.secondary)
-                    .padding(.leading, 2)
-                AlertPreview(lifted: false)
-            }
-            .opacity(guide.paceAlertsOn ? 1 : 0.5)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await guide.refreshNotificationPermission() }
@@ -760,20 +789,14 @@ private struct ScreensaverScreen: View {
     @ObservedObject var guide: SetupGuide
 
     var body: some View {
-        GuidePage(title: "Screensaver",
-                  detail: "Your day in tokens, on the screen while you're away. Pick a design; you can switch any time.",
-                  prop: .glyph(SettingsTab.screensaver.glyph),
-                  walking: guide.screensaverAvailable) {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(ScreensaverStyle.allCases, id: \.self) { style in tile(style) }
-            }
-            .padding(.top, 4)
-            .allowsHitTesting(guide.screensaverAvailable)
-            .opacity(guide.screensaverAvailable ? 1 : 0.45)
-
+        GuidePage(title: "Watch your tokens fall",
+                  detail: "A screensaver drawn from your day's work. Pick a design; you can switch any time.") {
             GuideCard {
                 if guide.screensaverAvailable {
-                    GuideRow(title: guide.screensaverStyle.title, detail: guide.screensaverStyle.summary) { EmptyView() }
+                    ForEach(Array(ScreensaverStyle.allCases.enumerated()), id: \.element) { index, style in
+                        if index > 0 { GuideDivider() }
+                        row(style)
+                    }
                 } else {
                     GuideRow(title: "Not in this build", detail: "The screensaver isn't included in this build, so there's nothing to install.") { EmptyView() }
                 }
@@ -790,33 +813,57 @@ private struct ScreensaverScreen: View {
         }
     }
 
-    private func tile(_ style: ScreensaverStyle) -> some View {
+    private func row(_ style: ScreensaverStyle) -> some View {
         let chosen = style == guide.screensaverStyle
+        // The board is read with the account's sign-in; the rain needs only this Mac.
+        let locked = style.showsLeaderboard && !guide.hasAccount
         return Button { guide.screensaverStyle = style } label: {
-            VStack(spacing: 7) {
+            HStack(spacing: 14) {
                 Group {
                     if let image = ScreensaverInstaller.previewImage(style) {
                         Image(nsImage: image).resizable().aspectRatio(16 / 9, contentMode: .fill)
                     } else {
-                        Rectangle().fill(PopoverPalette.card)
+                        Rectangle().fill(LanternPalette.ground)
                     }
                 }
-                .frame(width: 124, height: 70)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 11)
-                    .strokeBorder(chosen ? PopoverPalette.brand : Color.clear, lineWidth: 2)
-                    .padding(-4))
-                Text(style.title)
-                    .font(BrandFonts.sans(12.5, weight: chosen ? .semibold : .regular))
-                    .foregroundStyle(chosen ? PopoverPalette.brandText : PopoverPalette.secondary)
-                    .lineLimit(1)
+                .frame(width: 104, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(style.title).font(BrandFonts.sans(14.5, weight: .semibold))
+                    Text(locked ? "Needs an account. Switch to it once you've signed in." : style.summary)
+                        .font(BrandFonts.sans(12.5))
+                        .foregroundStyle(LanternPalette.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                GuideRadio(chosen: chosen)
             }
-            .frame(width: 128)
+            .padding(14)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(style.title). \(style.summary)")
+        .disabled(locked)
+        .opacity(locked ? 0.55 : 1)
+        .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// The ring at the end of a row that is one choice of several.
+struct GuideRadio: View {
+    let chosen: Bool
+
+    var body: some View {
+        ZStack {
+            if chosen {
+                Circle().strokeBorder(PopoverPalette.brand, lineWidth: 5)
+            } else {
+                Circle().strokeBorder(PopoverPalette.lineStrong, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
     }
 }
 
@@ -826,25 +873,17 @@ private struct AWSScreen: View {
     @ObservedObject var guide: SetupGuide
 
     var body: some View {
-        GuidePage(title: "AWS costs",
-                  detail: "If you run things on AWS: this month's spend per account, next to your Claude usage.",
-                  prop: .glyph(SettingsTab.aws.glyph)) {
-            HStack(alignment: .top, spacing: 20) {
-                AWSExample()
-                    .frame(width: 330)
-                VStack(alignment: .leading, spacing: 14) {
-                    fact("AWS Cost Explorer bills $0.01 a refresh, about once a day.")
-                    fact("Keys and figures stay on this Mac.")
-                    Text(guide.awsConnected ? "Already connected. Manage it in Settings, AWS."
-                         : "Set up AWS opens Settings on the AWS tab when this guide ends.")
-                        .font(BrandFonts.sans(12))
-                        .foregroundStyle(guide.awsConnected ? PopoverPalette.secondary : PopoverPalette.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
-                }
-                .padding(.top, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        GuidePage(title: "Keep an eye on AWS",
+                  detail: "If you run things on AWS: this month's spend per account, in the menu bar.") {
+            VStack(alignment: .leading, spacing: 14) {
+                fact("Set an amount per account and get a notification past it.")
+                fact("Keys and figures stay on this Mac.")
+                fact("AWS Cost Explorer bills $0.01 a refresh, about once a day.")
             }
+            .padding(.top, 4)
+            GuideNote(guide.awsConnected ? "Already connected. Manage it in Settings, AWS."
+                      : "Adding it opens Settings on the AWS tab when this guide ends.")
+                .padding(.top, 6)
         }
     }
 
@@ -854,7 +893,7 @@ private struct AWSScreen: View {
                 .foregroundStyle(PopoverPalette.seagrass)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
             Text(text)
-                .font(BrandFonts.sans(13))
+                .font(BrandFonts.sans(14.5))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -862,7 +901,7 @@ private struct AWSScreen: View {
 
 /// What the AWS page looks like, drawn with its own pieces from made-up figures and marked
 /// as an example. Static: no monitor, no network, nothing read from disk.
-private struct AWSExample: View {
+struct AWSExample: View {
     private static let accounts = [
         AccountCost(accountId: "000000000001", name: "Acme production", thisMonth: 214.40, lastMonth: 301.10, forecast: 388.00),
         AccountCost(accountId: "000000000002", name: "Acme staging", thisMonth: 48.90, lastMonth: 92.30, forecast: 86.00),
@@ -915,8 +954,7 @@ private struct AWSExample: View {
                                isExpanded: false, toggle: {}, openBilling: {})
             }
         }
-        .background(PopoverPalette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .lanternGroup()
         // A picture of the page, not the page: nothing in it responds.
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
@@ -929,12 +967,12 @@ private struct AWSExample: View {
 private struct DoneScreen: View {
     @ObservedObject var guide: SetupGuide
 
-    private var steps: [SetupGuide.Step] { guide.steps.filter { $0 != .signIn && $0 != .done } }
+    private var steps: [SetupGuide.Step] { guide.steps.filter { !$0.isSignIn && $0 != .done } }
 
     var body: some View {
-        GuidePage(title: "All set",
-                  detail: "Garry's in your menu bar. Everything here can be changed in Settings.",
-                  walking: true) {
+        GuidePage(title: "You're set up",
+                  detail: guide.hasAccount ? "Everything here can be changed in Settings."
+                      : "Everything here can be changed in Settings. For limits and leaderboards, sign in from the menu bar any time.") {
             GuideCard {
                 ForEach(Array(steps.enumerated()), id: \.element) { index, step in
                     if index > 0 { GuideDivider() }
@@ -949,13 +987,13 @@ private struct DoneScreen: View {
         let value: String
         switch outcome {
         case .on(let text), .off(let text), .failed(let text): value = text
-        case .skipped: value = "Not now"
+        case .skipped: value = "Skipped"
         }
         return HStack(spacing: 12) {
             mark(outcome)
             Text(step.summaryTitle)
                 .font(BrandFonts.sans(13.5, weight: .semibold))
-                .frame(width: 128, alignment: .leading)
+                .frame(width: 122, alignment: .leading)
             Text(value)
                 .font(BrandFonts.sans(13))
                 .foregroundStyle(outcome == .skipped ? PopoverPalette.tertiary
@@ -965,7 +1003,7 @@ private struct DoneScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8.5)
         .accessibilityElement(children: .combine)
     }
 

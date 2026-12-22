@@ -321,6 +321,9 @@ struct MenuPopoverView: View {
     /// the first poll is on its way nothing is known to be wrong, so it says nothing. Then Claude
     /// Code's own login, when it is ending or has ended.
     private func connectionNote(now: Date) -> ConnectionNote? {
+        if !controller.signedIn {
+            return ConnectionNote(text: "Sign in to see your limits and the leaderboard.", action: "Sign in", perform: .signIn)
+        }
         if isOffline {
             return ConnectionNote(text: controller.quotaState.offlineReason, action: "Try again", perform: .refresh, critical: true)
         }

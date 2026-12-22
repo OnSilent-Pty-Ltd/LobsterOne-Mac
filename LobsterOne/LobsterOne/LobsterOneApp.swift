@@ -126,6 +126,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// Opening the app again while setup is open brings the window back: with no Dock icon,
+    /// there is no other way to find one left behind another app.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard let setupWindow, setupWindow.isVisible else { return true }
+        setupWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return false
+    }
+
     /// Keeps the app from being napped, and nothing more. Plain `.userInitiated` also stops the
     /// Mac from sleeping when idle, which this app did for as long as it ran; whether the Mac
     /// stays awake is the Awake engine's call alone.
@@ -196,6 +205,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         migrateFromRobocog()
 
         statusBar.onSignOut = { [weak self] in self?.signOut() }
+        statusBar.onSignIn = { [weak self] in self?.showSetupWizard(startAt: .account) }
         statusBar.onQuit = { NSApp.terminate(nil) }
         statusBar.onCheckForUpdates = { [weak self] in
             self?.checkForUpdatesOnRequest()
@@ -286,8 +296,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let apiKey = signedInKey {
             startMonitoring(apiKey: apiKey)
         } else {
+            statusBar.signedIn = false
             feedScreensaver()
-            showSetupWizard()
+            // AWS works without an account. Checks hourly whether a refresh is due; does nothing until connected.
+            awsCosts.monitor.startDailySchedule()
+            if SetupGuide.shouldShowAtLaunch(signedIn: false, defaults: .standard) { showSetupWizard() }
         }
 
         pollingService.$quotaState
@@ -526,6 +539,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startMonitoring(apiKey: String) {
         isMonitoring = true
+        statusBar.signedIn = true
         activityMonitor.start()
         pollingService.start(apiKey: apiKey)
         if configService.isCodexConfigured(), let codexKey = configService.readCodexAPIKey() {
@@ -584,18 +598,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The first-run window: sign-in, then the setup guide on a Mac that hasn't been set up.
-    /// `startAt: .tools` reopens the guide for someone signed in, from Settings.
+    /// From Settings it reopens past sign-in; `.account` is signing in later.
     private func showSetupWizard(startAt: SetupGuide.Step = .signIn) {
         if let existing = setupWindow, existing.isVisible {
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
         }
-        let guide = SetupGuide(env: makeSetupGuideEnvironment(), startAt: startAt)
-        if startAt > .signIn { Task { await guide.detectTools() } }
+        let guide = SetupGuide(env: makeSetupGuideEnvironment(), startAt: startAt, signedIn: isMonitoring)
+        if !startAt.isSignIn { Task { await guide.detectTools() } }
         let wizardView = SetupWizard(
             guide: guide,
             dictation: dictation,
+            onBrowserClosed: { [weak self] in
+                self?.setupWindow?.makeKeyAndOrderFront(nil)
+                NSApp.activate()
+            },
             onSignedIn: { [weak self] in
                 // Monitoring starts as soon as the keys are saved, so closing the window
                 // part-way through the guide leaves a working app.
@@ -611,16 +629,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: SetupWizard.size),
-            styleMask: [.titled, .closable],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.contentView = NSHostingView(rootView: wizardView)
+        let host = NSHostingView(rootView: wizardView)
+        // The content runs under the title bar; without this its height is added below the button bar.
+        host.safeAreaRegions = []
+        window.contentView = host
         window.title = "LobsterOne Setup"
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
         window.backgroundColor = PopoverPalette.backgroundNS
         window.isReleasedWhenClosed = false
-        window.level = .floating
+        // An ordinary window, not a floating one: it would sit on top of the sign-in page and of
+        // System Settings, which the guide sends people to.
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -739,6 +763,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             AppShellWindow.shared.close()
             self?.signOut()
         }
+        settingsView.onSignIn = { [weak self] in
+            // Closed first: its pages hold what they read when they opened, and signing in changes it.
+            AppShellWindow.shared.close()
+            self?.showSetupWizard(startAt: .account)
+        }
         settingsView.onCheckForUpdates = { [weak self] in
             self?.checkForUpdatesOnRequest()
         }
@@ -759,7 +788,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsView.onRunSetupGuide = { [weak self] in
             // Closed first: its pages hold what they read when they opened, and the guide changes it.
             AppShellWindow.shared.close()
-            self?.showSetupWizard(startAt: .tools)
+            guard let self else { return }
+            self.showSetupWizard(startAt: self.isMonitoring ? .tools : .claudeCode)
         }
         settingsView.onTownInvitesChanged = { [weak self] enabled in
             guard let self else { return }
@@ -1211,6 +1241,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         try? keychainService.deleteAll()
         screensaverSnapshot.remove()
         isMonitoring = false
+        statusBar.signedIn = false
         feedScreensaver()
         townNotifier.removeAll()
         townNotifier.removeMessageBanners(threadId: nil)
@@ -1338,7 +1369,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func addSource(_ sourceType: String) async throws {
         guard let tokens = try? keychainService.getTokens() else {
-            throw NSError(domain: "LobsterOne", code: 1, userInfo: [NSLocalizedDescriptionKey: "Not signed in. Sign out and sign in again."])
+            throw NSError(domain: "LobsterOne", code: 1, userInfo: [NSLocalizedDescriptionKey: "Not signed in. Sign in from Settings, Account."])
         }
 
         // Refresh the id token — it may have expired since initial login
@@ -1407,6 +1438,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         try? keychainService.deleteAll()
         screensaverSnapshot.remove()
         isMonitoring = false
+        statusBar.signedIn = false
         feedScreensaver()
         townNotifier.removeAll()
         townNotifier.removeMessageBanners(threadId: nil)

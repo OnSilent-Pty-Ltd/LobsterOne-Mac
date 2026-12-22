@@ -249,7 +249,7 @@ private final class FakeMac {
     #expect(guide.step == .dictation)
     guide.back()
     #expect(guide.step == .sounds)
-    #expect(guide.stepCount == SetupGuide.Step.allCases.count - 1)
+    #expect(guide.steps == [.tools, .claudeCode, .sounds, .dictation, .alerts, .screensaver, .aws, .done])
 }
 
 @MainActor @Test func setupGuideTurnsStayAwakeOnOnceWithTheChosenWait() async {
@@ -341,4 +341,81 @@ private final class FakeMac {
 
     #expect(mac.calls.isEmpty)
     #expect(guide.outcomes[.claudeCode] == .skipped)
+}
+
+@MainActor @Test func setupGuideWithoutAnAccountOffersEverythingThatNeedsNoneThenAsksAgain() {
+    let mac = FakeMac()
+    mac.awakeAvailable = true
+    let guide = SetupGuide(env: mac.env)
+    guide.skipSignIn()
+    var seen: [SetupGuide.Step] = []
+    while guide.step != .done {
+        seen.append(guide.step)
+        guide.skip()
+    }
+    #expect(seen == [.claudeCode, .sounds, .awake, .dictation, .screensaver, .aws, .account])
+    #expect(!guide.hasAccount)
+    // Nothing that needs an account was touched.
+    #expect(mac.calls.isEmpty)
+}
+
+@MainActor @Test func setupGuideGoesOnToToolsAndAlertsWhenTheSecondAskIsTaken() {
+    let mac = FakeMac()
+    let guide = SetupGuide(env: mac.env)
+    guide.skipSignIn()
+    while guide.step != .account { guide.skip() }
+    guide.begin()
+    #expect(guide.step == .tools)
+    // Signed in: no way back to the offer.
+    #expect(!guide.canGoBack)
+    guide.skip()
+    #expect(guide.step == .alerts)
+    guide.skip()
+    #expect(guide.step == .done)
+    #expect(!SetupGuide.skippedSignIn(mac.defaults))
+}
+
+@MainActor @Test func setupGuideGoingBackToSignInWalksTheWholeGuide() {
+    let mac = FakeMac()
+    let guide = SetupGuide(env: mac.env)
+    guide.skipSignIn()
+    #expect(guide.canGoBack)
+    guide.back()
+    #expect(guide.step == .signIn)
+    // Skipping a second time still leads on, though the guide now counts as seen.
+    #expect(guide.skipLeadsOn)
+    guide.begin()
+    #expect(guide.step == .tools)
+    #expect(guide.steps.contains(.sounds))
+    #expect(!guide.steps.contains(.account))
+}
+
+@MainActor @Test func setupGuideSigningInLaterShowsOnlyWhatTheAccountAdds() {
+    let mac = FakeMac()
+    let first = SetupGuide(env: mac.env)
+    first.skipSignIn()
+
+    let later = SetupGuide(env: mac.env, startAt: .account)
+    #expect(!later.skipLeadsOn)
+    #expect(SetupGuide.shouldShowAfterSignIn(mac.defaults))
+    later.begin()
+    #expect(later.steps == [.account, .tools, .alerts, .done])
+    #expect(later.step == .tools)
+}
+
+@MainActor @Test func setupWindowStaysAwayAtLaunchOnceSignInIsSkipped() {
+    let mac = FakeMac()
+    #expect(SetupGuide.shouldShowAtLaunch(signedIn: false, defaults: mac.defaults))
+    #expect(!SetupGuide.shouldShowAtLaunch(signedIn: true, defaults: mac.defaults))
+    SetupGuide(env: mac.env).skipSignIn()
+    #expect(!SetupGuide.shouldShowAtLaunch(signedIn: false, defaults: mac.defaults))
+}
+
+@MainActor @Test func setupSkippedOnAMacAlreadySetUpLeadsNowhere() {
+    let mac = FakeMac()
+    SetupGuide.markSeen(mac.defaults)
+    let guide = SetupGuide(env: mac.env)
+    #expect(!guide.skipLeadsOn)
+    guide.skipSignIn()
+    #expect(guide.step == .signIn)
 }

@@ -14,8 +14,14 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
     nonisolated static let callbackScheme = "lobsterone"
     static let redirectURI = "lobsterone://auth/callback"
     static let webLoginURL = "https://app.lobsterone.ai/auth/login"
+    static let webSignupURL = "https://app.lobsterone.ai/auth/signup"
+
+    /// Which web page a sign-in opens on. Both come back to the app signed in.
+    enum Page { case login, signup }
 
     nonisolated(unsafe) private weak var presentationWindow: NSWindow?
+    /// The browser window open now, so the person can call it off from the app.
+    private var webSession: ASWebAuthenticationSession?
 
     struct AuthResult {
         let idToken: String
@@ -99,13 +105,13 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
 
     // MARK: - Sign In (Authorization Code + PKCE)
 
-    func signIn() async throws -> AuthResult {
+    func signIn(page: Page = .login) async throws -> AuthResult {
         precondition(!Self.clientId.isEmpty, "AuthService.clientId must be set. Deploy CDK (Task 12) and update this value.")
         let codeVerifier = Self.generateCodeVerifier()
         let codeChallenge = Self.codeChallenge(for: codeVerifier)
         let state = Self.generateState()
 
-        let authURL = buildAuthURL(codeChallenge: codeChallenge, state: state)
+        let authURL = Self.buildAuthURL(page: page, codeChallenge: codeChallenge, state: state)
         let callbackURL = try await performWebAuth(url: authURL)
 
         guard let result = Self.parseCallback(from: callbackURL) else {
@@ -133,6 +139,11 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
                 email: decodeEmailFromJWT(idToken)
             )
         }
+    }
+
+    /// Closes the browser window; `signIn` then throws `AuthError.cancelled`.
+    func cancelSignIn() {
+        webSession?.cancel()
     }
 
     // MARK: - Token Refresh
@@ -195,8 +206,8 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
 
     // MARK: - Private
 
-    private func buildAuthURL(codeChallenge: String, state: String) -> URL {
-        var components = URLComponents(string: Self.webLoginURL)!
+    static func buildAuthURL(page: Page, codeChallenge: String, state: String) -> URL {
+        var components = URLComponents(string: page == .signup ? webSignupURL : webLoginURL)!
         components.queryItems = [
             URLQueryItem(name: "desktop", value: "1"),
             URLQueryItem(name: "client_id", value: Self.clientId),
@@ -208,13 +219,16 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
     }
 
     private func performWebAuth(url: URL) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
+        defer { webSession = nil }
+        return try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(
                 url: url,
                 callbackURLScheme: Self.callbackScheme
             ) { callbackURL, error in
                 if let error {
-                    continuation.resume(throwing: error)
+                    // Closing the window is a change of mind, not a failure.
+                    let closed = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+                    continuation.resume(throwing: closed ? AuthError.cancelled : error)
                 } else if let callbackURL {
                     continuation.resume(returning: callbackURL)
                 } else {
@@ -223,6 +237,7 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
             }
             session.presentationContextProvider = self
             session.prefersEphemeralWebBrowserSession = false
+            webSession = session
             session.start()
         }
     }
@@ -276,9 +291,18 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
     }
 }
 
-enum AuthError: Error {
+enum AuthError: LocalizedError {
     case codeParsingFailed
     case tokenExchangeFailed
     case tokenRefreshFailed
     case cancelled
+
+    var errorDescription: String? {
+        switch self {
+        case .codeParsingFailed: "The browser came back without a sign-in. Try again."
+        case .tokenExchangeFailed: "LobsterOne couldn't finish signing you in. Check your connection and try again."
+        case .tokenRefreshFailed: "Your sign-in has expired. Sign in again."
+        case .cancelled: "Sign-in was cancelled."
+        }
+    }
 }
