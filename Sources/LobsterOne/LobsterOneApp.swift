@@ -633,7 +633,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.contentView = NSHostingView(rootView: wizardView)
+        let host = NSHostingView(rootView: wizardView)
+        // The content runs under the title bar; without this its height is added below the button bar.
+        host.safeAreaRegions = []
+        window.contentView = host
         window.title = "LobsterOne Setup"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
