@@ -227,6 +227,10 @@ struct SetupWizard: View {
                            busy: guide.isApplying, run: confirm), skip)
         case .screensaver:
             guard guide.screensaverAvailable else { return (Action(title: "Continue", run: confirm), nil) }
+            if guide.isPickingScreensaver {
+                return (Action(title: "Continue", run: confirm),
+                        guide.screensaverChosen ? nil : Action(title: "Open System Settings") { guide.openScreensaverPicker() })
+            }
             return (Action(title: guide.screensaverInstalled ? "Use this design" : "Install", run: confirm), skip)
         case .aws:
             guard !guide.awsConnected else { return (Action(title: "Continue", run: confirm), nil) }

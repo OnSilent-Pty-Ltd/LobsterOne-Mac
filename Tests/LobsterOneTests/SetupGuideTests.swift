@@ -21,6 +21,7 @@ private final class FakeMac {
     var awakeMinutes = 10
     var permission: PaceNotifier.Permission = .notAsked
     var screensaverInstalled = false
+    var screensaverChosen = true
     var style = ScreensaverStyle.standard
     var band: ClaudeCodeMod.State = .notInstalled
     var bandError: Error?
@@ -64,6 +65,8 @@ private final class FakeMac {
             screensaverStyle: { self.style },
             setScreensaverStyle: { self.style = $0; self.calls.append("style \($0.rawValue)") },
             installScreensaver: { self.screensaverInstalled = true; self.calls.append("install") },
+            screensaverChosen: { self.screensaverChosen },
+            openScreensaverPicker: { self.calls.append("picker") },
             awsConnected: { false },
             claudeCodeMod: { self.band },
             addClaudeCodeMod: {
@@ -196,6 +199,42 @@ private final class FakeMac {
     guide.back()
     await guide.confirm()
     #expect(mac.calls == ["style leaderboard", "install"])
+}
+
+@MainActor @Test func setupGuideStaysToSayHowToChooseTheScreensaver() async {
+    let mac = FakeMac()
+    mac.screensaverChosen = false
+    let guide = await mac.guide(at: .screensaver)
+    await guide.confirm()
+    #expect(guide.step == .screensaver)
+    #expect(guide.isPickingScreensaver)
+    #expect(guide.outcomes[.screensaver] == .off("Installed, not chosen in macOS yet"))
+
+    // The second press moves on, and doesn't claim it's in use.
+    await guide.confirm()
+    #expect(guide.step == .aws)
+    #expect(!guide.isPickingScreensaver)
+    #expect(guide.outcomes[.screensaver] == .off("Installed, not chosen in macOS yet"))
+    #expect(mac.calls.filter { $0 == "install" }.count == 1)
+
+    // Chosen in System Settings meanwhile: the last screen says so.
+    mac.screensaverChosen = true
+    guide.skip()
+    #expect(guide.step == .done)
+    #expect(guide.outcomes[.screensaver] == .on(guide.screensaverStyle.title))
+}
+
+@MainActor @Test func setupGuideOpensThePickerForAScreensaverInstalledBefore() async {
+    let mac = FakeMac()
+    mac.screensaverInstalled = true
+    mac.screensaverChosen = false
+    let guide = await mac.guide(at: .screensaver)
+    await guide.confirm()
+    #expect(guide.isPickingScreensaver)
+    #expect(mac.calls == ["picker"])
+    await guide.confirm()
+    #expect(guide.step == .aws)
+    #expect(mac.calls == ["picker"])
 }
 
 @MainActor @Test func setupGuideAWSOpensSettingsOnlyWhenAskedFor() async {
