@@ -31,13 +31,19 @@ nonisolated struct Worktree: Identifiable, Equatable, Sendable {
     /// Untracked dependency folders (or links to one) inside it, by relative path. They make git call
     /// the checkout dirty, hold nothing that an install does not bring back, and go before it does.
     var dependencies: [String] = []
+    /// Files git ignores that nothing brings back (`WorktreeIgnored`), by relative path; a folder ends
+    /// in a slash. Git deletes them with the checkout and does not say so.
+    var ignored: [String] = []
     /// On disk, once measured.
     var bytes: Int?
     /// The tool that made it and keeps its own record of it ("Paseo", "Orca", "T3 Code"); nil for Claude Code's.
     var tool: String?
 
-    /// Removing it loses nothing: no file outside a commit, and the branch stays.
+    /// The person may remove it: git sees no unsaved work, and the branch stays. Its `ignored` files
+    /// would go, so they are named first.
     var canRemove: Bool { state == .merged || state == .unmerged }
+    /// Removing it loses nothing, so it may go in a batch or by itself.
+    var isClearable: Bool { state == .merged && ignored.isEmpty }
 }
 
 nonisolated struct WorktreeSnapshot: Equatable, Sendable {
@@ -62,7 +68,8 @@ nonisolated struct WorktreeSnapshot: Equatable, Sendable {
     var blocked: [String] = []
 
     var trees: [Worktree] { repositories.flatMap(\.trees) }
-    var merged: [Worktree] { trees.filter { $0.state == .merged } }
+    /// Merged, with no ignored files of their own: what a batch and the auto-clean may take.
+    var clearable: [Worktree] { trees.filter(\.isClearable) }
     /// True once every worktree has a size.
     var isMeasured: Bool { trees.allSatisfy { $0.bytes != nil } }
 
@@ -77,7 +84,7 @@ nonisolated struct WorktreeSnapshot: Equatable, Sendable {
 /// - Worktrees: the folders in each repository's `.claude/worktrees`, matched to git by their `.git` file,
 ///   and the worktrees git lists for it that sit in another tool's folder (`toolFolders`). A worktree
 ///   anywhere else is the person's own and is not listed.
-/// - State: `git status`, then whether the branch adds anything to the main branch as last fetched.
+/// - State: `git status`, with the files git ignores, then whether the branch adds anything to the main branch as last fetched.
 nonisolated enum WorktreeScanner {
     static let folder = ".claude/worktrees"
 
@@ -275,8 +282,9 @@ nonisolated enum WorktreeScanner {
         let branch = head.flatMap { $0.hasPrefix("ref: refs/heads/") ? String($0.dropFirst("ref: refs/heads/".count)) : nil }
         let lastUsed = [modified(path, fileManager), modified(link + "/index", fileManager), modified(link + "/HEAD", fileManager), lastSession]
             .compactMap { $0 }.max()
-        func tree(_ state: Worktree.State, dependencies: [String] = []) -> Worktree {
-            Worktree(path: path, repository: root, branch: branch, state: state, lastUsed: lastUsed, dependencies: dependencies, tool: tool)
+        func tree(_ state: Worktree.State, dependencies: [String] = [], ignored: [String] = []) -> Worktree {
+            Worktree(path: path, repository: root, branch: branch, state: state, lastUsed: lastUsed, dependencies: dependencies,
+                     ignored: ignored, tool: tool)
         }
 
         let busy = lastSession.map { now.timeIntervalSince($0) < inUseWindow } ?? false
@@ -286,23 +294,27 @@ nonisolated enum WorktreeScanner {
         // A worktree can carry config of its own.
         if let refusal = git.refusal(in: path) { return tree(.unchecked(refusal)) }
 
-        // Untracked files are asked for by name: the person's own config may hide them.
-        guard let status = git.run(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], in: path), status.ok else {
+        // Untracked files are asked for by name: the person's own config may hide them. Ignored ones
+        // are asked for too, since a removal deletes them and git does not object.
+        guard let status = git.run(["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=traditional"], in: path), status.ok else {
             return tree(.unchecked("Git could not read it."))
         }
-        let (unsaved, dependencies) = changes(in: status.text)
+        let (unsaved, dependencies, entries) = changes(in: status.text)
         if !unsaved.isEmpty { return tree(.unsaved(unsaved), dependencies: dependencies) }
+        let ignored = WorktreeIgnored.irreplaceable(entries, in: path, fileManager: fileManager)
         guard let base, let commit = git.run(["rev-parse", "--verify", "-q", "HEAD^{commit}"], in: path), commit.ok else {
-            return tree(.unmerged, dependencies: dependencies)
+            return tree(.unmerged, dependencies: dependencies, ignored: ignored)
         }
         let merged = isMerged(commit.line, into: base, in: path, objects: link + "/../../objects", git: git)
-        return tree(merged ? .merged : .unmerged, dependencies: dependencies)
+        return tree(merged ? .merged : .unmerged, dependencies: dependencies, ignored: ignored)
     }
 
-    /// The paths in `git status --porcelain=v1 -z`, split into work and untracked dependency folders.
-    static func changes(in status: String) -> (unsaved: [String], dependencies: [String]) {
+    /// The paths in `git status --porcelain=v1 -z`, split into work, untracked dependency
+    /// folders, and what git ignores (a folder keeps its slash).
+    static func changes(in status: String) -> (unsaved: [String], dependencies: [String], ignored: [String]) {
         var unsaved: [String] = []
         var dependencies: [String] = []
+        var ignored: [String] = []
         var entries = status.split(separator: "\0", omittingEmptySubsequences: true).makeIterator()
         while let entry = entries.next() {
             guard entry.count > 3 else { continue }
@@ -310,6 +322,10 @@ nonisolated enum WorktreeScanner {
             var path = String(entry.dropFirst(3))
             // A rename or copy is followed by the path it came from.
             if code.contains("R") || code.contains("C") { _ = entries.next() }
+            if code == "!!" {
+                ignored.append(path)
+                continue
+            }
             if path.hasSuffix("/") { path.removeLast() }
             if code == "??", dependencyFolders.contains(URL(fileURLWithPath: path).lastPathComponent) {
                 dependencies.append(path)
@@ -317,7 +333,7 @@ nonisolated enum WorktreeScanner {
                 unsaved.append(path)
             }
         }
-        return (unsaved, dependencies)
+        return (unsaved, dependencies, ignored)
     }
 
     // MARK: - Git
