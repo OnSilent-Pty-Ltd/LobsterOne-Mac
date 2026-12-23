@@ -236,7 +236,9 @@ struct SetupWizard: View {
             guard !guide.awsConnected else { return (Action(title: "Continue", run: confirm), nil) }
             return (Action(title: "Add AWS", run: confirm), skip)
         case .done:
-            return (Action(title: guide.wantsAWS ? "Set up AWS" : "Done") { onFinish(guide.wantsAWS) }, nil)
+            // AWS is set up in Settings; Skip closes the guide without going there.
+            guard guide.wantsAWS else { return (Action(title: "Done") { onFinish(false) }, nil) }
+            return (Action(title: "Set up AWS") { onFinish(true) }, Action(title: "Skip") { onFinish(false) })
         }
     }
 
