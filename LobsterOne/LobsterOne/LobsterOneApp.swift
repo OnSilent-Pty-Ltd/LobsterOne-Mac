@@ -1276,6 +1276,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         configWatcher = nil
         stopAWSCosts()
         showSetupWizard()
+        Task { await removeRejectedTelemetry() }
+    }
+
+    /// Unlike `signOut` this doesn't ask: a refused key can't report anything, and after the
+    /// account is deleted nothing else would take the settings out.
+    private func removeRejectedTelemetry() async {
+        let client = APIClient()
+        await RejectedTelemetry(
+            check: { _ = try await client.fetchInstanceStatus(apiKey: $0) },
+            sources: { self.configService.configuredSources() },
+            remove: { self.removeSource($0) }
+        ).removeAll()
     }
 
     /// AWS keys must not outlive a LobsterOne sign-out, so signing out disconnects AWS too.
