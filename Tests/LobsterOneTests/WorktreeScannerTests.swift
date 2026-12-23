@@ -184,10 +184,11 @@ private final class FakeRepository {
     }
 
     @Test func statusPathsSplitIntoWorkAndDependencies() {
-        let status = " M src/a.swift\0R  new.txt\0old.txt\0?? node_modules\0?? docs/\0?? app/venv/\0"
-        let (unsaved, dependencies) = WorktreeScanner.changes(in: status)
+        let status = " M src/a.swift\0R  new.txt\0old.txt\0?? node_modules\0?? docs/\0?? app/venv/\0!! .env\0!! logs/\0"
+        let (unsaved, dependencies, ignored) = WorktreeScanner.changes(in: status)
         #expect(unsaved == ["src/a.swift", "new.txt", "docs"])
         #expect(dependencies == ["node_modules", "app/venv"])
+        #expect(ignored == [".env", "logs/"])
     }
 
     @Test func repositoriesAreFoundFromWhereSessionsRan() throws {
@@ -323,6 +324,124 @@ private final class FakeRepository {
         let snapshot = WorktreeSnapshot(scannedAt: now, repositories: [.init(root: "/repo", trees: trees)])
         #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, days: 7, now: now).map(\.name) == ["old-merged"])
         #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, days: 30, now: now).isEmpty)
+    }
+}
+
+/// Files git ignores go with a worktree and git does not say so.
+@Suite struct WorktreeIgnoredTests {
+    /// A merged worktree in a repository that ignores what real ones do.
+    private func merged(_ repo: FakeRepository, _ name: String = "done") throws -> String {
+        try repo.commit(".gitignore", ".env\n*.sqlite\nnode_modules/\n.venv/\ndist/\nbuild/\ntarget/\nlogs/\nconf/\n.DS_Store\n__pycache__/\n*.link\n", in: repo.root)
+        try repo.commit("package.json", "{}\n", in: repo.root)
+        return try repo.worktree(name)
+    }
+
+    private func claude(_ repo: FakeRepository) -> URL { URL(fileURLWithPath: repo.root + "/no-claude") }
+
+    /// Why any of this is needed: git takes the file and reports success.
+    @Test func gitItselfRemovesAnIgnoredFileWithoutAWord() throws {
+        let repo = try FakeRepository()
+        let path = try merged(repo)
+        try repo.write("KEY=1\n", to: ".env", in: path)
+        let output = try #require(repo.git.run(["worktree", "remove", path], in: repo.root, withErrors: true))
+        #expect(output == WorktreeGit.Output(status: 0, text: ""))
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test func ignoredFilesNothingBringsBackAreNamed() throws {
+        let repo = try FakeRepository()
+        let path = try merged(repo)
+        try repo.write("KEY=1\n", to: ".env", in: path)
+        try repo.write("KEY=2\n", to: "api/.env", in: path)
+        try repo.write("rows\n", to: "local.sqlite", in: path)
+        try repo.write("KEY=3\n", to: "conf/deep/secret.txt", in: path)
+        for index in 0...WorktreeIgnored.folderLimit { try repo.write("x\n", to: "logs/\(index).txt", in: path) }
+        let tree = repo.state(path)
+        #expect(tree.state == .merged)
+        #expect(tree.ignored == [".env", "api/.env", "conf/deep/secret.txt", "local.sqlite", "logs/"])
+        #expect(tree.canRemove)
+        #expect(!tree.isClearable)
+    }
+
+    @Test func installsBuildOutputAndLinksAreNotNamed() throws {
+        let repo = try FakeRepository()
+        let path = try merged(repo)
+        for file in ["node_modules/pkg/index.js", "node_modules/pkg/.env", ".venv/pyvenv.cfg", "dist/app.js", "build/app.js",
+                     "tool/__pycache__/a.pyc", ".DS_Store"] {
+            try repo.write("x\n", to: file, in: path)
+        }
+        try FileManager.default.createSymbolicLink(atPath: path + "/env.link", withDestinationPath: "../../../README.md")
+        let tree = repo.state(path)
+        #expect(tree.ignored.isEmpty)
+        #expect(tree.isClearable)
+        try WorktreeRemover.remove(tree, claudeDirectory: claude(repo), git: repo.git)
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(FileManager.default.fileExists(atPath: repo.root + "/README.md"))
+    }
+
+    /// `build` is output beside a manifest; elsewhere, or with tracked files in it, it can be anyone's.
+    @Test func aFolderOnlyNamedLikeBuildOutputIsKept() throws {
+        let repo = try FakeRepository()
+        try repo.commit("app/dist/keep.txt", "tracked\n", in: repo.root)
+        let path = try merged(repo)
+        try repo.write("mine\n", to: "notes/build/plan.txt", in: path)
+        try repo.write("KEY=1\n", to: "app/dist/.env", in: path)
+        #expect(repo.state(path).ignored == ["app/dist/.env", "notes/build/plan.txt"])
+    }
+
+    @Test func aBatchLeavesItAndAPersonWhoWasToldDoesNot() throws {
+        let repo = try FakeRepository()
+        let path = try merged(repo)
+        try repo.write("KEY=1\n", to: ".env", in: path)
+        let tree = repo.state(path)
+        #expect(throws: WorktreeRemover.Failure.ignored([".env"])) {
+            try WorktreeRemover.remove(tree, claudeDirectory: claude(repo), git: repo.git)
+        }
+        // A file that came after the question was not agreed to.
+        try repo.write("rows\n", to: "late.sqlite", in: path)
+        #expect(throws: WorktreeRemover.Failure.ignored([".env", "late.sqlite"])) {
+            try WorktreeRemover.remove(tree, losing: tree.ignored, claudeDirectory: claude(repo), git: repo.git)
+        }
+        #expect(FileManager.default.fileExists(atPath: path + "/.env"))
+        try FileManager.default.removeItem(atPath: path + "/late.sqlite")
+        try WorktreeRemover.remove(tree, losing: tree.ignored, claudeDirectory: claude(repo), git: repo.git)
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    /// The scan the person sees can be older than the file: the monitor's batch must still leave it.
+    @MainActor @Test func theMonitorOnlyTakesItByHand() async throws {
+        let repo = try FakeRepository()
+        let path = try merged(repo)
+        let before = repo.state(path)
+        #expect(before.isClearable)
+        try repo.write("KEY=1\n", to: ".env", in: path)
+        let defaults = try #require(UserDefaults(suiteName: "worktree-ignored-\(UUID().uuidString)"))
+        let monitor = WorktreeMonitor(claudeDirectory: claude(repo), git: repo.git, defaults: defaults)
+        let batch = await monitor.remove([before])
+        #expect(batch.removed == 0)
+        #expect(batch.problems.count == 1)
+        #expect(FileManager.default.fileExists(atPath: path + "/.env"))
+        let byHand = await monitor.remove([repo.state(path)], byHand: true)
+        #expect(byHand.removed == 1)
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test func itIsNeitherSafeNorDueAndTheQuestionNamesTheFiles() {
+        let now = Date()
+        let tree = Worktree(path: "/repo/.claude/worktrees/a", repository: "/repo", branch: "a", state: .merged,
+                            lastUsed: now.addingTimeInterval(-30 * 86_400), ignored: [".env", "logs/"])
+        let snapshot = WorktreeSnapshot(scannedAt: now, repositories: [.init(root: "/repo", trees: [tree])])
+        #expect(snapshot.clearable.isEmpty)
+        #expect(snapshot.other == [tree])
+        #expect(WorktreeMonitor.dueForAutoRemoval(snapshot, days: 7, now: now).isEmpty)
+        #expect(WorktreeFormat.loss(tree)?.contains(".env, logs/") == true)
+        #expect(WorktreeFormat.note(tree) == ".env, logs/")
+    }
+
+    @Test func agreeingToAFolderCoversWhatIsInIt() {
+        #expect(WorktreeIgnored.isCovered(["logs/a.txt"], by: ["logs/"]))
+        #expect(!WorktreeIgnored.isCovered(["logs/"], by: ["logs/a.txt"]))
+        #expect(!WorktreeIgnored.isCovered([".env"], by: []))
     }
 }
 

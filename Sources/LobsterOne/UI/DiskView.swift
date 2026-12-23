@@ -90,7 +90,7 @@ struct DiskTotals {
     init(_ monitor: DiskMonitor) {
         let snapshot = monitor.worktrees.snapshot
         let items = monitor.items ?? []
-        safe = WorktreeSnapshot.bytes(snapshot?.merged ?? []) + DiskMonitor.bytes(monitor.clearable)
+        safe = WorktreeSnapshot.bytes(snapshot?.clearable ?? []) + DiskMonitor.bytes(monitor.clearable)
         look = WorktreeSnapshot.bytes(snapshot?.other ?? [])
         kept = WorktreeSnapshot.bytes(snapshot?.inUse ?? []) + DiskMonitor.bytes(items.filter { $0.state != .clearable || $0.kind == .simulator })
             + (monitor.historyBytes ?? 0)
@@ -387,7 +387,7 @@ struct DiskView: View {
         var piles: [Pile] = []
         if let snapshot = monitor.worktrees.snapshot, snapshot.isMeasured {
             piles.append(Pile(id: "worktrees", title: "Worktrees", caption: "Checkouts your agents left behind, already merged.",
-                              art: .branches, bytes: WorktreeSnapshot.bytes(snapshot.merged), page: .worktrees))
+                              art: .branches, bytes: WorktreeSnapshot.bytes(snapshot.clearable), page: .worktrees))
         }
         for kind in Self.kinds where kind != .simulator {
             let clearable = monitor.items(kind).filter { $0.state == .clearable }

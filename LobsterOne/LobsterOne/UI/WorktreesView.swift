@@ -13,6 +13,9 @@ nonisolated enum WorktreeFormat {
 
     static func count(_ count: Int) -> String { count == 1 ? "1 worktree" : "\(count) worktrees" }
 
+    /// Files that would be lost come before how far the branch got.
+    static func label(_ tree: Worktree) -> String { tree.ignored.isEmpty ? label(tree.state) : "Ignored files" }
+
     static func label(_ state: Worktree.State) -> String {
         switch state {
         case .merged: "Merged"
@@ -24,16 +27,27 @@ nonisolated enum WorktreeFormat {
         }
     }
 
+    static func note(_ tree: Worktree) -> String? { tree.ignored.isEmpty ? note(tree.state) : WorktreeIgnored.list(tree.ignored) }
+
     /// The line under a row that needs explaining; nil for the plain cases.
     static func note(_ state: Worktree.State) -> String? {
         switch state {
         case .unsaved(let files):
-            let shown = files.prefix(3).joined(separator: ", ")
-            return files.count > 3 ? "\(shown) and \(files.count - 3) more" : shown
+            return WorktreeIgnored.list(files)
         case .orphaned: return "Not a worktree git knows, so not checked for unsaved work"
         case .unchecked(let reason): return reason
         case .merged, .unmerged, .inUse: return nil
         }
+    }
+
+    static func help(_ tree: Worktree) -> String {
+        help(tree.state) + (tree.ignored.isEmpty ? "" : " It also has files git ignores, which are in no commit, so it only goes if you remove it yourself.")
+    }
+
+    /// What the question before a removal says will be lost; nil when nothing is.
+    static func loss(_ tree: Worktree) -> String? {
+        guard !tree.ignored.isEmpty else { return nil }
+        return "Git ignores these files, so they are in no commit and will be deleted for good: \(WorktreeIgnored.list(tree.ignored, first: 12))."
     }
 
     static func help(_ state: Worktree.State) -> String {
@@ -46,6 +60,9 @@ nonisolated enum WorktreeFormat {
         case .unchecked: "Git was not run in this checkout."
         }
     }
+
+    /// A merged worktree with ignored files needs a look too.
+    static func rank(_ tree: Worktree) -> Int { tree.state == .merged && !tree.isClearable ? rank(.unmerged) : rank(tree.state) }
 
     /// In use and unsaved first, merged last: what needs a look sits at the top.
     static func rank(_ state: Worktree.State) -> Int {
@@ -61,7 +78,7 @@ nonisolated enum WorktreeFormat {
 
     static func sorted(_ trees: [Worktree]) -> [Worktree] {
         trees.sorted { a, b in
-            let (ra, rb) = (rank(a.state), rank(b.state))
+            let (ra, rb) = (rank(a), rank(b))
             if ra != rb { return ra < rb }
             if (a.bytes ?? 0) != (b.bytes ?? 0) { return (a.bytes ?? 0) > (b.bytes ?? 0) }
             return a.name.localizedStandardCompare(b.name) == .orderedAscending
@@ -95,7 +112,7 @@ struct WorktreeBar: View {
 
 extension WorktreeSnapshot {
     var inUse: [Worktree] { trees.filter { $0.state == .inUse } }
-    var other: [Worktree] { trees.filter { $0.state != .merged && $0.state != .inUse } }
+    var other: [Worktree] { trees.filter { !$0.isClearable && $0.state != .inUse } }
 }
 
 /// The Disk window's worktrees page: every checkout agents left behind, by repository. The list and
@@ -112,7 +129,7 @@ struct WorktreesPane: View {
 
     var body: some View {
         let snapshot = monitor.snapshot
-        let merged = snapshot?.merged ?? []
+        let merged = snapshot?.clearable ?? []
         return VStack(alignment: .leading, spacing: 16) {
             DiskPaneHeader(title: "Worktrees", about: "Checkouts your agents left behind.") {
                 if !merged.isEmpty {
@@ -121,7 +138,7 @@ struct WorktreesPane: View {
                              filled: true, busy: disk.isWorking) {
                         ask(DiskQuestion(title: "Remove \(merged.count == 1 ? "1 merged worktree" : "\(merged.count) merged worktrees")?",
                                          message: (measured ? "Frees \(WorktreeFormat.size(WorktreeSnapshot.bytes(merged))). " : "")
-                                             + "Every branch stays, and nothing with unsaved work is touched.",
+                                             + "Every branch stays. A worktree with unsaved work, or ignored files such as .env, is left alone.",
                                          confirm: "Remove") { await disk.remove(merged) })
                     }
                     .disabled(disk.isWorking)
@@ -280,12 +297,12 @@ struct WorktreesPane: View {
     }
 
     private func moreLabel(_ rest: ArraySlice<Worktree>) -> String {
-        rest.allSatisfy { $0.state == .merged } ? "\(rest.count) more, all merged" : "\(rest.count) more"
+        rest.allSatisfy(\.isClearable) ? "\(rest.count) more, all merged" : "\(rest.count) more"
     }
 
     private func row(_ tree: Worktree) -> some View {
         let going = monitor.removing.contains(tree.path)
-        let detail = WorktreeFormat.note(tree.state)
+        let detail = WorktreeFormat.note(tree)
             ?? [tree.branch, tree.lastUsed.map { TeamFormat.when($0, now: Date()) }].compactMap { $0 }.joined(separator: " \u{00B7} ")
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
@@ -297,7 +314,7 @@ struct WorktreesPane: View {
                     .truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            chip(tree.state)
+            chip(tree)
             Group {
                 if let bytes = tree.bytes { Text(WorktreeFormat.size(bytes)) } else { LanternLoader(dots: 5) }
             }
@@ -313,15 +330,16 @@ struct WorktreesPane: View {
         .help(tree.path)
     }
 
-    private func chip(_ state: Worktree.State) -> some View {
-        let tone: DiskChip.Tone = switch state {
+    private func chip(_ tree: Worktree) -> some View {
+        let tone: DiskChip.Tone = switch tree.state {
+        case _ where !tree.ignored.isEmpty: .warn
         case .merged: .good
         case .unsaved: .warn
         case .inUse: .busy
         case .unmerged, .orphaned, .unchecked: .plain
         }
-        return DiskChip(text: WorktreeFormat.label(state), tone: tone, tick: state == .merged)
-            .help(WorktreeFormat.help(state))
+        return DiskChip(text: WorktreeFormat.label(tree), tone: tone, tick: tree.isClearable)
+            .help(WorktreeFormat.help(tree))
     }
 
     @ViewBuilder
@@ -336,8 +354,9 @@ struct WorktreesPane: View {
                 let frees = tree.bytes.map { "Frees \(WorktreeFormat.size($0)). " } ?? ""
                 let stays = tree.state == .unmerged ? (tree.branch.map { "Its commits stay on \($0)." } ?? "Its commits stay in the repository.")
                     : "Its branch stays."
-                ask(DiskQuestion(title: "Remove worktree \u{201C}\(tree.name)\u{201D}?", message: frees + stays, confirm: "Remove") {
-                    await disk.remove([tree])
+                ask(DiskQuestion(title: "Remove worktree \u{201C}\(tree.name)\u{201D}?", message: [frees + stays, WorktreeFormat.loss(tree)].compactMap { $0 }.joined(separator: "\n\n"),
+                                 confirm: "Remove") {
+                    await disk.remove([tree], byHand: true)
                 })
             }
             .disabled(disk.isWorking)

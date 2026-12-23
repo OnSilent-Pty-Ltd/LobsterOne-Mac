@@ -99,7 +99,7 @@ final class DiskMonitor: ObservableObject {
     static func bytes(_ items: [DiskItem]) -> Int { items.reduce(0) { $0 + ($1.bytes ?? 0) } }
 
     /// What one press of "Clear everything safe" would free.
-    var safeBytes: Int { WorktreeSnapshot.bytes(worktrees.snapshot?.merged ?? []) + Self.bytes(clearable) }
+    var safeBytes: Int { WorktreeSnapshot.bytes(worktrees.snapshot?.clearable ?? []) + Self.bytes(clearable) }
 
     /// The popover came into view.
     func menuOpened() async {
@@ -174,15 +174,16 @@ final class DiskMonitor: ObservableObject {
     }
 
     /// Removes worktrees, or moves a folder git does not know to the Trash, and says what it came to.
-    func remove(_ trees: [Worktree]) async {
-        let outcome = await worktrees.remove(trees)
+    /// `byHand` as in `WorktreeMonitor.remove`.
+    func remove(_ trees: [Worktree], byHand: Bool = false) async {
+        let outcome = await worktrees.remove(trees, byHand: byHand)
         say(freed: outcome.freed, count: outcome.removed, trashed: outcome.trashed, trashedBytes: outcome.trashedBytes)
     }
 
-    /// Everything the window calls safe: merged worktrees and every clearable item.
+    /// Everything the window calls safe: merged worktrees with nothing to lose and every clearable item.
     func clearSafe() async {
         let chosen = clearable
-        let outcome = await worktrees.remove(worktrees.snapshot?.merged ?? [])
+        let outcome = await worktrees.remove(worktrees.snapshot?.clearable ?? [])
         let (count, freed) = await delete(chosen)
         say(freed: outcome.freed + freed, count: outcome.removed + count)
         await refreshItems(ifOlderThan: 0, tidying: false)

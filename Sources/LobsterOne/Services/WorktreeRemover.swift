@@ -2,12 +2,13 @@ import Foundation
 
 /// Removes worktrees the scanner called safe. The one place the app deletes files it did not write.
 ///
-/// What it will not do: remove a checkout with a file outside a commit (git refuses, and `--force`
-/// is never passed), delete a branch, or touch a folder git does not know as a worktree.
+/// What it will not do: remove a checkout with unsaved work (git refuses, and `--force` is never
+/// passed), or with an ignored file nothing brings back unless the person was shown it, delete a branch, or touch a folder git does not know as a worktree.
 nonisolated enum WorktreeRemover {
     enum Failure: LocalizedError, Equatable {
         case notAWorktree
         case changed
+        case ignored([String])
         case shared(String)
         case git(String)
 
@@ -15,6 +16,7 @@ nonisolated enum WorktreeRemover {
             switch self {
             case .notAWorktree: "It is not one of this repository's agent worktrees."
             case .changed: "It changed since it was checked: it is in use or has unsaved work."
+            case .ignored(let files): "It has files git ignores, which would be lost: \(WorktreeIgnored.list(files))."
             case .shared(let name): "\(name) uses its installed dependencies."
             case .git(let message): message.isEmpty ? "Git could not remove it." : message
             }
@@ -23,7 +25,8 @@ nonisolated enum WorktreeRemover {
 
     /// Removes one worktree and keeps its branch. `leaving` are the paths going in the same batch:
     /// a sibling outside it that links to this one's dependencies keeps this one here.
-    static func remove(_ tree: Worktree, leaving batch: Set<String> = [], claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
+    /// `agreed` are the ignored files the person was told would go; any other keeps it here too.
+    static func remove(_ tree: Worktree, leaving batch: Set<String> = [], losing agreed: [String] = [], claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
                        now: Date = Date(), git: WorktreeGit, tools: [String: String] = WorktreeScanner.toolFolders(),
                        fileManager: FileManager = .default) throws {
         let root = tree.repository
@@ -32,6 +35,7 @@ nonisolated enum WorktreeRemover {
         let sessions = WorktreeScanner.sessions(projects: claudeDirectory.appendingPathComponent("projects"), now: now)
         let fresh = WorktreeScanner.classify(tree.path, repository: root, sessions: sessions, now: now, git: git)
         guard fresh.canRemove else { throw Failure.changed }
+        guard WorktreeIgnored.isCovered(fresh.ignored, by: agreed) else { throw Failure.ignored(fresh.ignored) }
         if let user = dependent(on: tree.path, in: folder, besides: batch.union([tree.path]), fileManager) {
             throw Failure.shared(user)
         }

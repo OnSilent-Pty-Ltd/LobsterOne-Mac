@@ -8,10 +8,10 @@ final class WorktreeMonitor: ObservableObject {
     /// The popover opening does not start a scan more often than this.
     static let minimumInterval: TimeInterval = 600
 
-    /// The merged worktrees nobody has touched for `days`. Another tool's are left to the person:
+    /// The merged worktrees nobody has touched for `days`, without ignored files of their own. Another tool's are left to the person:
     /// that tool keeps its own record of them, and would find one gone.
     nonisolated static func dueForAutoRemoval(_ snapshot: WorktreeSnapshot, days: Int, now: Date) -> [Worktree] {
-        snapshot.merged.filter { $0.tool == nil && DiskAutoClean.isDue($0.lastUsed, days: days, now: now) }
+        snapshot.clearable.filter { $0.tool == nil && DiskAutoClean.isDue($0.lastUsed, days: days, now: now) }
     }
 
     /// What a removal came to.
@@ -131,8 +131,9 @@ final class WorktreeMonitor: ObservableObject {
 
     /// Removes each worktree that is still safe, one at a time, then scans again. A folder git does
     /// not know goes to the Trash instead. Each one leaves the list as soon as it is gone.
+    /// `byHand` says the person was shown each one's ignored files and agreed; without it such a worktree stays.
     @discardableResult
-    func remove(_ trees: [Worktree]) async -> Outcome {
+    func remove(_ trees: [Worktree], byHand: Bool = false) async -> Outcome {
         guard let git, removing.isEmpty, !trees.isEmpty else { return Outcome() }
         let batch = Set(trees.map(\.path))
         removing = batch
@@ -146,7 +147,7 @@ final class WorktreeMonitor: ObservableObject {
                     if tree.state == .orphaned {
                         try WorktreeRemover.trash(tree, claudeDirectory: claudeDirectory, now: current, git: git)
                     } else {
-                        try WorktreeRemover.remove(tree, leaving: batch, claudeDirectory: claudeDirectory, now: current, git: git)
+                        try WorktreeRemover.remove(tree, leaving: batch, losing: byHand ? tree.ignored : [], claudeDirectory: claudeDirectory, now: current, git: git)
                     }
                     return nil
                 } catch {
