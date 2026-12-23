@@ -17,6 +17,9 @@ final class DashboardService: ObservableObject {
     /// not missing. Set from outside, with the figures.
     @Published var awaitingFirstPoll = false
     @Published private(set) var state: DashboardState = .loading
+    /// False with no account on this Mac: the pages then offer to sign in. Apart from `state`,
+    /// which is also `.signedOut` when the account is there but its web session has ended.
+    @Published private(set) var signedIn = true
     /// The board the Leaderboard's race shows. Lines comes with the boards; the others are read
     /// when picked, and kept until the boards are next read.
     @Published private(set) var raceMetric = "lines_net"
@@ -49,7 +52,7 @@ final class DashboardService: ObservableObject {
     }
 
     /// For previews and the render test: a page with figures already in place.
-    init(today: DashboardToday?, burn: SevenDayBurn?, quota: QuotaState? = nil, state: DashboardState, awaitingFirstPoll: Bool = false,
+    init(today: DashboardToday?, burn: SevenDayBurn?, quota: QuotaState? = nil, state: DashboardState, signedIn: Bool = true, awaitingFirstPoll: Bool = false,
          raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:],
          nearYou: [String: DashboardRace] = [:], boardReactions: [String: BoardReactions] = [:]) {
         self.keychain = KeychainService()
@@ -59,6 +62,7 @@ final class DashboardService: ObservableObject {
         self.burn = burn
         self.quota = quota
         self.state = state
+        self.signedIn = signedIn
         self.awaitingFirstPoll = awaitingFirstPoll
         self.raceMetric = raceMetric
         self.otherRaces = otherRaces.mapValues { .ready($0) }
@@ -66,6 +70,32 @@ final class DashboardService: ObservableObject {
         self.nearYouRead = nearYou.mapValues { _ in .distantFuture }
         self.boardReactions = boardReactions
         self.lastFetch = .distantFuture
+    }
+
+    /// The leaderboards need a web session: true with no account, or when its session has ended.
+    var boardsNeedSignIn: Bool { !signedIn || state == .signedOut }
+
+    /// Follows the account. Signing out drops the old account's figures; signing in, for the first
+    /// time or again, reads the boards, so a page already open fills in.
+    func accountChanged(signedIn: Bool) {
+        let needed = boardsNeedSignIn
+        self.signedIn = signedIn
+        if signedIn {
+            guard needed else { return }
+            state = .loading
+            lastFetch = nil
+            Task { [weak self] in await self?.refresh(force: true) }
+        } else {
+            state = .signedOut
+            lastFetch = nil
+            today = nil
+            burn = nil
+            quota = nil
+            otherRaces = [:]
+            nearYou = [:]
+            nearYouRead = [:]
+            boardReactions = [:]
+        }
     }
 
     /// The race on `metric`: lines from the boards, the others as read so far. Nil while the

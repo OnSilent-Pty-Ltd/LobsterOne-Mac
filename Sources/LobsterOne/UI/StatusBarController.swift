@@ -19,7 +19,9 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     /// instead of asking the person to connect a tool.
     @Published var awaitingFirstPoll = false
     /// False with no account: the popover then offers to sign in where the limits would be.
-    @Published var signedIn = true
+    @Published var signedIn = true {
+        didSet { dashboard.accountChanged(signedIn: signedIn) }
+    }
     /// Open invites into the harbour town, one popover row each.
     @Published var townInvites: [TownInvite] = []
     /// Unread direct messages. Not cleared when the popover opens: it goes when they are read on the web.

@@ -126,7 +126,7 @@ private func daily(entries: Int, you: Int?) -> Data {
 
 @Test func headlineWithoutARank() {
     #expect(DashboardWords.headline(.ready(DashboardBoards())) == ("No rank yet today.", "Ship something to get on the board."))
-    #expect(DashboardWords.headline(.signedOut).accent == "Ranks are on the web.")
+    #expect(DashboardWords.headline(.signedOut).accent == "Sign in to join.")
     #expect(DashboardWords.headline(.loading).top == "Checking the boards.")
     #expect(DashboardWords.headline(.unavailable).top == "The boards are out of reach.")
 }
@@ -265,6 +265,29 @@ private let personal = DashboardPersonal(currentStreak: 29, longestStreak: 38, b
     #expect(service.race("commits") == .loading)
     let signedOut = DashboardService(today: nil, burn: nil, state: .signedOut)
     #expect(signedOut.race("lines_net") == nil)
+}
+
+@MainActor
+@Test func signingOutDropsTheAccountAndSigningInReadsAgain() {
+    let service = DashboardService(today: today, burn: nil, quota: .empty, state: .ready(DashboardBoards()))
+    #expect(!service.boardsNeedSignIn)
+    service.accountChanged(signedIn: false)
+    #expect(!service.signedIn)
+    #expect(service.boardsNeedSignIn)
+    #expect(service.state == .signedOut)
+    #expect(service.today == nil)
+    #expect(service.quota == nil)
+    service.accountChanged(signedIn: true)
+    #expect(service.signedIn)
+    #expect(service.state == .loading)
+}
+
+@MainActor
+@Test func anEndedSessionKeepsTodayButTheBoardsNeedSignIn() {
+    let service = DashboardService(today: today, burn: nil, state: .signedOut)
+    #expect(service.signedIn)
+    #expect(service.boardsNeedSignIn)
+    #expect(service.today != nil)
 }
 
 // MARK: Board near you

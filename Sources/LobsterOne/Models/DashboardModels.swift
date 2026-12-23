@@ -383,7 +383,7 @@ enum DashboardWords {
         case .loading:
             return ("Checking the boards.", "One moment.")
         case .signedOut:
-            return ("Your day so far.", "Ranks are on the web.")
+            return ("Race other builders.", "Sign in to join.")
         case .unavailable:
             return ("The boards are out of reach.", "Try again soon.")
         case .ready(let boards):
@@ -410,7 +410,7 @@ enum DashboardWords {
         } else {
             switch state {
             case .loading: accent = "One moment."
-            case .signedOut: accent = "Your streak is on the web."
+            case .signedOut: accent = "Sign in for your streak."
             case .unavailable: accent = "Your streak is out of reach."
             case .ready: accent = "Ship today to start a streak."
             }

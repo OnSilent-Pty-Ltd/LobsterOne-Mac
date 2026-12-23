@@ -218,7 +218,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 team: statusBar.teamMonitor, calendar: statusBar.calendarMonitor,
                 crewEnabled: UserDefaults.standard.object(forKey: TeamMonitor.enabledKey) as? Bool ?? true,
                 // The app delegate lives as long as the app, so holding it here is safe.
-                settingsRouter: settingsRouter, makeSettings: { self.makeSettingsView() })
+                settingsRouter: settingsRouter, makeSettings: { self.makeSettingsView() },
+                signIn: { self.showSetupWizard(startAt: .account) })
         }
         statusBar.onSettings = { [weak self] in self?.showSettings() }
         statusBar.onRefreshNow = { [weak self] in self?.pollingService.refreshNow() }
@@ -619,6 +620,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 // part-way through the guide leaves a working app.
                 guard let self, let apiKey = try? self.keychainService.getAPIKey() else { return }
                 self.startMonitoring(apiKey: apiKey)
+                AppShellWindow.shared.accountChanged()
             },
             onFinish: { [weak self] openAWS in
                 self?.setupWindow?.orderOut(nil)

@@ -70,7 +70,13 @@ final class DashboardShotsTests: XCTestCase {
         shot("03-leaderboard-prs", LeaderboardView(service: prs), folder, dark: false)
         shot("04-dashboard-waiting", DashboardView(service: DashboardService(today: nil, burn: nil, state: .loading, awaitingFirstPoll: true)), folder, dark: false)
         shot("05-leaderboard-alone", LeaderboardView(service: DashboardService(today: Self.today, burn: Self.burn, state: .ready(alone))), folder, dark: false)
-        shot("06-leaderboard-signed-out", LeaderboardView(service: DashboardService(today: nil, burn: nil, state: .signedOut)), folder, dark: false)
+        let signedOut = DashboardService(today: nil, burn: nil, state: .signedOut, signedIn: false)
+        for dark in [false, true] {
+            let suffix = dark ? "-dark" : ""
+            shot("06-leaderboard-signed-out" + suffix, LeaderboardView(service: signedOut), folder, dark: dark)
+            shot("10-dashboard-signed-out" + suffix, DashboardView(service: signedOut), folder, dark: dark)
+        }
+        shot("11-dashboard-session-ended", DashboardView(service: DashboardService(today: Self.today, burn: Self.burn, state: .signedOut)), folder, dark: false)
     }
 
     /// `tall` draws the whole of a page that scrolls, to check what sits below the window's fold.

@@ -91,6 +91,8 @@ struct ShellParts {
     /// Builds Settings with the app's hooks. Called each time the window opens, so the pages read
     /// fresh account and tool state.
     var makeSettings: () -> SettingsView
+    /// Opens the sign-in window, for the pages that need an account.
+    var signIn: () -> Void
 }
 
 /// Where the window is, and the question it is asking, if any. Keeps Settings' own tab in step,
@@ -148,6 +150,7 @@ final class AppShellWindow {
     /// Set by the app at launch.
     var parts: (() -> ShellParts?)?
     private var window: NSWindow?
+    private var host: NSHostingController<AppShellView>?
     private let router = ShellRouter()
 
     /// Opens the window at `place`, or brings it forward and moves it there.
@@ -178,12 +181,20 @@ final class AppShellWindow {
         window.backgroundColor = PopoverPalette.backgroundNS
         window.isReleasedWhenClosed = false
         self.window = window
+        self.host = host
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
     func close() { window?.close() }
+
+    /// After signing in with the window open: Settings holds what it read when the window opened,
+    /// so it is made again. The page on show stays put.
+    func accountChanged() {
+        guard let host, window?.isVisible == true, let parts = parts?() else { return }
+        host.rootView = AppShellView(router: router, parts: parts, settings: parts.makeSettings())
+    }
 
     /// Where the window is, or nil before it has first opened. The popover's Open button goes back here.
     var place: ShellPlace? { window == nil ? nil : router.place }
@@ -258,9 +269,9 @@ struct AppShellView: View {
     private var content: some View {
         switch router.place {
         case .dashboard:
-            DashboardView(service: parts.dashboard) { router.place = $0 }
+            DashboardView(service: parts.dashboard, signIn: parts.signIn) { router.place = $0 }
         case .leaderboard:
-            LeaderboardView(service: parts.dashboard) { router.place = $0 }
+            LeaderboardView(service: parts.dashboard, signIn: parts.signIn) { router.place = $0 }
         case .awake:
             if let awake = parts.awake { AwakeView(model: awake, page: router.awakePage, ask: router.ask) }
         case .cleanUp:
