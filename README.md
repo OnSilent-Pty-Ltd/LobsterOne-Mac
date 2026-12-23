@@ -60,6 +60,12 @@ scripts/      release, icon and sound-building scripts
 Every merge to `main` that passes Build & Test is built, signed with OnSilent Pty Ltd's Developer ID, notarised, signed for Sparkle and published to `releases.lobsterone.ai`. Merges that only change Markdown files don't release. See `.github/workflows/release.yml`. The latest build is always at
 `https://releases.lobsterone.ai/mac/LobsterOne-latest.dmg`.
 
+### Focused editions
+
+`LobsterOne-Screensaver-latest.dmg` holds the same signed app, named `LobsterOne Screensaver.app`. The app reads its own name at launch (`Services/Edition.swift`): on a new Mac it then sets up and shows only the screensaver, and runs nothing else, until someone signs in. That opens everything, for good. Editions update from the same appcast and keep their name.
+
+To add one: a case in `Edition`, its popover card, its welcome screen and picture, and its name in the release workflow's "Publish focused editions" step. The compiler points at the first three.
+
 Builds you make yourself aren't signed with our keys, so they won't receive updates from us.
 
 ## Contributing

@@ -398,7 +398,7 @@ struct SettingsView: View {
 
                     if let onRunSetupGuide {
                         rowDivider
-                        LanternRow(icon: "arrow.counterclockwise", title: "Run the setup guide again", detail: "Tools, sounds, dictation, alerts and the screensaver, one at a time.") {
+                        LanternRow(icon: "arrow.counterclockwise", title: "Run the setup guide again", detail: Toolbox.shared.isOpen ? "Tools, sounds, dictation, alerts and the screensaver, one at a time." : "Install and choose, step by step.") {
                             PillButton(title: "Open guide", prominent: false) { onRunSetupGuide() }
                                 .accessibilityLabel("Run the setup guide again")
                         }
@@ -1100,7 +1100,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Not signed in")
                     .font(BrandFonts.sans(17, weight: .semibold))
-                Text("A free account adds your limits, cap alerts and the leaderboards. The rest works without one.")
+                Text(Toolbox.shared.isOpen ? "A free account adds your limits, cap alerts and the leaderboards. The rest works without one."
+                     : "A free account opens the rest of LobsterOne. What you have now works without one.")
                     .font(BrandFonts.sans(12.5))
                     .foregroundStyle(PopoverPalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)

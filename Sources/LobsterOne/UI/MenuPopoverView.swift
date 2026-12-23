@@ -556,7 +556,7 @@ struct MenuPopoverView: View {
     }
 
     /// The menu button draws its label through AppKit, so the glyph goes in as a template image.
-    private static let moreImage = HorizonGlyphs.templateImage(
+    static let moreImage = HorizonGlyphs.templateImage(
         HorizonGlyphs.more, viewBox: 24, size: 17, lineWidth: 1.8, description: "More")
 
     /// Invisible buttons so the popover keeps the old menu's key equivalents.
@@ -627,7 +627,7 @@ private struct PopoverTabs: View {
 }
 
 /// The one dark button: opens the window where it was left, else at the Dashboard.
-private struct LauncherOpenButton: View {
+struct LauncherOpenButton: View {
     let action: () -> Void
     @State private var hovering = false
 

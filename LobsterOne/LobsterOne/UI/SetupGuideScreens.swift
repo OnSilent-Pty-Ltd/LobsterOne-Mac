@@ -97,12 +97,72 @@ struct WelcomeScreen: View {
     }
 }
 
+/// The first screen of a focused edition: only what it is about.
+struct FocusedWelcomeScreen: View {
+    let edition: Edition
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                ClawMark(size: 26)
+                Text("LobsterOne").font(BrandFonts.sans(21, weight: .bold)).tracking(-0.6)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 20)
+            switch edition {
+            case .screensaver:
+                (Text("The screensaver for ") + Text("AI engineers.").foregroundColor(PopoverPalette.brand))
+                    .font(BrandFonts.sans(44, weight: .heavy))
+                    .tracking(-1.5)
+                    .lineSpacing(-3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 16) {
+                    GuidePoint(symbol: "cloud.rain", title: "Watch your agents work",
+                               detail: "Each Claude Code and Codex response falls as it lands.")
+                    GuidePoint(symbol: "number", title: "Today's tokens, always in view",
+                               detail: "Counted on this Mac. It never shows your prompts or code.")
+                    GuidePoint(symbol: "checkmark.circle", title: "Free, no account needed",
+                               detail: "Two steps: install it, then choose it in macOS.")
+                }
+                .padding(.top, 28)
+            }
+            Spacer(minLength: 20)
+        }
+        .padding(.horizontal, SetupWizard.sideMargin)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
 /// Asked again once everything that works without an account is set up, or when someone signs
 /// in later: what the account adds, and what it sends.
 struct AccountScreen: View {
     @ObservedObject var guide: SetupGuide
 
     var body: some View {
+        if guide.focus.isEmpty { account } else { unlock }
+    }
+
+    /// From a focused edition: the rest of the app, which the account opens.
+    private var unlock: some View {
+        GuidePage(title: "Unlock the full toolbox",
+                  detail: "The rest of LobsterOne is already on your Mac. A free account opens it, with nothing more to download.") {
+            VStack(alignment: .leading, spacing: 18) {
+                GuidePoint(glyph: LauncherGlyphs.dashboard, title: "Limits, spend and leaderboards",
+                           detail: "What's left of your session and week, and how today compares.")
+                GuidePoint(glyph: LauncherGlyphs.awake, title: "Stay awake and clean-up",
+                           detail: "Keeps your Mac running while agents work, and clears up after them.")
+                GuidePoint(glyph: LauncherGlyphs.crew, title: "Sounds, dictation and a crew",
+                           detail: "Hear when an agent needs you, talk to it, or hire a few more.")
+            }
+            .padding(.top, 6)
+            GuideNote("We don't read your files. Once you sign in, your Mac sends usage numbers, plus the first prompt and file paths that sort your Claude Code sessions by project.")
+                .padding(.top, 8)
+        }
+    }
+
+    private var account: some View {
         GuidePage(title: guide.route == .skipped ? "Now add your numbers" : "Sign in to LobsterOne",
                   detail: guide.route == .skipped
                       ? "What you've set up works on this Mac alone. A free account adds the rest."
@@ -995,6 +1055,7 @@ private struct DoneScreen: View {
     var body: some View {
         GuidePage(title: "You're set up",
                   detail: guide.hasAccount ? "Everything here can be changed in Settings."
+                      : guide.route == .focused ? "LobsterOne lives in your menu bar. Keep it running, and the screensaver follows your agents."
                       : "Everything here can be changed in Settings. For limits and leaderboards, sign in from the menu bar any time.") {
             GuideCard {
                 ForEach(Array(steps.enumerated()), id: \.element) { index, step in

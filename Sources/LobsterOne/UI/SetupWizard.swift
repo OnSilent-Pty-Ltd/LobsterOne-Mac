@@ -132,8 +132,8 @@ struct SetupWizard: View {
             }
             if offersSignUp {
                 HStack(spacing: 5) {
-                    Text("New here?").foregroundStyle(LanternPalette.secondary)
-                    Button("Create a free account") { startSignIn(.signup) }
+                    Text(isFocusedWelcome ? "Have an account?" : "New here?").foregroundStyle(LanternPalette.secondary)
+                    Button(isFocusedWelcome ? "Sign in" : "Create a free account") { startSignIn(isFocusedWelcome ? .login : .signup) }
                         .buttonStyle(.plain)
                         .fontWeight(.semibold)
                         .foregroundStyle(PopoverPalette.brandText)
@@ -162,13 +162,16 @@ struct SetupWizard: View {
     private var isSigningIn: Bool { if case .signingIn = step { return guide.step.isSignIn } else { return false } }
     private var offersSignUp: Bool { guide.step.isSignIn && isIdle }
 
+    /// A focused edition opens on what it is about, not on signing in.
+    private var isFocusedWelcome: Bool { guide.route == .focused && guide.step == .signIn }
+
     private func goBack() {
         step = .idle
         guide.back()
     }
 
     /// The first screen is an invitation, not step one of ten.
-    private var showsProgress: Bool { guide.step != .signIn && guide.route != .accountOnly }
+    private var showsProgress: Bool { guide.step != .signIn && guide.route != .accountOnly && !(guide.route == .unlocking && guide.step == .account) }
 
     /// The primary and secondary buttons for what's on screen.
     private var actions: (Action, Action?) {
@@ -177,6 +180,8 @@ struct SetupWizard: View {
         switch guide.step {
         case .signIn, .account:
             switch step {
+            case .idle where isFocusedWelcome:
+                return (Action(title: "Get started") { guide.startFocused() }, nil)
             case .idle:
                 return (Action(title: "Sign in") { startSignIn() }, Action(title: "Skip", run: skipSignIn))
             case .signingIn:
@@ -196,7 +201,9 @@ struct SetupWizard: View {
             case .complete:
                 return (Action(title: "Done") { onFinish(false) }, nil)
             case .error:
-                return (Action(title: "Try again") { startSignIn(page) }, Action(title: "Skip", run: skipSignIn))
+                // On a focused edition's first screen, not signing in means going on to its feature.
+                return (Action(title: "Try again") { startSignIn(page) },
+                        Action(title: "Skip") { if isFocusedWelcome { step = .idle; guide.startFocused() } else { skipSignIn() } })
             }
         case .tools:
             return (Action(title: guide.isApplying ? "Connecting" : "Continue",
@@ -248,7 +255,13 @@ struct SetupWizard: View {
     private var signInContent: some View {
         switch step {
         case .idle:
-            if guide.step == .account { AccountScreen(guide: guide) } else { WelcomeScreen() }
+            if guide.step == .account {
+                AccountScreen(guide: guide)
+            } else if isFocusedWelcome, let edition = guide.focus.first {
+                FocusedWelcomeScreen(edition: edition)
+            } else {
+                WelcomeScreen()
+            }
         case .signingIn:
             signingInView
         case .pickInstance(let instances, _, _, _, _):
