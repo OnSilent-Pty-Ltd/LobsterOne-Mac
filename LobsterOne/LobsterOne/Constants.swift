@@ -11,6 +11,9 @@ enum Constants {
     static let appURL = "https://app.lobsterone.ai"
     /// The public page about LobsterOne for Teams.
     static let teamsURL = "https://lobsterone.ai/for-teams"
+    /// The help center, and its article on usage that is missing or too low.
+    static let helpURL = URL(string: "https://lobsterone.ai/help/")!
+    static let numbersMissingHelpURL = URL(string: "https://lobsterone.ai/help/numbers-missing/")!
     /// The signed community catalog, its signatures and its faces.
     static let communityCatalogBase = URL(string: "https://releases.lobsterone.ai/crew")!
 
