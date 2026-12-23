@@ -36,8 +36,14 @@ struct DiagnosticsView: View {
                     }
                 }
 
-                if onForceRescan != nil {
-                    section("Maintenance") { rescanRow }
+                section("Maintenance") {
+                    VStack(spacing: 0) {
+                        if onForceRescan != nil {
+                            rescanRow
+                            rowDivider
+                        }
+                        numbersHelpRow
+                    }
                 }
             }
             .padding(.horizontal, 24)
@@ -167,6 +173,27 @@ struct DiagnosticsView: View {
             } label: {
                 if isRescanning { LanternDots(size: 5, tint: PopoverPalette.text) }
                 Text(isRescanning ? "Rescanning" : "Rescan")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var numbersHelpRow: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Numbers still missing?")
+                    .font(BrandFonts.sans(14.5, weight: .semibold))
+                Text("The help center lists the usual causes and what to do about each.")
+                    .font(BrandFonts.sans(12.5))
+                    .foregroundStyle(PopoverPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            PillButton {
+                NSWorkspace.shared.open(Constants.numbersMissingHelpURL)
+            } label: {
+                Text("Get help")
             }
         }
         .padding(.horizontal, 14)

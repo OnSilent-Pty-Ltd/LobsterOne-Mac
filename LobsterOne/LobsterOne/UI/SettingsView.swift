@@ -1207,6 +1207,8 @@ struct SettingsView: View {
 
             section("Something not working?") {
                 VStack(spacing: 0) {
+                    aboutLink("Help", "Setup, features and fixes, in your browser.") { NSWorkspace.shared.open(Constants.helpURL) }
+                    rowDivider
                     aboutLink("Diagnostics", "Run the checks, and fix what they find.") { router.tab = .diagnostics }
                     rowDivider
                     aboutLink("Logs", "What the app has been doing, newest last.") { router.tab = .logs }
@@ -1270,7 +1272,7 @@ struct SettingsView: View {
         .frame(minHeight: 62)
     }
 
-    /// A row on About that opens another page.
+    /// A row on About that opens another page, here or on the web.
     private func aboutLink(_ title: String, _ caption: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             aboutRow(title, caption) {

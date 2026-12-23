@@ -543,12 +543,13 @@ struct MenuPopoverView: View {
             .overlay(PopUpMenuArea(items: [
                 .init("Settings\u{2026}") { controller.perform(.settings) },
                 .init("Diagnostics & Logs") { controller.perform(.diagnostics) },
+                .init("Help") { controller.perform(.openURL(Constants.helpURL)) },
                 .init("Check for Updates\u{2026}") { controller.perform(.checkForUpdates) },
                 .separator,
                 .init("Sign Out") { controller.perform(.signOut) },
                 .init("Quit LobsterOne") { controller.perform(.quit) },
             ]))
-            .help("Settings, diagnostics, updates, sign out, quit")
+            .help("Settings, diagnostics, help, updates, sign out, quit")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("More")
             .accessibilityAddTraits(.isButton)
