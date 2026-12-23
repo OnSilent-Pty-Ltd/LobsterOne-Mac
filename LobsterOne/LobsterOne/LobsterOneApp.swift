@@ -55,6 +55,8 @@ struct ClosureAuthRecoveryEnvironment: AuthRecoveryEnvironment, @unchecked Senda
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusBar = StatusBarController()
+    private let toolbox = Toolbox.shared
+    private var toolsStarted = false
     /// Holds the Mac awake while agents work, and lets it go when they are done.
     private lazy var awake = AwakeEngine()
     private let activityMonitor = ActivityMonitor()
@@ -142,16 +144,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        OtherCopies.quitRunning()
+        toolbox.launch(appName: Bundle.main.bundleURL.lastPathComponent, signedIn: keychainService.readAPIKeyOrConfig() != nil)
         paceNotifier.onOpen = { [weak self] in self?.statusBar.showPopover() }
         townNotifier.install()
-        _ = dictationHUD
-        dictation.start()
 
         // Prevent App Nap so polling timers keep firing when the app is in the background.
         appNapActivity = ProcessInfo.processInfo.beginActivity(options: Self.appNapOptions, reason: "Monitoring AI coding tool usage")
-
-        awake.start()
-        statusBar.awakeModel = awake.model
 
         try? SMAppService.mainApp.register()
 
@@ -173,6 +172,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusBar.actionsEnabled = actionsUsage.isEnabled
         statusBar.costInMenuBar = awsCosts.showsTotalInMenuBar
         statusBar.setup()
+        startTools()
 
         // An installed screensaver from an older app build is brought up to date.
         ScreensaverInstaller.updateIfOutdated()
@@ -197,9 +197,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         screensaverSnapshot.style = ScreensaverInstaller.chosenStyle
         screensaverSnapshot.snow = ScreensaverInstaller.snow
-
-        // So is a Paseo plugin this app installed. It asks Paseo, which takes a moment: off the main thread.
-        Task.detached { ToolPlugin(.paseo)?.updateIfOutdated() }
 
         // Migrate credentials and config from old Robocog locations
         migrateFromRobocog()
@@ -303,6 +300,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             awsCosts.monitor.startDailySchedule()
             if SetupGuide.shouldShowAtLaunch(signedIn: false, defaults: .standard) { showSetupWizard() }
         }
+        // A focused edition opened on a Mac that is past setup: straight to what it is about.
+        if let edition = toolbox.arrived, setupWindow == nil { AppShellWindow.shared.show(.overview(edition.feature)) }
+        // Once the launch is over, so the question never holds it up.
+        Task { OtherCopies.offerToRemove() }
 
         pollingService.$quotaState
             .receive(on: RunLoop.main)
@@ -538,7 +539,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if isMonitoring { localDayTokens.stop() } else { localDayTokens.start() }
     }
 
+    /// Starts the tools that work by themselves. In a focused edition the others wait until
+    /// someone signs in; then this runs again and starts what is left.
+    private func startTools() {
+        if toolbox.offers(.awake), statusBar.awakeModel == nil {
+            awake.start()
+            statusBar.awakeModel = awake.model
+        }
+        statusBar.startTools()
+        guard toolbox.isOpen, !toolsStarted else { return }
+        toolsStarted = true
+        _ = dictationHUD
+        dictation.start()
+        // A Paseo plugin this app installed is kept up to date. It asks Paseo, which takes a moment: off the main thread.
+        Task.detached { ToolPlugin(.paseo)?.updateIfOutdated() }
+    }
+
     private func startMonitoring(apiKey: String) {
+        toolbox.unlock()
+        startTools()
         isMonitoring = true
         statusBar.signedIn = true
         activityMonitor.start()
@@ -606,7 +625,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
             return
         }
-        let guide = SetupGuide(env: makeSetupGuideEnvironment(), startAt: startAt, signedIn: isMonitoring)
+        let guide = SetupGuide(env: makeSetupGuideEnvironment(), startAt: startAt, signedIn: isMonitoring, focus: toolbox.focus)
         if !startAt.isSignIn { Task { await guide.detectTools() } }
         let wizardView = SetupWizard(
             guide: guide,
@@ -758,7 +777,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
         settingsView.diagnostics = diagnosticsView
-        settingsView.dictation = dictation
+        settingsView.dictation = toolbox.isOpen ? dictation : nil
         settingsView.account = settingsAccount()
         settingsView.awsCosts = awsCosts
         settingsView.actionsUsage = actionsUsage
@@ -793,7 +812,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Closed first: its pages hold what they read when they opened, and the guide changes it.
             AppShellWindow.shared.close()
             guard let self else { return }
-            self.showSetupWizard(startAt: self.isMonitoring ? .tools : .claudeCode)
+            self.showSetupWizard(startAt: self.toolbox.focus.first?.setupStep ?? (self.isMonitoring ? .tools : .claudeCode))
         }
         settingsView.onTownInvitesChanged = { [weak self] enabled in
             guard let self else { return }

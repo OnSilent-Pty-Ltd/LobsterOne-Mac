@@ -54,6 +54,15 @@ final class SetupShotsTests: XCTestCase {
             skipped.skipSignIn()
             await walk(skipped, "b", dictation, folder, dark: dark)
         }
+        // The screensaver edition, then signing in to it later.
+        for dark in [false, true] {
+            let focused = SetupGuide(env: Self.env(), focus: [.screensaver])
+            await shot("d1-welcome", SetupWizard(guide: focused, onFinish: { _ in }), folder, dark: dark)
+            focused.startFocused()
+            await walk(focused, "d", dictation, folder, dark: dark)
+        }
+        await shot("d9-unlock-later", SetupWizard(guide: SetupGuide(env: Self.env(), startAt: .account, signedIn: false, focus: [.screensaver]),
+                                                  onFinish: { _ in }), folder)
         // The states in between.
         let states: [(String, SetupStep)] = [
             ("c1-signing-in", .signingIn),

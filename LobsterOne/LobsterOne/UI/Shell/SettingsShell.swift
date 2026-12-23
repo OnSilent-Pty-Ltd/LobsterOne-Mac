@@ -5,9 +5,14 @@ import SwiftUI
 struct SettingsSidebarPages: View {
     @Binding var tab: SettingsTab
 
-    static let pages: [(SettingsTab, String)] = [
+    private static let all: [(SettingsTab, String)] = [
         (.preferences, "General"), (.notifications, "Notifications"), (.tools, "Tools"), (.account, "Account"), (.about, "About"),
     ]
+
+    /// Notifications and Tools are about features a focused edition doesn't have open.
+    @MainActor static var pages: [(SettingsTab, String)] {
+        Toolbox.shared.isOpen ? all : all.filter { $0.0 != .notifications && $0.0 != .tools }
+    }
 
     var body: some View {
         VStack(spacing: 1) {

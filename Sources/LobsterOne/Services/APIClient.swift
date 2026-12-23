@@ -70,6 +70,9 @@ final class APIClient {
         if let screensaver = ScreensaverReport.headerValue() {
             request.setValue(screensaver, forHTTPHeaderField: ScreensaverReport.headerName)
         }
+        if let edition = EditionReport.headerValue() {
+            request.setValue(edition, forHTTPHeaderField: EditionReport.headerName)
+        }
         let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse,

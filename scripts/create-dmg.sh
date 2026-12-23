@@ -1,10 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 
-APP_PATH="${1:?Usage: create-dmg.sh <app-path> <version> <output-dir>}"
-VERSION="${2:?Usage: create-dmg.sh <app-path> <version> <output-dir>}"
+APP_PATH="${1:?Usage: create-dmg.sh <app-path> <version> <output-dir> [edition]}"
+VERSION="${2:?Usage: create-dmg.sh <app-path> <version> <output-dir> [edition]}"
 OUTPUT_DIR="${3:-.}"
-DMG_NAME="LobsterOne-${VERSION}"
+# A focused edition ("Screensaver") is the same signed app under another name, which is what the
+# app reads at launch (Services/Edition.swift). Renaming the bundle leaves its signature and
+# notarization valid.
+EDITION="${4:-}"
+APP_NAME="LobsterOne${EDITION:+ $EDITION}"
+DMG_NAME="LobsterOne${EDITION:+-$EDITION}-${VERSION}"
 DMG_PATH="${OUTPUT_DIR}/${DMG_NAME}.dmg"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BG_IMG="${SCRIPT_DIR}/../installer-assets/dmg-background.png"
@@ -27,7 +32,7 @@ echo "Creating DMG: ${DMG_NAME} from ${APP_PATH}"
 # --- Prepare staging content ---
 # Preserve the signed app bundle exactly as exported. Sparkle.framework contains
 # symlinks and nested signed helpers that are fragile if copied naïvely.
-ditto "$APP_PATH" "$STAGING_DIR/LobsterOne.app"
+ditto "$APP_PATH" "$STAGING_DIR/${APP_NAME}.app"
 ln -s /Applications "$STAGING_DIR/Applications"
 
 # Copy background image into a hidden folder (Finder reads it from inside the volume)
@@ -36,7 +41,7 @@ cp "$BG_IMG" "$STAGING_DIR/.background/dmg-background.png"
 
 # --- Create read-write DMG (auto-sized from srcfolder) ---
 hdiutil create \
-  -volname "LobsterOne" \
+  -volname "${APP_NAME}" \
   -srcfolder "$STAGING_DIR" \
   -ov \
   -format UDRW \
@@ -54,7 +59,7 @@ sleep 2
 echo "Applying DMG window layout..."
 osascript <<APPLESCRIPT
 tell application "Finder"
-    tell disk "LobsterOne"
+    tell disk "${APP_NAME}"
         open
         set current view of container window to icon view
         set toolbar visible of container window to false
@@ -67,7 +72,7 @@ tell application "Finder"
         set background picture of viewOptions to file ".background:dmg-background.png"
 
         -- Position icons to match background art
-        set position of item "LobsterOne.app" of container window to {${APP_ICON_X}, ${APP_ICON_Y}}
+        set position of item "${APP_NAME}.app" of container window to {${APP_ICON_X}, ${APP_ICON_Y}}
         set position of item "Applications" of container window to {${APPS_ICON_X}, ${APPS_ICON_Y}}
 
         close

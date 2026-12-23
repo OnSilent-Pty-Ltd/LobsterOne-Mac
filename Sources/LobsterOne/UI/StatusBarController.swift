@@ -103,8 +103,22 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
 
         updateDisplay()
         buildMenu()
-        startCrew()
-        Task { await diskMonitor.refresh() }
+    }
+
+    /// Whether the crew and the disk have been started.
+    private var crewStarted = false, diskStarted = false
+
+    /// Starts the crew and looks at the disk, each once, if this edition offers it. Called again
+    /// after signing in, which opens the rest.
+    func startTools() {
+        if Toolbox.shared.offers(.crew), !crewStarted {
+            crewStarted = true
+            startCrew()
+        }
+        if Toolbox.shared.offers(.cleanUp), !diskStarted {
+            diskStarted = true
+            Task { await diskMonitor.refresh() }
+        }
     }
 
     /// Watches the crew's files and keeps the menu bar in step, while the Team page is switched on.
@@ -152,6 +166,15 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             button.image = warning
             button.imagePosition = .imageOnly
             button.attributedTitle = NSAttributedString(string: "")
+            return
+        }
+
+        guard Toolbox.shared.isOpen else {
+            // A focused edition has no figures to show: just the claw.
+            button.image = HorizonGlyphs.templateImage(HorizonGlyphs.claw, viewBox: 40, size: 15, description: "LobsterOne")
+            button.imagePosition = .imageOnly
+            button.attributedTitle = NSAttributedString(string: "")
+            button.toolTip = "LobsterOne"
             return
         }
 
@@ -236,7 +259,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             popover.contentViewController = vc
             showingBlockScreen = true
         } else if showingBlockScreen || popover.contentViewController == nil {
-            let host = NSHostingController(rootView: MenuPopoverView(controller: self))
+            let host = NSHostingController(rootView: PopoverRoot(controller: self))
             host.sizingOptions = [.preferredContentSize]
             popover.contentViewController = host
             showingBlockScreen = false
@@ -274,7 +297,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
            UserDefaults.standard.string(forKey: "popoverPage") == PopoverPage.aws.rawValue {
             Task { await actions.menuOpened() }
         }
-        if TeamMonitor.isEnabled() {
+        if Toolbox.shared.offers(.crew), TeamMonitor.isEnabled() {
             // A dot in the menu bar leads to the Team page; opening it is the look that clears the dot.
             if !teamMonitor.unnoticed.isEmpty {
                 UserDefaults.standard.set(PopoverPage.team.rawValue, forKey: "popoverPage")
@@ -283,7 +306,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
             // The Code page's Crew tile needs the crew too, so read it whichever tab opens (at most once a minute).
             Task { await teamMonitor.menuOpened() }
         }
-        Task { await diskMonitor.menuOpened() }
+        if Toolbox.shared.offers(.cleanUp) { Task { await diskMonitor.menuOpened() } }
         refreshInbox()
         onPopoverOpened?()
         // The Dashboard tile leads with today's best rank; the service reads the boards at most every few minutes.

@@ -458,3 +458,58 @@ private final class FakeMac {
     guide.skipSignIn()
     #expect(guide.step == .signIn)
 }
+
+// MARK: Focused editions
+
+@MainActor @Test func focusedGuideIsItsFeatureThenTheAccount() async {
+    let mac = FakeMac()
+    let guide = SetupGuide(env: mac.env, focus: [.screensaver])
+    #expect(guide.steps == [.signIn, .screensaver, .account, .done])
+    guide.startFocused()
+    #expect(guide.step == .screensaver)
+    #expect(!SetupGuide.shouldShowAtLaunch(signedIn: false, defaults: mac.defaults))
+    await guide.confirm()
+    #expect(mac.calls == ["install"])
+    #expect(guide.step == .account)
+    #expect(guide.skipLeadsOn)
+    guide.skip()
+    #expect(guide.step == .done)
+}
+
+@MainActor @Test func signingInFromAFocusedGuideGoesThroughEverythingElse() async {
+    let mac = FakeMac()
+    let guide = SetupGuide(env: mac.env, focus: [.screensaver])
+    guide.startFocused()
+    await guide.confirm()
+    guide.begin()
+    #expect(guide.step == .tools)
+    #expect(guide.steps.filter { !$0.isSignIn } == [.tools, .claudeCode, .sounds, .dictation, .alerts, .aws, .done])
+    #expect(!guide.canGoBack)
+    while guide.step != .done {
+        let step = guide.step
+        guide.skip()
+        #expect(guide.step > step)
+    }
+}
+
+@MainActor @Test func signingInOnTheFocusedFirstScreenStillOffersItsFeature() async {
+    let mac = FakeMac()
+    let guide = SetupGuide(env: mac.env, focus: [.screensaver])
+    guide.begin()
+    #expect(guide.steps.contains(.screensaver))
+    while guide.step != .screensaver { guide.skip() }
+    // Installing it mid-way doesn't take the screen away from under the person.
+    await guide.confirm()
+    #expect(guide.step == .aws)
+}
+
+@MainActor @Test func signingInLaterFromAFocusedEditionGoesThroughEverythingElse() async {
+    let mac = FakeMac()
+    mac.screensaverInstalled = true
+    SetupGuide.markSeen(mac.defaults)
+    mac.defaults.set(true, forKey: SetupGuide.skippedSignInKey)
+    let guide = SetupGuide(env: mac.env, startAt: .account, signedIn: false, focus: [.screensaver])
+    guide.begin()
+    #expect(guide.step == .tools)
+    #expect(guide.steps == [.account, .tools, .claudeCode, .sounds, .dictation, .alerts, .aws, .done])
+}

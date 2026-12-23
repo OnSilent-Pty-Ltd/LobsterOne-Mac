@@ -37,7 +37,7 @@ The rest of the conversation is not sent: later prompts, Claude's replies, file 
 
 **Notifications.** If you allow notifications: Apple's push token for this Mac and your time zone, so alerts can hold off during your night.
 
-**Your account.** Signing in uses `auth.lobsterone.ai` (email or GitHub). The app then creates, lists and revokes API keys for this Mac, and fetches your quota, notifications and the daily leaderboard. It also fetches a policy from LobsterOne that can tell the app to pause uploads, for example when this version is too old.
+**Your account.** Signing in uses `auth.lobsterone.ai` (email or GitHub). The app then creates, lists and revokes API keys for this Mac, and fetches your quota, notifications and the daily leaderboard. It also fetches a policy from LobsterOne that can tell the app to pause uploads, for example when this version is too old. If you began with a focused download, such as the screensaver's, the app says which one, so we know which of them people sign up from.
 
 ### To Anthropic
 

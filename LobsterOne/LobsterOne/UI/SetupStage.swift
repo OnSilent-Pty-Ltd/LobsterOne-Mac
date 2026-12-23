@@ -101,7 +101,7 @@ struct SetupStageView: View {
         SetupStage(photo: guide.step == .account || guide.step == .done ? .seaFog : .lateMorning,
                    along: guide.step == .account ? 0.12 : guide.step == .done ? 0.2
                        : CGFloat(guide.stepNumber - 1) / CGFloat(last),
-                   pointsAtMenuBar: guide.step == .signIn || guide.step == .done) {
+                   pointsAtMenuBar: (guide.step == .signIn && guide.route != .focused) || guide.step == .done) {
             picture
                 .id(guide.step)
                 .transition(.opacity)
@@ -114,7 +114,14 @@ struct SetupStageView: View {
     @ViewBuilder
     private var picture: some View {
         switch guide.step {
-        case .signIn: StagePopover().stagePinnedTop()
+        case .signIn:
+            if guide.route == .focused {
+                switch guide.focus.first {
+                case .screensaver, nil: StageScreensaver(style: .standard, moving: guide.env.previewsMove)
+                }
+            } else {
+                StagePopover().stagePinnedTop()
+            }
         case .tools: StageToolsCard(tracked: guide.tracked)
         case .claudeCode: StageClaudeCode()
         case .sounds: StageSounds(guide: guide)

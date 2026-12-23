@@ -158,6 +158,9 @@ final class AppShellWindow {
         guard let parts = parts?() else { return }
         router.attach(parts.settingsRouter)
         router.question = nil
+        // In a focused edition, a page that isn't open gives way to the feature it is about.
+        let toolbox = Toolbox.shared
+        let place = toolbox.offers(place.feature) ? place : toolbox.focus.first.map { .overview($0.feature) } ?? place
         router.place = switch place.feature {
         case .awake where parts.awake == nil: .cleanUp(.overview)
         case .crew where !parts.crewEnabled: .cleanUp(.overview)
@@ -205,6 +208,7 @@ struct AppShellView: View {
     let parts: ShellParts
     let settings: SettingsView
     @ObservedObject private var disk: DiskMonitor
+    @ObservedObject private var toolbox = Toolbox.shared
     @Namespace private var pill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -229,7 +233,7 @@ struct AppShellView: View {
         if parts.crewEnabled { features.append(.crew) }
         if parts.awake != nil { features.append(.awake) }
         features += [.cleanUp, .aws, .screensaver, .sounds]
-        return features
+        return features.filter(toolbox.offers)
     }
 
     var body: some View {
@@ -338,6 +342,7 @@ struct AppShellView: View {
             }
 
             Spacer(minLength: 12)
+            if !toolbox.isOpen { UnlockSidebarCard(action: parts.signIn).padding(.bottom, 12) }
             featureRow(.settings)
             if router.place.feature == .settings { pages(.settings) }
             footer.padding(.top, 10)
@@ -352,6 +357,9 @@ struct AppShellView: View {
             collapseButton.padding(.bottom, 10)
             ForEach(features, id: \.self) { railButton($0) }
             Spacer(minLength: 12)
+            if !toolbox.isOpen {
+                ShellRailButton(title: "Unlock the full toolbox, free", symbol: "lock.open", open: false, action: parts.signIn)
+            }
             railButton(.settings)
         }
         .frame(maxWidth: .infinity)

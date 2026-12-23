@@ -333,6 +333,44 @@ jobs:
             --distribution-id "${{ secrets.RELEASES_CLOUDFRONT_DIST_ID }}" \
             --paths "/mac/*"
 
+      # Everyone's update has shipped by now, so a failure from here on stops only the focused
+      # downloads, and shows as a failed run. The appcast stays LobsterOne's alone: an edition
+      # updates from it like any other copy and keeps its own name.
+      - name: Publish focused editions
+        env:
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          BUCKET: ${{ secrets.RELEASES_BUCKET_NAME }}
+          VERSION: ${{ steps.version.outputs.full }}
+        run: |
+          for EDITION in Screensaver; do
+            scripts/create-dmg.sh "$RUNNER_TEMP/export/LobsterOne.app" "$VERSION" "$RUNNER_TEMP" "$EDITION"
+            DMG_PATH="$RUNNER_TEMP/LobsterOne-${EDITION}-${VERSION}.dmg"
+
+            codesign --force --sign "Developer ID Application: OnSilent Pty Ltd ($TEAM_ID)" \
+              --timestamp "$DMG_PATH"
+            xcrun notarytool submit "$DMG_PATH" \
+              --key ~/private_keys/AuthKey_${API_KEY_ID}.p8 \
+              --key-id "$API_KEY_ID" \
+              --issuer "$API_ISSUER_ID" \
+              --wait --timeout 15m
+            xcrun stapler staple "$DMG_PATH"
+
+            # The renamed app must still pass, under the name the app looks for.
+            MOUNT_POINT="$RUNNER_TEMP/mount-${EDITION}"
+            mkdir -p "$MOUNT_POINT"
+            hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_POINT" "$DMG_PATH"
+            codesign --verify --deep --strict --verbose=2 "$MOUNT_POINT/LobsterOne ${EDITION}.app"
+            spctl -a -vv --type execute "$MOUNT_POINT/LobsterOne ${EDITION}.app"
+            hdiutil detach "$MOUNT_POINT" -quiet
+
+            aws s3 cp "$DMG_PATH" "s3://${BUCKET}/mac/LobsterOne-${EDITION}-${VERSION}.dmg"
+            aws s3 cp "$DMG_PATH" "s3://${BUCKET}/mac/LobsterOne-${EDITION}-latest.dmg"
+          done
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ secrets.RELEASES_CLOUDFRONT_DIST_ID }}" \
+            --paths "/mac/*"
+
       - name: Cleanup
         if: always()
         run: |

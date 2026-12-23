@@ -134,11 +134,19 @@ final class SetupGuide: ObservableObject {
         case skipped
         /// Signing in later, from the menu bar or Settings: only what the account adds.
         case accountOnly
+        /// A focused edition: its own feature, then the account that opens the rest.
+        case focused
+        /// Signed in from a focused edition: everything it hadn't offered yet.
+        case unlocking
     }
 
     let env: Environment
     /// Where this run began: sign-in for a new Mac, a later screen when reopened.
     let firstStep: Step
+    /// The editions this Mac is held to as the guide opens; empty in LobsterOne itself.
+    let focus: [Edition]
+    /// Screens dealt with before signing in opened the rest, so not shown twice.
+    private var alreadyDone: Set<Step> = []
 
     @Published private(set) var step: Step
     @Published private(set) var route: Route
@@ -190,13 +198,15 @@ final class SetupGuide: ObservableObject {
     @Published private(set) var wantsAWS = false
     let awsConnected: Bool
 
-    init(env: Environment, startAt: Step = .signIn, signedIn: Bool? = nil) {
+    init(env: Environment, startAt: Step = .signIn, signedIn: Bool? = nil, focus: [Edition] = []) {
+        self.focus = focus
         self.env = env
         self.firstStep = startAt
         self.step = startAt
         let hasAccount = signedIn ?? !startAt.isSignIn
         self.hasAccount = hasAccount
-        self.route = startAt == .account ? .accountOnly : hasAccount || startAt == .signIn ? .signedIn : .skipped
+        self.route = !focus.isEmpty ? (startAt == .account ? .unlocking : .focused)
+            : startAt == .account ? .accountOnly : hasAccount || startAt == .signIn ? .signedIn : .skipped
         let sounds = SoundCueSettings.load(env.defaults)
         // Sounds already on keep their pack; a new Mac starts on Garry's, which is the app's own.
         self.packID = sounds.enabled ? sounds.pack?.id ?? Self.customPackID : SoundPack.all.first?.id
@@ -211,6 +221,7 @@ final class SetupGuide: ObservableObject {
         self.screensaverChosen = env.screensaverChosen()
         self.screensaverAvailable = env.screensaverAvailable()
         self.awsConnected = env.awsConnected()
+        if route == .unlocking { noteAlreadyDone() }
         if !startAt.isSignIn { Self.markSeen(env.defaults) }
     }
 
@@ -265,19 +276,40 @@ final class SetupGuide: ObservableObject {
     /// already been through the rest.
     func begin() {
         if route == .signedIn, Self.skippedSignIn(env.defaults), !Self.isNewMac(env.defaults) { route = .accountOnly }
+        if route == .focused {
+            noteAlreadyDone()
+            route = .unlocking
+        }
         // Back to the first screen after skipping, then signed in: the whole guide, in order.
         if route == .skipped, step == .signIn { route = .signedIn }
         Self.markSeen(env.defaults)
         env.defaults.removeObject(forKey: Self.skippedSignInKey)
         hasAccount = true
         problem = nil
+        isPickingScreensaver = false
         step = .tools
         Task { await detectTools() }
     }
 
+    /// The feature a focused edition is about needn't be offered again once it is in place or was
+    /// turned down.
+    private func noteAlreadyDone() {
+        alreadyDone = Set(outcomes.keys)
+        if screensaverInstalled { alreadyDone.insert(.screensaver) }
+    }
+
+    /// The first screen's button in a focused edition: on to its feature. Setup counts as seen, so
+    /// the app doesn't open it again by itself.
+    func startFocused() {
+        guard route == .focused, step == .signIn else { return }
+        Self.markSeen(env.defaults)
+        env.defaults.set(true, forKey: Self.skippedSignInKey)
+        advance()
+    }
+
     /// Whether skipping sign-in leads anywhere. On a Mac that's already set up it doesn't, and
     /// the window just closes.
-    var skipLeadsOn: Bool { step == .account ? route == .skipped : route == .skipped || Self.isNewMac(env.defaults) }
+    var skipLeadsOn: Bool { step == .account ? route == .skipped || route == .focused : route == .skipped || Self.isNewMac(env.defaults) }
 
     /// "Skip" on the first screen: on to everything that works without an account.
     func skipSignIn() {
@@ -311,6 +343,11 @@ final class SetupGuide: ObservableObject {
                 + (hasAccount ? [.tools, .alerts] : []) + [.done]
         case .accountOnly:
             steps = [firstStep.isSignIn ? firstStep : .account, .tools, .alerts, .done]
+        case .focused:
+            steps = (firstStep == .signIn ? [.signIn] : []) + focus.map(\.setupStep) + [.account, .done]
+        case .unlocking:
+            steps = (firstStep.isSignIn ? [firstStep] : [])
+                + Step.allCases.filter { !$0.isSignIn && !alreadyDone.contains($0) }
         }
         return steps.filter { $0 != .awake || awakeAvailable }
     }
