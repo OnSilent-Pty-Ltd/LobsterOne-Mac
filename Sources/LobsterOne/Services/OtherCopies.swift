@@ -47,7 +47,9 @@ enum OtherCopies {
     static func offerToRemove(defaults: UserDefaults = .standard) {
         #if !DEBUG
         guard let id = Bundle.main.bundleIdentifier else { return }
+        // One this account may not remove belongs to someone else on the Mac: not worth asking about.
         let copies = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id)
+            .filter { FileManager.default.isDeletableFile(atPath: $0.path) }
         let kept = defaults.stringArray(forKey: keptKey) ?? []
         for copy in removable(copies, this: Bundle.main.bundleURL, kept: kept) {
             let name = copy.deletingPathExtension().lastPathComponent

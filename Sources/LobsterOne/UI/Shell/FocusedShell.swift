@@ -31,7 +31,7 @@ struct FocusedPopoverView: View {
 
             ForEach(focus, id: \.self) { edition in
                 switch edition {
-                case .screensaver: FocusedScreensaverCard(isShown: controller.popoverOpen)
+                case .screensaver: FocusedScreensaverCard(isShown: controller.popoverOpen) { controller.perform(.openURL(Constants.screensaverHelpURL)) }
                 }
             }
             UnlockRow { controller.perform(.signIn) }
@@ -82,6 +82,7 @@ struct FocusedPopoverView: View {
 /// The screensaver as it is set, whether macOS uses it, and the next thing to do about it.
 private struct FocusedScreensaverCard: View {
     let isShown: Bool
+    let openHelp: () -> Void
     @State private var problem: String?
     @State private var installed = ScreensaverInstaller.isInstalled
     @State private var system = ScreensaverSystemState.read()
@@ -119,6 +120,8 @@ private struct FocusedScreensaverCard: View {
                 }
             }
             .padding(14)
+            Rectangle().fill(PopoverPalette.divider).frame(height: 1)
+            HelpLinkRow(title: "How to install it", action: openHelp)
         }
         .lanternGroup()
         .onChange(of: isShown) { _, shown in if shown { look() } }
@@ -146,6 +149,34 @@ private struct FocusedScreensaverCard: View {
         #endif
         installed = ScreensaverInstaller.isInstalled
         system = .read()
+    }
+}
+
+/// A line that opens a help article in the browser.
+private struct HelpLinkRow: View {
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title).font(BrandFonts.sans(13, weight: .semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(PopoverPalette.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 38)
+            .background(hovering ? LanternPalette.rowHover : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Opens the help center in your browser")
+        .accessibilityHint("Opens the help center in your browser")
     }
 }
 

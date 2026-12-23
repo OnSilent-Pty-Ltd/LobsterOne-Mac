@@ -13,6 +13,8 @@ enum Constants {
     static let teamsURL = "https://lobsterone.ai/for-teams"
     /// The help center, and its article on usage that is missing or too low.
     static let helpURL = URL(string: "https://lobsterone.ai/help/")!
+    /// Installing the screensaver and choosing it in System Settings, step by step.
+    static let screensaverHelpURL = URL(string: "https://lobsterone.ai/help/screensaver/")!
     static let numbersMissingHelpURL = URL(string: "https://lobsterone.ai/help/numbers-missing/")!
     /// The signed community catalog, its signatures and its faces.
     static let communityCatalogBase = URL(string: "https://releases.lobsterone.ai/crew")!
