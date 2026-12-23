@@ -96,6 +96,7 @@ Each file it edits gets a `.lobsterone-backup` copy first, where noted.
 - **Turn off "Session openings and file paths"** (Settings → Tools) to keep the prompt opening, session title and file paths on your Mac while still tracking usage.
 - **Disconnect a tool** (Settings → Tools) to stop its uploads and take LobsterOne's telemetry settings out of it. For Claude Code, the session upload stops within a minute and stays stopped until you connect it again.
 - **Sign out** (Settings, or the menu) stops every upload, revokes this Mac's API key, and offers to remove the telemetry settings from Claude Code, Codex and Mistral Vibe.
+- **Deleting your account** on the web doesn't change files on your Mac by itself. If the app is still running, it asks you to sign in again. Close that sign-in and the app takes its telemetry settings out of Claude Code, Codex and Mistral Vibe. If you already deleted the app, remove the settings yourself, as described under Quitting.
 - **Quitting** stops the app's own uploads. Claude Code and Codex keep sending their telemetry until those settings are removed, which signing out offers to do. You can also delete the `OTEL_*` and `CLAUDE_CODE_ENABLE_TELEMETRY` keys yourself, and the `[otel]` section in `~/.codex/config.toml`.
 - **To delete what has been sent**, email privacy@lobsterone.ai. Session details, including first prompts and file paths, are kept until you ask.
 
