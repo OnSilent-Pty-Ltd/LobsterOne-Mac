@@ -23,6 +23,7 @@ struct SetupGuideScreen: View {
             }
         case .alerts: AlertsScreen(guide: guide)
         case .screensaver: ScreensaverScreen(guide: guide)
+        case .widgets: WidgetsScreen(guide: guide)
         case .aws: AWSScreen(guide: guide)
         case .done: DoneScreen(guide: guide)
         }
@@ -839,6 +840,33 @@ private struct AlertsScreen: View {
         case .allowed: PopoverPalette.dotActive
         case .denied: PopoverPalette.critical
         default: PopoverPalette.dotWaiting
+        }
+    }
+}
+
+// MARK: - Widgets
+
+private struct WidgetsScreen: View {
+    @ObservedObject var guide: SetupGuide
+
+    private var added: Bool { !guide.widgetsPlaced.isEmpty }
+
+    var body: some View {
+        GuidePage(title: added ? "It's on your desktop" : "Your crew, on your desktop",
+                  detail: added ? "It fills in with your crew within a few seconds. Add more the same way, any time."
+                      : "See who's ahead, who's coding and who cheered, without opening a thing. macOS has you add widgets yourself:") {
+            if !added {
+                VStack(alignment: .leading, spacing: 18) {
+                    GuidePoint(symbol: "1.circle", title: "Control-click the desktop", detail: "Anywhere empty. The button below clears the way.")
+                    GuidePoint(symbol: "2.circle", title: "Choose Edit Widgets", detail: "The gallery opens.")
+                    GuidePoint(symbol: "3.circle", title: "Search for LobsterOne", detail: "Drag one where you want it. The Chase is a good first.")
+                }
+                .padding(.top, 4)
+                GuideNote("This window comes back once you've added one.")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await guide.refreshWidgets() }
         }
     }
 }

@@ -19,6 +19,7 @@ The source is public so you can check exactly what the app does with your data. 
 - **AWS costs.** Your AWS spend next to your AI spend, fetched straight from AWS with your own credentials.
 - **GitHub Actions usage.** What your organization's CI has used of its free allowance and what is billed, read through your own `gh` login.
 - **Dictation.** Hold a key, speak, and the words land where your cursor is. Runs on your Mac with Apple's speech model (macOS 26).
+- **Desktop widgets.** The day's race against the people you follow, who is coding now, kudos, your crew's week, and your own day and session. The app's Widgets page shows how to add one.
 - **Screensaver** showing your numbers, and notifications from your LobsterOne account and team.
 - **Updates itself** through Sparkle, with signed releases.
 
@@ -44,6 +45,8 @@ The Swift package is for development and tests. Release builds come from the Xco
 The source exists twice: `Sources/LobsterOne/` for the package and `LobsterOne/LobsterOne/` for Xcode. They must stay identical. CI fails if they drift, so change both.
 
 The screensaver is built separately with `ScreenSaver/build.sh`.
+
+The desktop widgets are an extension in `LobsterOne/LobsterOneWidgets/`, built by the Xcode project only. It holds just the providers: the drawing (`Widgets/`) lives with the app, so the package's tests can render it (`WIDGET_SHOTS=/some/folder swift test --filter WidgetShotsTests`), and `Services/WidgetFeed.swift` writes the file the widgets read. A new file in `Widgets/` must also be ticked for the LobsterOneWidgets target.
 
 ## Layout
 

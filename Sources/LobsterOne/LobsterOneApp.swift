@@ -70,6 +70,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let authService = AuthService()
     private let anthropicQuotaService = AnthropicQuotaService()
     private let screensaverSnapshot = ScreensaverSnapshotWriter()
+    private lazy var widgetFeed = WidgetFeed(keychain: keychainService, auth: authService)
     private let paceNotifier = PaceNotifier()
     private lazy var townNotifier = TownInviteNotifier(pace: paceNotifier)
     private let claudeSignIn = ClaudeSignIn()
@@ -83,6 +84,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var localDayTokens = LocalDayTokens { [weak self] in self?.screensaverSnapshot.update(localTokens: $0) }
     /// Signed in and reporting. Without it the screensaver runs on what this Mac knows.
     private var isMonitoring = false
+    private var launched = false
+    /// The widget whose click started the app, until the launch gets to it.
+    private var clickedWidget: WidgetKind?
     private let dictation = DictationController()
     private lazy var dictationHUD = DictationHUD(controller: dictation)
     private let awsCosts = AWSCostService()
@@ -123,6 +127,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     )
 
     private lazy var authRecovery = AuthRecoveryCoordinator(env: makeRecoveryEnvironment())
+
+    /// A click on a desktop widget. Only the widgets' own links are taken, each to one fixed place.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let kind = urls.lazy.compactMap(WidgetKind.init(url:)).first else { return }
+        // A click that starts the app arrives before the launch has found out who is signed in.
+        if launched { openPage(of: kind) } else { clickedWidget = kind }
+    }
+
+    private func openPage(of kind: WidgetKind) {
+        guard isMonitoring else { return showSetupWizard(startAt: .account) }
+        switch kind {
+        case .chase: AppShellWindow.shared.show(.leaderboard)
+        case .day, .session: AppShellWindow.shared.show(.dashboard)
+        case .codingNow, .crewLog: DashboardView.open("/leaderboard/following")
+        case .kudos, .moment: DashboardView.open("/leaderboard/following?tab=feed")
+        }
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return false
@@ -302,6 +323,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A focused edition opened on a Mac that is past setup: straight to what it is about.
         if let edition = toolbox.arrived, setupWindow == nil { AppShellWindow.shared.show(.overview(edition.feature)) }
+        launched = true
+        if let clickedWidget { openPage(of: clickedWidget) }
+        clickedWidget = nil
         // Once the launch is over, so the question never holds it up.
         Task { OtherCopies.offerToRemove() }
 
@@ -321,6 +345,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self.paceNotifier.evaluate(.week, percent: anthState.sevenDayPct, resetsAt: anthState.sevenDayResetsAt)
                 }
                 self.screensaverSnapshot.update(quota: mergedState, burn: self.statusBar.sevenDayBurn)
+                self.widgetFeed.update(quota: mergedState)
                 // Skip if a fetch is already in progress (don't cancel — that kills HTTP requests)
                 if self.statusFetchTask == nil {
                     self.statusFetchTask = Task { @MainActor in
@@ -352,6 +377,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.statusBar.updateDisplay()
                 self.statusBar.buildMenu()
                 self.screensaverSnapshot.update(quota: mergedState, burn: self.statusBar.sevenDayBurn)
+                self.widgetFeed.update(quota: mergedState)
             }
             .store(in: &cancellables)
 
@@ -369,7 +395,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // The window's Dashboard shows the same poll's figures; it makes no calls of its own for them.
         pollingService.$today
             .receive(on: RunLoop.main)
-            .sink { [weak self] today in self?.statusBar.dashboard.today = today }
+            .sink { [weak self] today in
+                self?.statusBar.dashboard.today = today
+                self?.widgetFeed.update(today: today)
+            }
             .store(in: &cancellables)
 
         pollingService.$awaitingFirstAnswer
@@ -560,6 +589,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         startTools()
         isMonitoring = true
         statusBar.signedIn = true
+        widgetFeed.start()
         activityMonitor.start()
         pollingService.start(apiKey: apiKey)
         if configService.isCodexConfigured(), let codexKey = configService.readCodexAPIKey() {
@@ -720,6 +750,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             },
             screensaverChosen: { ScreensaverSystemState.read().choice == .lobsterOne },
             openScreensaverPicker: { ScreensaverInstaller.openScreenSaverSettings() },
+            widgetsPlaced: { await WidgetFeed.placed() },
+            placeWidget: { await WidgetPlacing.run(.current()) },
             awsConnected: { [weak self] in self?.awsCosts.isConnected ?? false },
             claudeCodeMod: { await ClaudeCodeMod.live().state() },
             addClaudeCodeMod: {
@@ -1263,6 +1295,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DebugLog.shared.log("Auth recovery exhausted — clearing credentials and showing setup wizard")
         try? keychainService.deleteAll()
         screensaverSnapshot.remove()
+        widgetFeed.signOut()
         isMonitoring = false
         statusBar.signedIn = false
         feedScreensaver()
@@ -1472,6 +1505,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         try? keychainService.deleteAll()
         screensaverSnapshot.remove()
+        widgetFeed.signOut()
         isMonitoring = false
         statusBar.signedIn = false
         feedScreensaver()
