@@ -396,8 +396,13 @@ final class WidgetFeed {
 extension WidgetSnapshot {
     /// Everyone in it, for their photos.
     var people: [Person] {
-        (race?.members.map(\.person) ?? []) + (log?.members.map(\.person) ?? []) + (now?.people ?? [])
-            + (kudos?.people.map(\.person) ?? []) + (moment.map { [$0.person] } ?? [])
+        var all: [Person] = []
+        if let race { all += race.members.map(\.person) }
+        if let log { all += log.members.map(\.person) }
+        if let now { all += now.people }
+        if let kudos { all += kudos.people.map(\.person) }
+        if let moment { all.append(moment.person) }
+        return all
     }
 }
 
@@ -459,8 +464,13 @@ struct WidgetAnswer: Decodable {
     let day_slots: Slots?
 
     private var faces: [Face] {
-        (race?.members.map(\.face) ?? []) + (log?.members.map(\.face) ?? []) + (now?.people ?? [])
-            + (kudos?.people.map(\.face) ?? []) + (moment.map { [$0.face] } ?? [])
+        var all: [Face] = []
+        if let race { all += race.members.map(\.face) }
+        if let log { all += log.members.map(\.face) }
+        if let now { all += now.people }
+        if let kudos { all += kudos.people.map(\.face) }
+        if let moment { all.append(moment.face) }
+        return all
     }
 
     /// Person → photo address. https only.

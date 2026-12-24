@@ -337,7 +337,8 @@ struct ChaseTile: View {
                 .position(dot)
             // Up and to the left of the crossing, above every line there. With no such room, the dot says it alone.
             let x = max(16 + 65, min(dot.x - 76, 200))
-            let highest = lines.flatMap { $0 }.filter { $0.x < x + 40 }.map(\.y).min() ?? dot.y
+            let near: [CGPoint] = lines.joined().filter { (point: CGPoint) -> Bool in point.x < x + 40 }
+            let highest: CGFloat = near.map(\.y).min() ?? dot.y
             let y = min(dot.y - 40, highest - 24)
             if y >= 86 {
                 VStack(alignment: .leading, spacing: 0) {
