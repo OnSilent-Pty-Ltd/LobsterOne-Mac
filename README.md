@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme-dark.png">
+  <img src=".github/images/readme-light.png" alt="The LobsterOne harbour village, home of the crew">
+</picture>
+
 # LobsterOne for Mac
 
 A native macOS menu bar app for people who code with AI agents. It shows how much of your Claude Code, Codex and Mistral Vibe allowance you've used, and how fast you're going.
