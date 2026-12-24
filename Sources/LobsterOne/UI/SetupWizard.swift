@@ -239,6 +239,12 @@ struct SetupWizard: View {
                         guide.screensaverChosen ? nil : Action(title: "Open System Settings") { guide.openScreensaverPicker() })
             }
             return (Action(title: guide.screensaverInstalled ? "Use this design" : "Install", run: confirm), skip)
+        case .widgets:
+            guard guide.widgetsPlaced.isEmpty else { return (Action(title: "Continue", run: confirm), nil) }
+            if guide.isPlacingWidget {
+                return (Action(title: "Continue", run: confirm), Action(title: "Show my desktop") { guide.showDesktopForWidget() })
+            }
+            return (Action(title: "Show my desktop", run: confirm), skip)
         case .aws:
             guard !guide.awsConnected else { return (Action(title: "Continue", run: confirm), nil) }
             return (Action(title: "Add AWS", run: confirm), skip)

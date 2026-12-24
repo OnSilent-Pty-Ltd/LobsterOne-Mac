@@ -133,6 +133,7 @@ struct SetupStageView: View {
                 .opacity(guide.paceAlertsOn ? 1 : 0.55)
                 .stagePinnedTop()
         case .screensaver: StageScreensaver(style: guide.screensaverStyle, moving: guide.env.previewsMove)
+        case .widgets: StageWidgets()
         case .aws: AWSExample().stageShadow().padding(.horizontal, 24)
         case .account: StageBoard()
         case .done: StageMenuBarNote().stagePinnedTop()
@@ -420,6 +421,31 @@ private struct StageDictation: View {
             .environment(\.colorScheme, .dark)
             .stageShadow()
         }
+    }
+}
+
+/// Three widgets as they sit on a desktop, with made-up people in them.
+private struct StageWidgets: View {
+    private let sample = WidgetSnapshot.sample(at: Calendar.current.date(bySettingHour: 14, minute: 47, second: 0, of: Date()) ?? Date())
+
+    var body: some View {
+        VStack(spacing: 16) {
+            tile(.chase, .medium, 344)
+            HStack(spacing: 16) {
+                tile(.codingNow, .small, 164)
+                tile(.kudos, .small, 164)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func tile(_ kind: WidgetKind, _ size: WidgetTile.Size, _ width: CGFloat) -> some View {
+        WidgetTile(kind: kind, size: size, snapshot: sample, date: sample.updatedAt, faces: nil)
+            .environment(\.colorScheme, .light)
+            .frame(width: width, height: 164)
+            .background(WidgetLook(dark: false, flat: false).ground)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .stageShadow()
     }
 }
 
