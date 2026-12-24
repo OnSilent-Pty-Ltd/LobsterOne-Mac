@@ -10,6 +10,7 @@ final class SetupShotsTests: XCTestCase {
     private static func env() -> SetupGuide.Environment {
         var band = ClaudeCodeMod.State.notInstalled
         var tracked = Set<SetupGuide.Tool>([.claudeCode])
+        var widgets = Set<WidgetKind>()
         return SetupGuide.Environment(
             defaults: UserDefaults(suiteName: "SetupShots-\(UUID().uuidString)")!,
             home: FileManager.default.temporaryDirectory.appendingPathComponent("SetupShots-\(UUID().uuidString)"),
@@ -25,6 +26,7 @@ final class SetupShotsTests: XCTestCase {
             notificationPermission: { .notAsked }, requestNotificationPermission: {},
             screensaverAvailable: { true }, screensaverInstalled: { false },
             screensaverStyle: { .standard }, setScreensaverStyle: { _ in }, installScreensaver: {},
+            widgetsPlaced: { widgets }, placeWidget: { widgets = [.chase]; return widgets },
             awsConnected: { false }, claudeCodeMod: { band }, addClaudeCodeMod: { band = .installed(version: "1.0.0") }, previewsMove: false)
     }
 
@@ -98,6 +100,12 @@ final class SetupShotsTests: XCTestCase {
             let step = guide.step
             if step == .done { return }
             if guide.step.isSignIn || guide.step == .screensaver || guide.step == .aws { guide.skip() } else { await guide.confirm() }
+            if step == .widgets {
+                // The first press goes to the desktop; the screen then says what was added.
+                for _ in 0..<50 where guide.widgetsPlaced.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+                await shot(name + "-added", SetupWizard(guide: guide, dictation: dictation, onFinish: { _ in }), folder, dark: dark)
+                await guide.confirm()
+            }
             guard guide.step != step else { return XCTFail("\(step) didn't move on: \(guide.problem ?? "no reason given")") }
         }
     }

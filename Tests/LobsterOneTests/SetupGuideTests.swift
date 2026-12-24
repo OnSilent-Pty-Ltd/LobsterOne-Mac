@@ -25,6 +25,9 @@ private final class FakeMac {
     var style = ScreensaverStyle.standard
     var band: ClaudeCodeMod.State = .notInstalled
     var bandError: Error?
+    var widgets: Set<WidgetKind> = []
+    /// What is on the desktop by the time the person comes back from it.
+    var widgetsAfter: Set<WidgetKind> = []
     var calls: [String] = []
 
     init() {
@@ -67,6 +70,8 @@ private final class FakeMac {
             installScreensaver: { self.screensaverInstalled = true; self.calls.append("install") },
             screensaverChosen: { self.screensaverChosen },
             openScreensaverPicker: { self.calls.append("picker") },
+            widgetsPlaced: { self.widgets },
+            placeWidget: { self.calls.append("desktop"); self.widgets = self.widgetsAfter; return self.widgets },
             awsConnected: { false },
             claudeCodeMod: { self.band },
             addClaudeCodeMod: {
@@ -212,13 +217,14 @@ private final class FakeMac {
 
     // The second press moves on, and doesn't claim it's in use.
     await guide.confirm()
-    #expect(guide.step == .aws)
+    #expect(guide.step == .widgets)
     #expect(!guide.isPickingScreensaver)
     #expect(guide.outcomes[.screensaver] == .off("Installed, not chosen in macOS yet"))
     #expect(mac.calls.filter { $0 == "install" }.count == 1)
 
     // Chosen in System Settings meanwhile: the last screen says so.
     mac.screensaverChosen = true
+    guide.skip()
     guide.skip()
     #expect(guide.step == .done)
     #expect(guide.outcomes[.screensaver] == .on(guide.screensaverStyle.title))
@@ -233,7 +239,7 @@ private final class FakeMac {
     #expect(guide.isPickingScreensaver)
     #expect(mac.calls == ["picker"])
     await guide.confirm()
-    #expect(guide.step == .aws)
+    #expect(guide.step == .widgets)
     #expect(mac.calls == ["picker"])
 }
 
@@ -288,7 +294,7 @@ private final class FakeMac {
     #expect(guide.step == .dictation)
     guide.back()
     #expect(guide.step == .sounds)
-    #expect(guide.steps == [.tools, .claudeCode, .sounds, .dictation, .alerts, .screensaver, .aws, .done])
+    #expect(guide.steps == [.tools, .claudeCode, .sounds, .dictation, .alerts, .screensaver, .widgets, .aws, .done])
 }
 
 @MainActor @Test func setupGuideTurnsStayAwakeOnOnceWithTheChosenWait() async {
@@ -410,6 +416,9 @@ private final class FakeMac {
     guide.skip()
     #expect(guide.step == .alerts)
     guide.skip()
+    // Widgets show the people you follow, so they wait for the account too.
+    #expect(guide.step == .widgets)
+    guide.skip()
     #expect(guide.step == .done)
     #expect(!SetupGuide.skippedSignIn(mac.defaults))
 }
@@ -438,7 +447,7 @@ private final class FakeMac {
     #expect(!later.skipLeadsOn)
     #expect(SetupGuide.shouldShowAfterSignIn(mac.defaults))
     later.begin()
-    #expect(later.steps == [.account, .tools, .alerts, .done])
+    #expect(later.steps == [.account, .tools, .alerts, .widgets, .done])
     #expect(later.step == .tools)
 }
 
@@ -483,7 +492,7 @@ private final class FakeMac {
     await guide.confirm()
     guide.begin()
     #expect(guide.step == .tools)
-    #expect(guide.steps.filter { !$0.isSignIn } == [.tools, .claudeCode, .sounds, .dictation, .alerts, .aws, .done])
+    #expect(guide.steps.filter { !$0.isSignIn } == [.tools, .claudeCode, .sounds, .dictation, .alerts, .widgets, .aws, .done])
     #expect(!guide.canGoBack)
     while guide.step != .done {
         let step = guide.step
@@ -500,7 +509,7 @@ private final class FakeMac {
     while guide.step != .screensaver { guide.skip() }
     // Installing it mid-way doesn't take the screen away from under the person.
     await guide.confirm()
-    #expect(guide.step == .aws)
+    #expect(guide.step == .widgets)
 }
 
 @MainActor @Test func signingInLaterFromAFocusedEditionGoesThroughEverythingElse() async {
@@ -511,5 +520,91 @@ private final class FakeMac {
     let guide = SetupGuide(env: mac.env, startAt: .account, signedIn: false, focus: [.screensaver])
     guide.begin()
     #expect(guide.step == .tools)
-    #expect(guide.steps == [.account, .tools, .claudeCode, .sounds, .dictation, .alerts, .aws, .done])
+    #expect(guide.steps == [.account, .tools, .claudeCode, .sounds, .dictation, .alerts, .widgets, .aws, .done])
+}
+
+@MainActor @Test func setupGuideShowsTheDesktopThenWaitsForTheWidget() async throws {
+    let mac = FakeMac()
+    mac.widgetsAfter = [.chase]
+    let guide = await mac.guide(at: .widgets)
+    await guide.confirm()
+    // The screen stays while the person is on the desktop.
+    #expect(guide.step == .widgets)
+    for _ in 0..<50 where guide.widgetsPlaced.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(mac.calls == ["desktop"])
+    #expect(!guide.isPlacingWidget)
+    await guide.confirm()
+    #expect(guide.step == .aws)
+    #expect(guide.outcomes[.widgets] == .on("The Chase"))
+}
+
+@MainActor @Test func setupGuideMovesOnWithoutAWidget() async throws {
+    let mac = FakeMac()
+    let guide = await mac.guide(at: .widgets)
+    await guide.confirm()
+    for _ in 0..<50 where mac.calls.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(guide.isPlacingWidget)
+    await guide.confirm()
+    #expect(guide.step == .aws)
+    #expect(guide.outcomes[.widgets] == .off("Not added yet"))
+
+    // One already there needs no trip to the desktop.
+    let other = FakeMac()
+    other.widgets = [.day, .kudos]
+    let again = await other.guide(at: .widgets)
+    await again.confirm()
+    #expect(other.calls.isEmpty)
+    #expect(again.outcomes[.widgets] == .on("Kudos and Your day"))
+}
+
+/// A desktop that slides windows aside on each toggle, for `WidgetPlacing`.
+@MainActor private final class FakeDesk {
+    var visible = true
+    /// Toggles macOS ignores before it starts listening.
+    var deaf = 0
+    var toggles = 0
+    var forward = 0
+    var waits = 0
+    var placed: Set<WidgetKind> = [.day]
+    /// Runs before each wait, to play the person's part.
+    var onWait: (FakeDesk) -> Void = { _ in }
+
+    var desk: WidgetPlacing.Desk {
+        .init(placed: { self.placed },
+              toggle: { self.toggles += 1; if self.deaf > 0 { self.deaf -= 1 } else { self.visible.toggle() } },
+              isVisible: { self.visible }, comeForward: { self.forward += 1 },
+              wait: { _ in self.waits += 1; self.onWait(self) })
+    }
+}
+
+@MainActor @Test func placingAWidgetBringsTheWindowBack() async {
+    let desk = FakeDesk()
+    desk.onWait = { if $0.waits == 4 { $0.placed.insert(.chase) } }
+    let placed = await WidgetPlacing.run(desk.desk)
+    #expect(placed == [.day, .chase])
+    #expect(desk.visible)
+    #expect(desk.toggles == 2)
+    #expect(desk.forward == 1)
+}
+
+@MainActor @Test func placingAWidgetAsksAgainWhenMacOSIgnoresTheFirst() async {
+    let desk = FakeDesk()
+    desk.deaf = 1
+    desk.onWait = { if $0.waits == 5 { $0.placed.insert(.chase) } }
+    await WidgetPlacing.run(desk.desk)
+    #expect(desk.toggles == 3)
+    #expect(desk.visible)
+}
+
+@MainActor @Test func theWindowIsNeverLeftBehind() async {
+    // Nothing added: it returns by itself.
+    let idle = FakeDesk()
+    #expect(await WidgetPlacing.run(idle.desk) == [.day])
+    #expect(idle.visible)
+    // They come back on their own: it must not slide away again.
+    let back = FakeDesk()
+    back.onWait = { if $0.waits == 3 { $0.visible = true } }
+    await WidgetPlacing.run(back.desk)
+    #expect(back.visible)
+    #expect(back.toggles == 1)
 }

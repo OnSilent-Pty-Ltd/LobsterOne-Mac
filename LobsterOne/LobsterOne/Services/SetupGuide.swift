@@ -10,12 +10,12 @@ import Foundation
 @MainActor
 final class SetupGuide: ObservableObject {
     enum Step: Int, CaseIterable, Comparable {
-        case signIn, tools, claudeCode, sounds, awake, dictation, alerts, screensaver, aws, account, done
+        case signIn, tools, claudeCode, sounds, awake, dictation, alerts, screensaver, widgets, aws, account, done
 
         static func < (lhs: Step, rhs: Step) -> Bool { lhs.rawValue < rhs.rawValue }
 
         /// Works only signed in: the rest runs on this Mac alone.
-        var needsAccount: Bool { self == .tools || self == .alerts }
+        var needsAccount: Bool { self == .tools || self == .alerts || self == .widgets }
 
         /// A screen that offers to sign in.
         var isSignIn: Bool { self == .signIn || self == .account }
@@ -31,6 +31,7 @@ final class SetupGuide: ObservableObject {
             case .dictation: "Dictation"
             case .alerts: "Usage cap alerts"
             case .screensaver: "Screensaver"
+            case .widgets: "Desktop widgets"
             case .aws: "AWS costs"
             case .done: ""
             }
@@ -117,6 +118,10 @@ final class SetupGuide: ObservableObject {
         /// Whether macOS uses LobsterOne as its screensaver. Only the person can choose it.
         var screensaverChosen: () -> Bool = { true }
         var openScreensaverPicker: () -> Void = {}
+        /// Which widgets are on the desktop.
+        var widgetsPlaced: () async -> Set<WidgetKind> = { [] }
+        /// Shows the desktop, and comes back once a widget is added. Only the person can add one.
+        var placeWidget: () async -> Set<WidgetKind> = { [] }
         var awsConnected: () -> Bool
         /// What Claude Code says about the LobsterOne mod, as Settings, Tools shows it.
         var claudeCodeMod: () async -> ClaudeCodeMod.State = { .notBundled }
@@ -189,6 +194,11 @@ final class SetupGuide: ObservableObject {
     /// Installed and not chosen in macOS: the screen stays, to say how.
     @Published private(set) var isPickingScreensaver = false
     let screensaverAvailable: Bool
+
+    // Widgets
+    @Published private(set) var widgetsPlaced: Set<WidgetKind> = []
+    /// The desktop has been shown: the screen stays, to say how.
+    @Published private(set) var isPlacingWidget = false
 
     // Claude Code
     /// Nil until the step has asked Claude Code.
@@ -287,6 +297,7 @@ final class SetupGuide: ObservableObject {
         hasAccount = true
         problem = nil
         isPickingScreensaver = false
+        isPlacingWidget = false
         step = .tools
         Task { await detectTools() }
     }
@@ -340,9 +351,9 @@ final class SetupGuide: ObservableObject {
             steps = Step.allCases.filter { $0 != .account && ($0 != .signIn || firstStep == .signIn) }
         case .skipped:
             steps = Step.allCases.filter { !$0.needsAccount && $0 != .done && ($0 != .signIn || firstStep == .signIn) }
-                + (hasAccount ? [.tools, .alerts] : []) + [.done]
+                + (hasAccount ? [.tools, .alerts, .widgets] : []) + [.done]
         case .accountOnly:
-            steps = [firstStep.isSignIn ? firstStep : .account, .tools, .alerts, .done]
+            steps = [firstStep.isSignIn ? firstStep : .account, .tools, .alerts, .widgets, .done]
         case .focused:
             steps = (firstStep == .signIn ? [.signIn] : []) + focus.map(\.setupStep) + [.account, .done]
         case .unlocking:
@@ -369,6 +380,7 @@ final class SetupGuide: ObservableObject {
         guard canGoBack, let previousStep else { return }
         problem = nil
         isPickingScreensaver = false
+        isPlacingWidget = false
         step = previousStep
     }
 
@@ -376,6 +388,7 @@ final class SetupGuide: ObservableObject {
     func skip(_ outcome: Outcome = .skipped) {
         guard !isApplying else { return }
         if step == .aws { wantsAWS = false }
+        if step == .widgets { isPlacingWidget = false }
         outcomes[step] = outcome
         advance()
     }
@@ -395,10 +408,11 @@ final class SetupGuide: ObservableObject {
         case .dictation: applyDictation()
         case .alerts: await applyAlerts()
         case .screensaver: applyScreensaver()
+        case .widgets: await applyWidgets()
         case .aws: applyAWS()
         case .signIn, .account, .done: break
         }
-        if problem == nil, !isPickingScreensaver { advance() }
+        if problem == nil, !isPickingScreensaver, !isPlacingWidget { advance() }
     }
 
     private func advance() {
@@ -407,6 +421,7 @@ final class SetupGuide: ObservableObject {
         if step == .alerts, notificationPermission == nil {
             Task { notificationPermission = await env.notificationPermission() }
         }
+        if step == .widgets { Task { await refreshWidgets() } }
         if step == .claudeCode, claudeCodeMod == nil {
             Task { await refreshClaudeCodeMod() }
         }
@@ -571,6 +586,38 @@ final class SetupGuide: ObservableObject {
     }
 
     func openScreensaverPicker() { env.openScreensaverPicker() }
+
+    // MARK: Widgets
+
+    /// The first press shows the desktop; the next moves on, added or not.
+    private func applyWidgets() async {
+        await refreshWidgets()
+        if isPlacingWidget || !widgetsPlaced.isEmpty {
+            isPlacingWidget = false
+            noteWidgets()
+        } else {
+            showDesktopForWidget()
+        }
+    }
+
+    /// Not waited for: the person can move on, or skip, while the desktop is showing.
+    func showDesktopForWidget() {
+        isPlacingWidget = true
+        Task {
+            widgetsPlaced = await env.placeWidget()
+            if step == .widgets { isPlacingWidget = widgetsPlaced.isEmpty }
+            if outcomes[.widgets] != nil { noteWidgets() }
+        }
+    }
+
+    func refreshWidgets() async {
+        widgetsPlaced = await env.widgetsPlaced()
+    }
+
+    private func noteWidgets() {
+        let names = WidgetKind.allCases.filter(widgetsPlaced.contains).map(\.title)
+        outcomes[.widgets] = names.isEmpty ? .off("Not added yet") : .on(Self.list(names))
+    }
 
     // MARK: Claude Code
 
