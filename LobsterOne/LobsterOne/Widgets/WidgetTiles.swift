@@ -164,8 +164,9 @@ struct ChaseTile: View {
             let underWords = from + (end - from) * Double((Self.wordsWidth + 4) / (right + 4))
             let early = all.flatMap(\.points).filter { $0.x <= underWords }.map { ($0.y - low) / (high - low) }.max() ?? 0
             let top = wide ? Self.top(clearing: early, bottom: bottom, words: 100) : h * 0.54
-            let place = { (x: Double, y: Double) in
-                CGPoint(x: -4 + (right + 4) * (x - from) / (end - from), y: bottom - (bottom - top) * (y - low) / (high - low))
+            let place = { (x: Double, y: Double) -> CGPoint in
+                let (along, up) = (CGFloat((x - from) / (end - from)), CGFloat((y - low) / (high - low)))
+                return CGPoint(x: (right + 4) * along - 4, y: bottom - (bottom - top) * up)
             }
             let lines = all.map { $0.points.map { place($0.x, $0.y) } }
 
@@ -282,8 +283,9 @@ struct ChaseTile: View {
             let end = max(all.map(\.end).max() ?? 1, from + 0.5)
             let (top, base) = (CGFloat(104), h - 24)
             let faceX = w - 108, right = faceX - 26
-            let place = { (x: Double, y: Double) in
-                CGPoint(x: -4 + (right + 4) * (x - from) / (end - from), y: base - 6 - (base - 6 - top) * (y - low) / (high - low))
+            let place = { (x: Double, y: Double) -> CGPoint in
+                let (along, up) = (CGFloat((x - from) / (end - from)), CGFloat((y - low) / (high - low)))
+                return CGPoint(x: (right + 4) * along - 4, y: base - 6 - (base - 6 - top) * up)
             }
             let lines = all.map { $0.points.map { place($0.x, $0.y) } }
             let ys = Self.spread(lines.map { $0.last?.y ?? base }, gap: 39, in: top...(base - 22))
@@ -760,7 +762,10 @@ struct DayTile: View {
         let smooth = WidgetSeries.soften(between, spread: Double(fine) * 0.75, pinned: false)
         let peak = max(1, smooth.max() ?? 1)
         let step = (width + 4) / CGFloat(max(1, smooth.count - 1))
-        return smooth.enumerated().map { CGPoint(x: -4 + step * CGFloat($0), y: bottom - (bottom - top) * $1 / peak) }
+        return smooth.enumerated().map { i, height in
+            let up = CGFloat(height / peak)
+            return CGPoint(x: step * CGFloat(i) - 4, y: bottom - (bottom - top) * up)
+        }
     }
 }
 
@@ -777,7 +782,7 @@ struct SessionTile: View {
         GeometryReader { geo in
             let (w, h) = (geo.size.width, geo.size.height)
             let base = h - 4, top = h * 0.42
-            let tip = CGPoint(x: w * (story.elapsed ?? 0.5), y: base - (base - top) * story.used)
+            let tip = CGPoint(x: w * CGFloat(story.elapsed ?? 0.5), y: base - (base - top) * CGFloat(story.used))
             ZStack(alignment: .topLeading) {
                 // The even pace: used up exactly at the reset.
                 Path { $0.move(to: CGPoint(x: 0, y: base)); $0.addLine(to: CGPoint(x: w, y: top)) }
