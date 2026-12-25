@@ -2,11 +2,12 @@ import Foundation
 
 // MARK: - Scanner Cache (persisted to disk)
 
-struct ClaudeScannerCache: Codable {
+nonisolated struct ClaudeScannerCache: Codable, Sendable {
     /// Bumped when a scan must read every file again to send something new. nil is version 1.
     /// 2: cache writes split by lifetime (1-hour writes cost 2x input, 5-minute 1.25x).
     static let currentVersion = 2
     var version: Int? = ClaudeScannerCache.currentVersion
+    /// When this was last written. Nothing reads it, but versions up to 2026.12 refuse a cache without it.
     var lastScanUnixMs: Int64 = 0
     var files: [String: ClaudeFileState] = [:]
     /// Project folders that are another tool's worktrees, to the project name of their repository.
@@ -14,10 +15,10 @@ struct ClaudeScannerCache: Codable {
     var worktreeProjects: [String: String]?
 }
 
-struct ClaudeFileState: Codable {
-    var mtimeUnixMs: Int64
-    var size: Int64
-    var parsedBytes: Int64
+nonisolated struct ClaudeFileState: Codable, Equatable, Sendable {
+    var mtimeUnixMs: Int64 = 0
+    var size: Int64 = 0
+    var parsedBytes: Int64 = 0
     var sessionId: String?
     var startedAt: String?
     var inputTokens: Int = 0
@@ -29,6 +30,7 @@ struct ClaudeFileState: Codable {
     var firstPrompt: String?
     /// Token count at last upload — used to detect changed sessions
     var lastUploadedTokens: Int = 0
+    var tokens: Int { inputTokens + outputTokens }
 
     // Analytics fields
     var sessionTitle: String?
@@ -50,14 +52,14 @@ struct ClaudeFileState: Codable {
     var entrypoint: String?
 }
 
-struct ToolCallRecord: Codable, Hashable {
+nonisolated struct ToolCallRecord: Codable, Hashable, Sendable {
     var toolName: String
     var isError: Bool = false
     var filePath: String?
     var timestamp: String?
 }
 
-struct ModelTokenRecord: Codable {
+nonisolated struct ModelTokenRecord: Codable, Equatable, Sendable {
     var inputTokens: Int = 0
     var outputTokens: Int = 0
     var cacheReadTokens: Int = 0
@@ -68,11 +70,11 @@ struct ModelTokenRecord: Codable {
 
 // MARK: - Import API Payload
 
-struct SessionImportPayload: Encodable {
+nonisolated struct SessionImportPayload: Encodable {
     let sessions: [SessionImportItem]
 }
 
-struct SessionImportItem: Encodable {
+nonisolated struct SessionImportItem: Encodable, Sendable {
     let session_id: String
     let parent_session_id: String?
     let is_subagent: Bool
@@ -102,14 +104,14 @@ struct SessionImportItem: Encodable {
     var cache_creation_1h_tokens: Int = 0
 }
 
-struct ToolCallImportItem: Encodable {
+nonisolated struct ToolCallImportItem: Encodable, Sendable {
     let tool_name: String
     let is_error: Bool
     let file_path: String?
     let timestamp: String?
 }
 
-struct ModelUsageImportItem: Encodable {
+nonisolated struct ModelUsageImportItem: Encodable, Sendable {
     let model: String
     let input_tokens: Int
     let output_tokens: Int
@@ -121,7 +123,7 @@ struct ModelUsageImportItem: Encodable {
 
 // MARK: - JSONL Parser
 
-enum ClaudeJSONLParser {
+nonisolated enum ClaudeJSONLParser {
     struct ParsedLine {
         enum Kind {
             case assistantUsage(model: String?, input: Int, output: Int, cacheRead: Int, cacheCreation: Int, cacheCreation1h: Int)

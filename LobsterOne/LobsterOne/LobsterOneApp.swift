@@ -409,6 +409,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        claudeScanner.$historyProgress
+            .removeDuplicates()
+            .sink { [weak self] progress in self?.statusBar.dashboard.historyProgress = progress }
+            .store(in: &cancellables)
+
         pollingService.$unreadNotificationCount
             .receive(on: RunLoop.main)
             .sink { [weak self] count in

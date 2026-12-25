@@ -69,6 +69,7 @@ final class DashboardShotsTests: XCTestCase {
         shot("09-dashboard-session-whole", DashboardView(service: session), folder, dark: false, tall: true)
         shot("03-leaderboard-prs", LeaderboardView(service: prs), folder, dark: false)
         shot("04-dashboard-waiting", DashboardView(service: DashboardService(today: nil, burn: nil, state: .loading, awaitingFirstPoll: true)), folder, dark: false)
+        shot("12-dashboard-reading-history", DashboardView(service: DashboardService(today: Self.today, burn: Self.burn, state: .ready(Self.boards), historyProgress: 0.43)), folder, dark: false)
         shot("05-leaderboard-alone", LeaderboardView(service: DashboardService(today: Self.today, burn: Self.burn, state: .ready(alone))), folder, dark: false)
         let signedOut = DashboardService(today: nil, burn: nil, state: .signedOut, signedIn: false)
         for dark in [false, true] {
