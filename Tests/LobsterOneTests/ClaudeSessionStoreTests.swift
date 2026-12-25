@@ -351,6 +351,12 @@ private func scan(_ store: ClaudeSessionStore, accepted: Bool = true) async -> [
     #expect(ImportServer.asked == ["k", "k"])
 }
 
+@MainActor
+@Test func theDashboardSaysHowFarTheFirstReadIs() {
+    #expect(DashboardWords.history(nil) == "Your full history is on the web.")
+    #expect(DashboardWords.history(0.434) == "Reading your Claude Code history: 43%. Then it goes to the web.")
+}
+
 /// Answers each import with the next status, then 200s, and keeps the keys it was sent.
 private final class ImportServer: URLProtocol {
     private static let lock = NSLock()

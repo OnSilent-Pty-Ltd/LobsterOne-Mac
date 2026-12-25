@@ -392,6 +392,12 @@ enum DashboardWords {
         }
     }
 
+    /// Under the Dashboard: where the full history is, or how far the first read of it has got.
+    static func history(_ progress: Double?) -> String {
+        guard let progress else { return "Your full history is on the web." }
+        return "Reading your Claude Code history: \(Int((progress * 100).rounded()))%. Then it goes to the web."
+    }
+
     /// The Dashboard's scene: today's lines on top, the streak under them.
     static func day(_ today: DashboardToday?, personal: DashboardPersonal?, state: DashboardState) -> (top: String, accent: String) {
         let top: String
