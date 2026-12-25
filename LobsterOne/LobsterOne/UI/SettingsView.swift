@@ -170,6 +170,7 @@ struct SettingsView: View {
     var onSignIn: (() -> Void)?
     /// Shown inside the app window, whose sidebar picks the tab: no tab bar of its own.
     var embedded = false
+    @Environment(\.isOnScreen) private var onScreen
     @State private var showCredits = false
     @State private var isSendingTest = false
     @State private var testResult: String?
@@ -607,7 +608,10 @@ struct SettingsView: View {
 
             if onMakeCloudKey != nil {
                 section("Claude Code in the cloud") { cloudSteps }
-                    .task(id: cloudKey) { await watchCloudProgress() }
+                    // Rests while the window is covered or minimised, and asks at once when it is back.
+                    .task(id: CloudWatch(key: cloudKey, onScreen: onScreen)) {
+                        if onScreen, cloudProgress == nil || awaitsCloudUsage { await watchCloudProgress() }
+                    }
                     .sheet(isPresented: $showCloudWalkthrough) {
                         CloudSetupWalkthrough(
                             environmentVariables: cloudKey.map(cloudVariables),
@@ -899,6 +903,15 @@ struct SettingsView: View {
         }
     }
 
+    private struct CloudWatch: Equatable {
+        let key: String?
+        let onScreen: Bool
+    }
+
+    private var awaitsCloudUsage: Bool {
+        cloudProgress == .waiting || (cloudKey != nil && cloudProgress != .receiving)
+    }
+
     /// Asks once, then every 20 s while waiting for the first cloud usage. Stops with the view.
     private func watchCloudProgress() async {
         while !Task.isCancelled {
@@ -908,7 +921,7 @@ struct SettingsView: View {
                 // A key made in this window counts as started even before the list shows it.
                 if !(progress == .notStarted && cloudKey != nil) { cloudProgress = progress }
             }
-            guard cloudProgress == .waiting || (cloudKey != nil && cloudProgress != .receiving) else { return }
+            guard awaitsCloudUsage else { return }
             try? await Task.sleep(nanoseconds: 20_000_000_000)
         }
     }
@@ -2040,6 +2053,7 @@ struct GarrySprite: View {
     var walking: Bool
     var scale: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOnScreen) private var onScreen
 
     private static let idle = image("garry-idle")
     private static let walk = (1...4).compactMap { image("garry-walk-\($0)") }
@@ -2047,7 +2061,8 @@ struct GarrySprite: View {
     var body: some View {
         Group {
             if walking && !reduceMotion && !Self.walk.isEmpty {
-                TimelineView(.periodic(from: .now, by: 0.14)) { context in
+                // The same steps as ever in sight; out of it he waits.
+                TimelineView(.periodic(from: .now, by: onScreen ? 0.14 : 86_400)) { context in
                     let frame = Int(context.date.timeIntervalSinceReferenceDate / 0.14) % Self.walk.count
                     sprite(Self.walk[frame])
                 }

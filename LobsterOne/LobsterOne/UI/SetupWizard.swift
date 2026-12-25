@@ -84,6 +84,7 @@ struct SetupWizard: View {
         .background(LanternPalette.canvas)
         .foregroundStyle(LanternPalette.text)
         .font(BrandFonts.sans(14))
+        .restsOffScreen()
         .ignoresSafeArea()
     }
 

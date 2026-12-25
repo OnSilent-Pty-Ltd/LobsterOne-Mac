@@ -26,6 +26,7 @@ struct SpotArt: View {
     var glow = false
     @State private var dim = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOnScreen) private var onScreen
 
     var body: some View {
         if let ink = Self.image(name + "-ink", folder), let fill = Self.image(name + "-fill", folder), ink.size.width > 0 {
@@ -36,8 +37,8 @@ struct SpotArt: View {
             }
             .frame(width: width, height: width * ink.size.height / ink.size.width)
             .accessibilityHidden(true)
-            .onAppear { breathe(glow) }
-            .onChange(of: glow) { _, glow in breathe(glow) }
+            .onAppear { breathe(glow && onScreen) }
+            .onChange(of: glow && onScreen) { _, on in breathe(on) }
         }
     }
 

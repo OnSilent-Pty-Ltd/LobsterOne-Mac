@@ -58,7 +58,8 @@ struct DashboardView: View {
             LanternButton(title: "Leaderboard") { go(.leaderboard) }
             LanternButton(title: "Open the web dashboard", cta: true) { Self.open("/dashboard") }
         }
-        .task { await service.refresh() }
+        // In a task of its own: closing the window or leaving the page must not cut the read short.
+        .task { await Task { await service.refresh() }.value }
     }
 
     // MARK: The head
