@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Builds the recorded half of the Mission control and Desk sound sets from public-domain and
 # CC0 sources. Downloads into a scratch folder, trims each to the moment that matters, fades
-# the ends and evens out the level. The synthesised ones come from make-garry-sounds.py.
+# the ends and evens out the level, then saves it as FLAC (lossless). The synthesised ones come
+# from make-garry-sounds.py.
 #
 #   scripts/build-mission-sounds.sh <download-dir> <output-dir>
 #
@@ -71,7 +72,7 @@ cut() {
   local st=$(( t - fo ))
   local gain=$(ffmpeg -v info -ss $ss -t $t -i "$dl/$src" -af volumedetect -f null - 2>&1 | awk '/max_volume/{print -3 - $5}')
   ffmpeg -v error -y -ss $ss -t $t -i "$dl/$src" -ac 1 -ar 44100 \
-    -af "afade=t=in:d=$fi,afade=t=out:st=$st:d=$fo,volume=${gain}dB" -c:a pcm_s16le "$out/$name.wav"
+    -af "afade=t=in:d=$fi,afade=t=out:st=$st:d=$fo,volume=${gain}dB" -c:a flac -sample_fmt s16 -compression_level 12 -metadata_header_padding 0 "$out/$name.flac"
   echo "$name ${t}s (gain ${gain}dB)"
 }
 cut mission-roger-roll       roger.mp3       0.0  1.49 0.01 0.12

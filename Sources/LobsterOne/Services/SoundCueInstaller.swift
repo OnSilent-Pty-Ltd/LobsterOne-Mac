@@ -142,8 +142,14 @@ struct SoundCueInstaller {
 
     // MARK: Sound files
 
+    /// The bundled sounds are FLAC: the same samples as a WAV in a third of the space. Not AAC:
+    /// `afplay` plays the silence an AAC encoder puts first, so every hook would sound 48 ms late.
+    static let bundledExtension = "flac"
+
     /// A stable path for the hook to play. Garry's and custom sounds live in Application
     /// Support, so app updates and moves don't break the hooks; system sounds stay where they are.
+    /// A copy under an older extension is left in place: hooks written before the change, and
+    /// sessions that were open during it, still play that file.
     func soundPath(for choice: SoundChoice) throws -> String? {
         switch choice {
         case .system(let name):
@@ -153,7 +159,7 @@ struct SoundCueInstaller {
             let url = soundsDirectory.appendingPathComponent(file)
             return FileManager.default.fileExists(atPath: url.path) ? url.path : nil
         case .garry(let id):
-            let target = soundsDirectory.appendingPathComponent("\(id).wav")
+            let target = soundsDirectory.appendingPathComponent("\(id).\(Self.bundledExtension)")
             guard let source = Self.bundledGarrySound(id) else { return nil }
             try FileManager.default.createDirectory(at: soundsDirectory, withIntermediateDirectories: true)
             if FileManager.default.contentsEqual(atPath: source.path, andPath: target.path) == false {
@@ -254,10 +260,10 @@ struct SoundCueInstaller {
 
     static func bundledGarrySound(_ id: String) -> URL? {
         #if SWIFT_PACKAGE
-        return Bundle.module.url(forResource: id, withExtension: "wav", subdirectory: "Sounds")
+        return Bundle.module.url(forResource: id, withExtension: bundledExtension, subdirectory: "Sounds")
         #else
         // The Xcode project flattens resources into Contents/Resources.
-        return Bundle.main.url(forResource: id, withExtension: "wav")
+        return Bundle.main.url(forResource: id, withExtension: bundledExtension)
         #endif
     }
 

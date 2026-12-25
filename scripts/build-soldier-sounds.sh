@@ -21,7 +21,7 @@ clip() {
   local d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp")
   local gain=$(ffmpeg -v info -i "$tmp" -af volumedetect -f null - 2>&1 | awk '/max_volume/{print -3 - $5}')
   local st=$(awk -v d=$d 'BEGIN{print (d>0.05)?d-0.04:0}')
-  ffmpeg -v error -y -i "$tmp" -t 2.1 -af "afade=t=in:d=0.005,afade=t=out:st=$st:d=0.04,volume=${gain}dB" -c:a pcm_s16le "$out/$name.wav"
+  ffmpeg -v error -y -i "$tmp" -t 2.1 -af "afade=t=in:d=0.005,afade=t=out:st=$st:d=0.04,volume=${gain}dB" -c:a flac -sample_fmt s16 -compression_level 12 -metadata_header_padding 0 "$out/$name.flac"
   rm -f "$tmp"; printf "%-22s %.2fs\n" $name $d
 }
 
