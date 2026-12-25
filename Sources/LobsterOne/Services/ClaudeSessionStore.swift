@@ -20,6 +20,11 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
         func raise() { lock.withLock { raised = true } }
     }
 
+    /// How often every log is looked at, whatever the file system reported in between.
+    static let fullCheckInterval: TimeInterval = 15 * 60
+    /// A log written this lately is looked at by every scan. The file system reports a log that a
+    /// program holds open only once it is closed.
+    static let recentWindow: TimeInterval = 3600
     /// The cache is written when it changed, and then at most this often or once this much was
     /// read since; also after a forced rescan, on sign-out and on quit. A crash costs reading that much again.
     static let saveInterval: TimeInterval = 10 * 60
@@ -29,7 +34,9 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
 
     private let projectsDir: URL
     private let cachePath: URL
+    private let fullCheckInterval: TimeInterval
     private let saveInterval: TimeInterval
+    private let changes: ClaudeLogChanges
     private let queue = DispatchQueue(label: "ai.lobsterone.claude-scanner", qos: .utility, autoreleaseFrequency: .workItem)
 
     // Touched only on `queue`.
@@ -38,11 +45,19 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
     private var unsaved = false
     private var lastSave = Date()
     private var readSinceSave = 0
+    /// Nil until a scan of everything got to its end, and again after one that was cut short.
+    private var lastFullCheck: Date?
+    /// The logs of sessions found but not taken by the server.
+    private var unsent: [String] = []
 
-    init(projectsDir: URL, cachePath: URL, saveInterval: TimeInterval = ClaudeSessionStore.saveInterval) {
+    init(projectsDir: URL, cachePath: URL,
+         fullCheckInterval: TimeInterval = ClaudeSessionStore.fullCheckInterval,
+         saveInterval: TimeInterval = ClaudeSessionStore.saveInterval) {
         self.projectsDir = projectsDir
         self.cachePath = cachePath
+        self.fullCheckInterval = fullCheckInterval
         self.saveInterval = saveInterval
+        changes = ClaudeLogChanges(folder: projectsDir)
     }
 
     // MARK: - From the main thread
@@ -63,6 +78,7 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
                     self.cache.files[key]?.lastUploadedTokens = state.tokens
                     self.unsaved = true
                 }
+                self.unsent = []
             }
             if found.wasLong { self.save() } else { self.saveIfDue() }
         }
@@ -77,6 +93,8 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
         await onQueue {
             self.load()
             self.cache = ClaudeScannerCache(worktreeProjects: self.cache.worktreeProjects)
+            self.lastFullCheck = nil
+            self.unsent = []
             self.save()
         }
     }
@@ -136,15 +154,32 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
 
     private func look(username: String?, stop: StopFlag, onProgress: (Double) -> Void) -> Found? {
         load()
+        let checked = lastFullCheck
+        // Until this scan gets to its end: one cut short leaves changes behind that were already reported.
+        lastFullCheck = nil
+
         let fm = FileManager.default
         guard fm.fileExists(atPath: projectsDir.path) else { return nil }
+        // Asked before looking, so whatever changes from here on comes with the next scan.
+        var scope = changes.take()
         guard let projectDirs = try? fm.contentsOfDirectory(
             at: projectsDir,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         ) else { return nil }
 
-        let sessions = list(projectDirs, username: username)
+        let now = Date()
+        // As the listing writes it, which is how the cache names its files.
+        let root = projectDirs.first?.deletingLastPathComponent().path ?? projectsDir.path
+        if let checked, Self.isWithin(fullCheckInterval, of: checked, now: now) {
+            let recent = Int64((now.timeIntervalSince1970 - Self.recentWindow) * 1000)
+            for (key, state) in cache.files where state.mtimeUnixMs > recent { scope.add(path: key, under: root) }
+            for key in unsent { scope.add(path: key, under: root) }
+        } else {
+            scope = .everything
+        }
+
+        let sessions = list(projectDirs, in: scope, username: username)
         var unread = 0
         for session in sessions {
             for log in [session.log] + session.agents { unread += unreadBytes(log) }
@@ -168,7 +203,9 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
             saveIfDue()
         }
 
-        prune()
+        prune(in: scope, root: root)
+        lastFullCheck = scope.isEverything ? now : checked
+        unsent = changed.map(\.key)
         // With sessions to send, `uploaded` comes next and writes the cache then.
         if isLong, changed.isEmpty { save() } else { saveIfDue() }
 
@@ -182,14 +219,14 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
                     subagentCount: item.subagentCount, subagentTokens: item.subagentTokens,
                     includeDetails: includeDetails)
             }
-        }, logs: changed.map(\.key), wasLong: isLong)
+        }, logs: unsent, wasLong: isLong)
     }
 
-    /// The sessions in the project folders, each with its background agents' logs.
-    private func list(_ projectDirs: [URL], username: String?) -> [Session] {
+    /// The sessions in `scope`, each with its background agents' logs.
+    private func list(_ projectDirs: [URL], in scope: ClaudeScanScope, username: String?) -> [Session] {
         let fm = FileManager.default
         var sessions: [Session] = []
-        for projectDir in projectDirs {
+        for projectDir in projectDirs where scope.includes(project: projectDir.lastPathComponent) {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: projectDir.path, isDirectory: &isDir), isDir.boolValue else {
                 continue
@@ -214,6 +251,7 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
 
             for jsonlFile in jsonlFiles where jsonlFile.pathExtension == "jsonl" {
                 let sessionDir = jsonlFile.deletingPathExtension()
+                guard scope.includes(project: dirName, session: sessionDir.lastPathComponent) else { continue }
                 let subFiles = (try? fm.contentsOfDirectory(
                     at: sessionDir.appendingPathComponent("subagents"),
                     includingPropertiesForKeys: nil,
@@ -287,13 +325,13 @@ nonisolated final class ClaudeSessionStore: @unchecked Sendable {
         unsaved = true
     }
 
-    private func prune() {
+    private func prune(in scope: ClaudeScanScope, root: String) {
         // Prune by file existence, NOT by age. Age-based pruning evicted
         // entries for >30d-old files that still exist on disk, so every scan
         // re-parsed them from byte 0 (lastUploadedTokens reset to 0) and
         // re-uploaded them — an infinite re-upload loop for old sessions.
         let fm = FileManager.default
-        for key in cache.files.keys where !fm.fileExists(atPath: key) {
+        for key in cache.files.keys where scope.includes(path: key, under: root) && !fm.fileExists(atPath: key) {
             cache.files[key] = nil
             unsaved = true
         }

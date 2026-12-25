@@ -16,8 +16,8 @@ private struct Place {
         projects.appendingPathComponent("\(project)/\(session).jsonl")
     }
 
-    func store(saveInterval: TimeInterval = 3600) -> ClaudeSessionStore {
-        ClaudeSessionStore(projectsDir: projects, cachePath: cachePath, saveInterval: saveInterval)
+    func store(fullCheckInterval: TimeInterval = 0, saveInterval: TimeInterval = 3600) -> ClaudeSessionStore {
+        ClaudeSessionStore(projectsDir: projects, cachePath: cachePath, fullCheckInterval: fullCheckInterval, saveInterval: saveInterval)
     }
 
     func cache() throws -> ClaudeScannerCache {
@@ -36,6 +36,11 @@ private func write(_ text: String, to url: URL) throws {
     try handle.seekToEnd()
     try handle.write(contentsOf: Data(text.utf8))
     try handle.close()
+}
+
+/// Old enough that only a report from the file system draws a scan's attention to it.
+private func age(_ url: URL) throws {
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-86_400)], ofItemAtPath: url.path)
 }
 
 /// Session id to input tokens.
@@ -226,8 +231,9 @@ private func scan(_ store: ClaudeSessionStore, accepted: Bool = true) async -> [
     let place = try Place()
     defer { try? FileManager.default.removeItem(at: place.root) }
     try write(reply("s", input: 5), to: place.log("s"))
-    let store = place.store()
+    let store = place.store(fullCheckInterval: 3600)
     #expect(await scan(store, accepted: false) == ["s": 5])
+    try age(place.log("s"))
     #expect(await scan(store, accepted: false) == ["s": 5])
     #expect(await scan(store) == ["s": 5])
     #expect(await scan(store) == [:])
@@ -238,11 +244,90 @@ private func scan(_ store: ClaudeSessionStore, accepted: Bool = true) async -> [
     defer { try? FileManager.default.removeItem(at: place.root) }
     try write(reply("a", input: 5), to: place.log("a"))
     try write(reply("b", input: 7), to: place.log("b"))
-    let store = place.store()
+    let store = place.store(fullCheckInterval: 3600)
     let stop = ClaudeSessionStore.StopFlag()
     stop.raise()
     #expect(await store.scan(username: "me", stop: stop) == nil)
     #expect(await scan(store) == ["a": 5, "b": 7])
+}
+
+@Test func betweenFullChecksOnlyReportedLogsAreReadAndNoneIsMissed() async throws {
+    let place = try Place()
+    defer { try? FileManager.default.removeItem(at: place.root) }
+    let old = place.log("old"), agent = place.projects.appendingPathComponent("-Users-me-app/old/subagents/agent-1.jsonl")
+    try write(reply("old", input: 5), to: old)
+    try write(reply("still", input: 5), to: place.log("still"))
+    try age(old)
+    try age(place.log("still"))
+    let store = place.store(fullCheckInterval: 3600)
+    #expect(await scan(store) == ["old": 5, "still": 5])
+
+    // Reports trail a change by a moment, so the scans are repeated until it shows.
+    func found(_ wanted: [String: Int]) async -> [String: Int] {
+        var all: [String: Int] = [:]
+        for _ in 0..<300 where all != wanted {
+            try? await Task.sleep(for: .milliseconds(100))
+            all.merge(await scan(store)) { $1 }
+        }
+        return all
+    }
+    try write(reply("old", input: 7), to: old)
+    #expect(await found(["old": 12]) == ["old": 12])
+    try write(reply("old", input: 3), to: agent)
+    #expect(await found(["agent-1": 3]) == ["agent-1": 3])
+    try write(reply("new", input: 9), to: place.log("new", project: "-Users-me-other"))
+    #expect(await found(["new": 9]) == ["new": 9])
+
+    // A project folder moved in whole is one report, for the folder.
+    let outside = place.root.appendingPathComponent("moved")
+    try write(reply("moved", input: 4), to: outside.appendingPathComponent("moved.jsonl"))
+    try age(outside.appendingPathComponent("moved.jsonl"))
+    try FileManager.default.moveItem(at: outside, to: place.projects.appendingPathComponent("-Users-me-moved"))
+    #expect(await found(["moved": 4]) == ["moved": 4])
+
+    try FileManager.default.removeItem(at: old)
+    for _ in 0..<300 {
+        _ = await scan(store)
+        store.saveAndWait()
+        if try place.cache().files.keys.allSatisfy({ !$0.hasSuffix("/old.jsonl") }) { break }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    #expect(try place.cache().files.keys.contains { $0.hasSuffix("/old.jsonl") } == false)
+}
+
+/// The file system reports nothing for a log until the program writing it lets go of it.
+@Test func aLogHeldOpenWhileItIsWrittenIsReadByEveryScan() async throws {
+    let place = try Place()
+    defer { try? FileManager.default.removeItem(at: place.root) }
+    try write(reply("s", input: 5), to: place.log("s"))
+    let store = place.store(fullCheckInterval: 3600)
+    #expect(await scan(store) == ["s": 5])
+    let handle = try FileHandle(forWritingTo: place.log("s"))
+    defer { try? handle.close() }
+    try handle.seekToEnd()
+    for total in [6, 7, 8] {
+        try handle.write(contentsOf: Data(reply("s", input: 1).utf8))
+        #expect(await scan(store) == ["s": total])
+    }
+}
+
+@Test func aScanScopeHoldsTheSessionsItsPathsBelongTo() {
+    var scope = ClaudeScanScope.nothing
+    scope.add(path: "/p/-app/s1.jsonl", under: "/p")
+    scope.add(path: "/p/-app/s2/subagents/agent-1.jsonl", under: "/p")
+    scope.add(path: "/p/-whole", under: "/p")
+    #expect(scope.includes(project: "-app", session: "s1"))
+    #expect(scope.includes(project: "-app", session: "s2"))
+    #expect(!scope.includes(project: "-app", session: "s3"))
+    #expect(scope.includes(project: "-whole", session: "any"))
+    #expect(!scope.includes(project: "-other"))
+    #expect(scope.includes(path: "/p/-app/s1/subagents/a.jsonl", under: "/p"))
+    #expect(!scope.includes(path: "/elsewhere/-app/s1.jsonl", under: "/p"))
+    #expect(!scope.isEverything)
+    // What cannot be placed could be about anything.
+    scope.add(path: "/elsewhere", under: "/p")
+    #expect(scope.isEverything)
+    #expect(scope.includes(project: "-other", session: "s"))
 }
 
 // MARK: - The scanner
