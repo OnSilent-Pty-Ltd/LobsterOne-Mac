@@ -134,3 +134,12 @@ private func tempLogDirectory() -> URL {
     let outcome = await ClaudeCredentialService.runClaudeRefresh(claudePath: "/nonexistent/claude")
     #expect(outcome.launchError != nil)
 }
+
+/// The Keychain hands a login back as hex or cut short at times; what it says must not reach the log.
+@Test @MainActor func aLoginThatCannotBeReadIsNotQuotedInTheLog() {
+    let login = #"{"claudeAiOauth":{"accessToken":"made-up-token-value","refreshToken":"made-up-refre"#
+    #expect(ClaudeCredentialService().parseCredentials(from: Data(login.utf8)) == nil)
+    let lines = DebugLog.shared.entries.map(\.message)
+    #expect(lines.contains { $0.contains("not valid JSON (\(login.utf8.count) bytes)") })
+    #expect(!lines.contains { $0.contains("made-up-") || $0.contains("accessToken") })
+}

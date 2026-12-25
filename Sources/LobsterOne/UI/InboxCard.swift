@@ -179,13 +179,7 @@ private struct InboxAvatar: View {
             .frame(width: size, height: size)
             .background(Self.tint(for: person), in: Circle())
         if let url = item.avatarURL {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
-                } else {
-                    initial
-                }
-            }
+            RemoteFace(url: url, size: size) { initial }
         } else {
             initial
         }
@@ -196,5 +190,33 @@ private struct InboxAvatar: View {
         let tones: [UInt32] = [0x3F7D66, 0x5A6FB0, 0x8A5BA8, 0xC84B20, 0xA0742A, 0x2E7A8C]
         let sum = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
         return Color(nsColor: NSColor(hex: tones[sum % tones.count]))
+    }
+}
+
+/// A person's picture in a circle, or `initial` until it is here. In place of `AsyncImage`, which
+/// reads a picture of any size.
+private struct RemoteFace<Initial: View>: View {
+    let url: URL
+    let size: CGFloat
+    @ViewBuilder let initial: Initial
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+            } else {
+                initial
+            }
+        }
+        .task(id: url) { image = await Self.load(url, side: Int(size * 3)) }
+    }
+
+    private static func load(_ url: URL, side: Int) async -> NSImage? {
+        await Task.detached(priority: .utility) { () -> NSImage? in
+            guard let data = await RemotePhoto.data(for: URLRequest(url: url)),
+                  let small = RemotePhoto.scaled(data, side: side) else { return nil }
+            return NSImage(cgImage: small, size: .zero)
+        }.value
     }
 }

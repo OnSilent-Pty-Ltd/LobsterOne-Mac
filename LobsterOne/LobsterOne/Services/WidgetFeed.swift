@@ -313,8 +313,7 @@ final class WidgetFeed {
                     if Date().timeIntervalSince(made) < Self.photoLasts { continue }
                 }
                 group.addTask { [session] in
-                    guard let (data, response) = try? await session.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)),
-                          (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 5_000_000,
+                    guard let data = await RemotePhoto.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData), session: session),
                           let small = Self.thumbnail(data) else { return (id, nil) }
                     try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                              attributes: [.posixPermissions: 0o700])
@@ -334,10 +333,7 @@ final class WidgetFeed {
 
     /// Widgets have little memory to draw in, so a photo is kept only as large as the largest tile shows it.
     nonisolated static func thumbnail(_ data: Data, side: Int = 400) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: side] as CFDictionary) else { return nil }
+        guard let image = RemotePhoto.scaled(data, side: side) else { return nil }
         let out = NSMutableData()
         guard let target = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(target, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)

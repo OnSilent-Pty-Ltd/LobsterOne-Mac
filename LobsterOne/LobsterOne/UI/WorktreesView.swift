@@ -20,6 +20,7 @@ nonisolated enum WorktreeFormat {
         switch state {
         case .merged: "Merged"
         case .unmerged: "Not merged"
+        case .detached: "No branch"
         case .unsaved(let files): files.count == 1 ? "1 unsaved file" : "\(files.count) unsaved files"
         case .inUse: "In use"
         case .orphaned: "Unknown to git"
@@ -35,6 +36,7 @@ nonisolated enum WorktreeFormat {
         case .unsaved(let files):
             return WorktreeIgnored.list(files)
         case .orphaned: return "Not a worktree git knows, so not checked for unsaved work"
+        case .detached: return "Its commits are on no branch"
         case .unchecked(let reason): return reason
         case .merged, .unmerged, .inUse: return nil
         }
@@ -50,10 +52,18 @@ nonisolated enum WorktreeFormat {
         return "Git ignores these files, so they are in no commit and will be deleted for good: \(WorktreeIgnored.list(tree.ignored, first: 12))."
     }
 
+    /// What the same question says is kept.
+    static func stays(_ tree: Worktree) -> String {
+        if let branch = tree.branch { return tree.state == .unmerged ? "Its commits stay on \(branch)." : "Its branch stays." }
+        return tree.state == .unmerged ? "It is on no branch of its own, but another branch or a tag has its commits."
+            : "It is on no branch, and its work is already in the main branch."
+    }
+
     static func help(_ state: Worktree.State) -> String {
         switch state {
         case .merged: "Everything on its branch is already in the main branch."
         case .unmerged: "Its commits are not in the main branch as last fetched, or main has since changed the same lines. They stay on the branch."
+        case .detached: "Its commits are on no branch or tag. Removing the worktree would lose them, so it is left alone. Make a branch from it to keep them."
         case .unsaved: "Files that are in no commit. Removing the worktree would lose them, so it is left alone."
         case .inUse: "A session wrote here in the last hour, or git holds a lock on it."
         case .orphaned: "A folder git does not list as a worktree of this repository."
@@ -68,7 +78,7 @@ nonisolated enum WorktreeFormat {
     static func rank(_ state: Worktree.State) -> Int {
         switch state {
         case .inUse: 0
-        case .unsaved: 1
+        case .unsaved, .detached: 1
         case .unmerged: 2
         case .unchecked: 3
         case .orphaned: 4
@@ -334,7 +344,7 @@ struct WorktreesPane: View {
         let tone: DiskChip.Tone = switch tree.state {
         case _ where !tree.ignored.isEmpty: .warn
         case .merged: .good
-        case .unsaved: .warn
+        case .unsaved, .detached: .warn
         case .inUse: .busy
         case .unmerged, .orphaned, .unchecked: .plain
         }
@@ -352,9 +362,7 @@ struct WorktreesPane: View {
         } else if tree.canRemove {
             DiskLink(title: "Remove") {
                 let frees = tree.bytes.map { "Frees \(WorktreeFormat.size($0)). " } ?? ""
-                let stays = tree.state == .unmerged ? (tree.branch.map { "Its commits stay on \($0)." } ?? "Its commits stay in the repository.")
-                    : "Its branch stays."
-                ask(DiskQuestion(title: "Remove worktree \u{201C}\(tree.name)\u{201D}?", message: [frees + stays, WorktreeFormat.loss(tree)].compactMap { $0 }.joined(separator: "\n\n"),
+                ask(DiskQuestion(title: "Remove worktree \u{201C}\(tree.name)\u{201D}?", message: [frees + WorktreeFormat.stays(tree), WorktreeFormat.loss(tree)].compactMap { $0 }.joined(separator: "\n\n"),
                                  confirm: "Remove") {
                     await disk.remove([tree], byHand: true)
                 })

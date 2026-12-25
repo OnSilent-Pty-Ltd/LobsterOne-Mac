@@ -105,6 +105,38 @@ private final class FakeDisk {
         #expect(FileManager.default.fileExists(atPath: other + "/scratchpad/out.txt"))
     }
 
+    @Test func aFolderWithAGitCheckoutInItIsKept() throws {
+        let disk = try FakeDisk()
+        let clone = try disk.session(used: old), linked = try disk.session(used: old), plain = try disk.session(used: old)
+        try disk.write("ref: refs/heads/main\n", to: clone + "/scratchpad/deep/down/app/.git/HEAD")
+        try disk.write("gitdir: /somewhere\n", to: linked + "/scratchpad/app/.git")
+        for path in [clone, linked] {
+            for part in ["/scratchpad/deep/down/app/.git", "/scratchpad/deep/down/app", "/scratchpad/deep/down", "/scratchpad/deep",
+                         "/scratchpad/app/.git", "/scratchpad/app", "/scratchpad", ""] where FileManager.default.fileExists(atPath: path + part) {
+                try disk.age(path + part, old)
+            }
+        }
+        let items = disk.scan(now: now)
+        #expect(items.first { $0.path == clone }?.state == .checkout)
+        #expect(items.first { $0.path == linked }?.state == .checkout)
+        #expect(items.first { $0.path == plain }?.state == .clearable)
+        #expect(throws: DiskScanner.Failure.changed) {
+            try DiskScanner.remove(try #require(items.first { $0.path == clone }), places: disk.places, claudeDirectory: disk.claude, now: now)
+        }
+        #expect(FileManager.default.fileExists(atPath: clone + "/scratchpad/deep/down/app/.git/HEAD"))
+    }
+
+    @Test func aScratchRootThatIsALinkOrSomeoneElsesIsNotRead() throws {
+        let disk = try FakeDisk()
+        _ = try disk.session(used: old)
+        #expect(disk.scan(now: now).count == 1)
+        let link = disk.base + "/link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: disk.scratch)
+        #expect(DiskScanner.scratch(root: link, claudeDirectory: disk.claude, now: now).isEmpty)
+        // Root's folder, whoever runs this.
+        #expect(DiskScanner.scratch(root: "/usr", claudeDirectory: disk.claude, now: now).isEmpty)
+    }
+
     @Test func aPathTheScannerWouldNotListIsRefused() throws {
         let disk = try FakeDisk()
         try disk.write("keep\n", to: disk.base + "/documents/thesis.txt", modified: old)

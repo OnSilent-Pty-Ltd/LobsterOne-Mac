@@ -250,7 +250,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
         if wantsBlock {
             let view = BlockPopoverView(message: clientPolicy.message ?? "")
             view.onDownload = { [weak self] in
-                guard let url = self?.clientPolicy.downloadUrl else { return }
+                guard let url = self?.clientPolicy.downloadLink else { return }
                 self?.onPolicyDownload?(url)
             }
             view.onQuit = { [weak self] in self?.onQuit?() }
@@ -372,7 +372,7 @@ final class StatusBarController: NSObject, ObservableObject, NSPopoverDelegate {
     var onJoinTown: ((String) -> Void)?
     /// Invoked when the user clicks "Download Now" in the block popover.
     /// AppDelegate opens the URL in the default browser.
-    var onPolicyDownload: ((String) -> Void)?
+    var onPolicyDownload: ((URL) -> Void)?
 
     enum PopoverAction: Equatable {
         case dashboard, refresh, settings, diagnostics, checkForUpdates, signIn, signOut, quit, banner

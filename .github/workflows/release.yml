@@ -176,20 +176,32 @@ jobs:
             --entitlements "$RUNNER_TEMP/app.entitlements" "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
-          if [ -n "$PUSH_PROFILE_BASE64" ]; then
-            # macOS kills an app at launch when its entitlements and profile disagree, and
-            # every user auto-updates. Launch it once here and refuse to ship if it dies.
-            "$APP_PATH/Contents/MacOS/LobsterOne" > "$RUNNER_TEMP/launch.log" 2>&1 &
-            PID=$!
-            sleep 8
-            if ! kill -0 "$PID" 2>/dev/null; then
-              echo "ERROR: signed app with push did not stay running"
-              cat "$RUNNER_TEMP/launch.log"
-              exit 1
-            fi
-            kill "$PID" || true
-            echo "Launch check passed"
+          # Library validation is on: macOS loads only libraries Apple or this team signed.
+          codesign -d --entitlements - --xml "$APP_PATH" > "$RUNNER_TEMP/signed.entitlements"
+          if grep -q "disable-library-validation" "$RUNNER_TEMP/signed.entitlements"; then
+            echo "ERROR: the app turns library validation off"
+            exit 1
           fi
+          codesign -dv "$APP_PATH/Contents/Frameworks/Sparkle.framework" 2> "$RUNNER_TEMP/sparkle-signature.txt"
+          if ! grep -qx "TeamIdentifier=$TEAM_ID" "$RUNNER_TEMP/sparkle-signature.txt"; then
+            echo "ERROR: Sparkle is not signed by $TEAM_ID, so the app could not load it"
+            cat "$RUNNER_TEMP/sparkle-signature.txt"
+            exit 1
+          fi
+
+          # macOS kills an app at launch when it can't load a library, or when its entitlements
+          # and profile disagree, and every user auto-updates. Launch it once here and refuse
+          # to ship if it dies.
+          "$APP_PATH/Contents/MacOS/LobsterOne" > "$RUNNER_TEMP/launch.log" 2>&1 &
+          PID=$!
+          sleep 8
+          if ! kill -0 "$PID" 2>/dev/null; then
+            echo "ERROR: signed app did not stay running"
+            cat "$RUNNER_TEMP/launch.log"
+            exit 1
+          fi
+          kill "$PID" || true
+          echo "Launch check passed"
 
       - name: Notarize app
         env:

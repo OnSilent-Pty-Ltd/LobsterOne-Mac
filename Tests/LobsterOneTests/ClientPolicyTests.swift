@@ -161,3 +161,15 @@ import Foundation
     let service = ClientPolicyService(defaults: defaults)
     #expect(service.current.level == .ok)
 }
+
+@Test(arguments: ["https://releases.lobsterone.ai/mac/LobsterOne-latest.dmg", "https://lobsterone.ai/", "https://LobsterOne.ai/help"])
+func theDownloadButtonFollowsOurOwnLinks(link: String) {
+    #expect(ClientPolicy(level: .block, downloadUrl: link).downloadLink.absoluteString == link)
+}
+
+@Test(arguments: [nil, "", "http://lobsterone.ai/x.dmg", "https://evil.example/x.dmg", "https://evillobsterone.ai/x.dmg",
+                  "https://lobsterone.ai.evil.example/x.dmg", "https://lobsterone.ai@evil.example/x.dmg",
+                  "https://me@lobsterone.ai/x.dmg", "https://lobsterone.ai:8443/x.dmg", "file:///Applications/Calculator.app", "lobsterone://x"])
+func theDownloadButtonIgnoresAnyOtherLink(link: String?) {
+    #expect(ClientPolicy(level: .block, downloadUrl: link).downloadLink == Constants.downloadURL)
+}

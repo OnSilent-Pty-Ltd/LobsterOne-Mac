@@ -33,5 +33,15 @@ struct ClientPolicy: Decodable, Equatable {
         self.downloadUrl = try container.decodeIfPresent(String.self, forKey: .downloadUrl)
     }
 
+    /// Where the forced-update button leads: the address sent, when it is https on lobsterone.ai or
+    /// a host under it, else the newest release.
+    var downloadLink: URL {
+        guard let downloadUrl, let parts = URLComponents(string: downloadUrl), parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              let host = parts.host?.lowercased(), host == "lobsterone.ai" || host.hasSuffix(".lobsterone.ai"),
+              let url = parts.url else { return Constants.downloadURL }
+        return url
+    }
+
     static let okDefault = ClientPolicy(level: .ok)
 }

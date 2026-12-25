@@ -342,7 +342,7 @@ final class ClaudeCredentialService {
 
     // MARK: - JSON Parsing
 
-    private func parseCredentials(from data: Data) -> ClaudeOAuthCredentials? {
+    func parseCredentials(from data: Data) -> ClaudeOAuthCredentials? {
         do {
             let file = try JSONDecoder().decode(ClaudeCredentialsFile.self, from: data)
             // Kept even with blank tokens: an ended login still says when and why it ended.
@@ -361,8 +361,8 @@ final class ClaudeCredentialService {
                 let keys = json.keys.sorted().joined(separator: ", ")
                 DebugLog.shared.log("Credentials parse failed — top-level keys: [\(keys)], error: \(error)")
             } else {
-                let preview = String(data: data.prefix(200), encoding: .utf8) ?? "(binary)"
-                DebugLog.shared.log("Credentials parse failed — not valid JSON, preview: \(preview), error: \(error)")
+                // Never what it says, nor the parser's error, which can quote it: this is the login itself.
+                DebugLog.shared.log("Credentials parse failed — not valid JSON (\(data.count) bytes)")
             }
             return nil
         }

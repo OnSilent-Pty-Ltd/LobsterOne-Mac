@@ -3,11 +3,13 @@ import Foundation
 /// Removes worktrees the scanner called safe. The one place the app deletes files it did not write.
 ///
 /// What it will not do: remove a checkout with unsaved work (git refuses, and `--force` is never
-/// passed), or with an ignored file nothing brings back unless the person was shown it, delete a branch, or touch a folder git does not know as a worktree.
+/// passed), or with commits on no branch, or with an ignored file nothing brings back unless the person was shown it, delete a branch, or touch a folder git does not know as a worktree.
 nonisolated enum WorktreeRemover {
     enum Failure: LocalizedError, Equatable {
         case notAWorktree
         case changed
+        case detached
+        case submodules
         case ignored([String])
         case shared(String)
         case git(String)
@@ -16,6 +18,8 @@ nonisolated enum WorktreeRemover {
             switch self {
             case .notAWorktree: "It is not one of this repository's agent worktrees."
             case .changed: "It changed since it was checked: it is in use or has unsaved work."
+            case .detached: "Its commits are on no branch, so they would be lost."
+            case .submodules: "It has submodules, and git does not remove a worktree with those."
             case .ignored(let files): "It has files git ignores, which would be lost: \(WorktreeIgnored.list(files))."
             case .shared(let name): "\(name) uses its installed dependencies."
             case .git(let message): message.isEmpty ? "Git could not remove it." : message
@@ -34,11 +38,14 @@ nonisolated enum WorktreeRemover {
         // Minutes may have passed since the scan the person is looking at.
         let sessions = WorktreeScanner.sessions(projects: claudeDirectory.appendingPathComponent("projects"), now: now)
         let fresh = WorktreeScanner.classify(tree.path, repository: root, sessions: sessions, now: now, git: git)
+        guard fresh.state != .detached else { throw Failure.detached }
         guard fresh.canRemove else { throw Failure.changed }
         guard WorktreeIgnored.isCovered(fresh.ignored, by: agreed) else { throw Failure.ignored(fresh.ignored) }
         if let user = dependent(on: tree.path, in: folder, besides: batch.union([tree.path]), fileManager) {
             throw Failure.shared(user)
         }
+        // Asked before anything is deleted: git would refuse only after the dependencies had gone.
+        guard !WorktreeScanner.hasSubmodules(tree.path, repository: root, git: git, fileManager) else { throw Failure.submodules }
         // Git calls an untracked dependency folder unsaved work and would refuse.
         for relative in fresh.dependencies where !relative.split(separator: "/").contains("..") {
             try? fileManager.removeItem(atPath: tree.path + "/" + relative)
@@ -76,12 +83,6 @@ nonisolated enum WorktreeRemover {
             throw Failure.notAWorktree
         }
         return parent
-    }
-
-    /// Drops git's records of worktrees whose folders are gone.
-    static func prune(_ root: String, git: WorktreeGit) {
-        guard git.refusal(in: root) == nil else { return }
-        _ = git.run(["worktree", "prune"], in: root)
     }
 
     /// A sibling worktree whose dependency folder is a link into `path`, by name.

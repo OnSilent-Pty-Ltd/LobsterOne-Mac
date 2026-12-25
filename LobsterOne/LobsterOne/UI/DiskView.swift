@@ -59,7 +59,7 @@ nonisolated enum DiskFormat {
     /// Said under the question before clearing.
     static func reassurance(_ kind: DiskItem.Kind) -> String {
         switch kind {
-        case .scratch: "Temporary files only. The sessions and their history stay."
+        case .scratch: "What the sessions wrote there goes for good. The sessions and their history stay, and so does any folder with a git checkout in it."
         case .version: "The current version, and any that is running, stay."
         case .build: "Xcode builds again from the source if the project ever comes back."
         case .npx: "npx fetches a tool again the next time it is asked for."
@@ -630,6 +630,9 @@ struct DiskItemsPane: View {
         ask(DiskQuestion(title: title, message: frees + DiskFormat.reassurance(kind)) { await monitor.clear(chosen) })
     }
 
+    /// Kept because it may be the person's own work, so they are shown where it is.
+    private func isPersons(_ item: DiskItem) -> Bool { item.state == .kept("Unknown") || item.state == .checkout }
+
     private func row(_ item: DiskItem) -> some View {
         let clearable = item.state == .clearable
         let detail = [item.detail, item.lastUsed.map { TeamFormat.when($0, now: Date()) }].compactMap { $0 }.joined(separator: " \u{00B7} ")
@@ -640,7 +643,7 @@ struct DiskItemsPane: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !clearable {
-                DiskChip(text: DiskFormat.label(item), tone: item.state == .kept("Unknown") ? .plain : .busy)
+                DiskChip(text: DiskFormat.label(item), tone: isPersons(item) ? .plain : .busy)
             }
             Group {
                 if let bytes = item.bytes { Text(WorktreeFormat.size(bytes)) } else { LanternLoader(dots: 5) }
@@ -651,7 +654,7 @@ struct DiskItemsPane: View {
                 if clearable {
                     DiskLink(title: "Clear", busy: monitor.clearing.contains(item.path)) { askToClear([item]) }
                         .disabled(monitor.isWorking)
-                } else if item.state == .kept("Unknown") {
+                } else if isPersons(item) {
                     DiskLink(title: "Show") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) }
                 }
             }

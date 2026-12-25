@@ -8,6 +8,8 @@ nonisolated struct Worktree: Identifiable, Equatable, Sendable {
         case merged
         /// Clean, with commits the main branch does not have. They stay on the branch if the checkout goes.
         case unmerged
+        /// Clean, with commits the main branch does not have and no branch or tag holds: they would go with the checkout.
+        case detached
         /// Changed or new files that are in no commit, by path.
         case unsaved([String])
         /// A session wrote here lately, or git holds a lock on it.
@@ -39,7 +41,7 @@ nonisolated struct Worktree: Identifiable, Equatable, Sendable {
     /// The tool that made it and keeps its own record of it ("Paseo", "Orca", "T3 Code"); nil for Claude Code's.
     var tool: String?
 
-    /// The person may remove it: git sees no unsaved work, and the branch stays. Its `ignored` files
+    /// The person may remove it: git sees no unsaved work, and a branch or tag keeps the commits. Its `ignored` files
     /// would go, so they are named first.
     var canRemove: Bool { state == .merged || state == .unmerged }
     /// Removing it loses nothing, so it may go in a batch or by itself.
@@ -93,7 +95,7 @@ nonisolated enum WorktreeScanner {
     static func toolFolders(home: String = NSHomeDirectory()) -> [String: String] {
         [home + "/.paseo/worktrees": "Paseo", home + "/orca/workspaces": "Orca", home + "/.t3/worktrees": "T3 Code"]
     }
-    /// Untracked folders by these names are installs, not work.
+    /// Untracked folders by these names are installs, not work, when `isInstall` agrees.
     static let dependencyFolders: Set<String> = ["node_modules", ".venv", "venv"]
     /// A worktree counts as in use for this long after a session last wrote from it.
     static let inUseWindow: TimeInterval = 3600
@@ -299,18 +301,45 @@ nonisolated enum WorktreeScanner {
         guard let status = git.run(["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=traditional"], in: path), status.ok else {
             return tree(.unchecked("Git could not read it."))
         }
-        let (unsaved, dependencies, entries) = changes(in: status.text)
+        let (work, installs, entries) = changes(in: status.text)
+        let dependencies = installs.filter { isInstall(path + "/" + $0, fileManager) }
+        let unsaved = work + installs.filter { !dependencies.contains($0) }
         if !unsaved.isEmpty { return tree(.unsaved(unsaved), dependencies: dependencies) }
         let ignored = WorktreeIgnored.irreplaceable(entries, in: path, fileManager: fileManager)
-        guard let base, let commit = git.run(["rev-parse", "--verify", "-q", "HEAD^{commit}"], in: path), commit.ok else {
-            return tree(.unmerged, dependencies: dependencies, ignored: ignored)
+        let commit = git.run(["rev-parse", "--verify", "-q", "HEAD^{commit}"], in: path).flatMap { $0.ok ? $0.line : nil }
+        if let base, let commit, isMerged(commit, into: base, in: path, objects: link + "/../../objects", git: git) {
+            return tree(.merged, dependencies: dependencies, ignored: ignored)
         }
-        let merged = isMerged(commit.line, into: base, in: path, objects: link + "/../../objects", git: git)
-        return tree(merged ? .merged : .unmerged, dependencies: dependencies, ignored: ignored)
+        let held = branch != nil || commit.map { isHeld($0, in: path, git: git) } ?? false
+        return tree(held ? .unmerged : .detached, dependencies: dependencies, ignored: ignored)
     }
 
-    /// The paths in `git status --porcelain=v1 -z`, split into work, untracked dependency
-    /// folders, and what git ignores (a folder keeps its slash).
+    /// Whether a branch, a remote's branch or a tag leads to `commit`, so it outlives a checkout that is on no branch.
+    private static func isHeld(_ commit: String, in folder: String, git: WorktreeGit) -> Bool {
+        let refs = git.run(["for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit, "refs/heads", "refs/remotes", "refs/tags"], in: folder)
+        guard let refs, refs.ok else { return false }
+        return !refs.line.isEmpty
+    }
+
+    /// Whether a folder with one of the `dependencyFolders` names is an install. Anyone can call a
+    /// folder `venv`, so that one must also hold the file Python puts in each; a link holds nothing of its own.
+    static func isInstall(_ path: String, _ fileManager: FileManager = .default) -> Bool {
+        if URL(fileURLWithPath: path).lastPathComponent == "node_modules" { return true }
+        if (try? fileManager.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSymbolicLink { return true }
+        return fileManager.fileExists(atPath: path + "/pyvenv.cfg")
+    }
+
+    /// Whether the checkout has submodules. Git refuses to remove one that does.
+    static func hasSubmodules(_ path: String, repository root: String, git: WorktreeGit, _ fileManager: FileManager = .default) -> Bool {
+        guard let link = gitFolder(of: path, repository: root, fileManager),
+              let index = git.run(["ls-files", "--stage"], in: path), index.ok else { return true }
+        let modules = (try? fileManager.contentsOfDirectory(atPath: link + "/modules")) ?? []
+        // 160000 is the mode git gives a submodule's entry.
+        return !modules.isEmpty || index.text.split(whereSeparator: \.isNewline).contains { $0.hasPrefix("160000 ") }
+    }
+
+    /// The paths in `git status --porcelain=v1 -z`, split into work, untracked folders named like
+    /// dependencies, and what git ignores (a folder keeps its slash).
     static func changes(in status: String) -> (unsaved: [String], dependencies: [String], ignored: [String]) {
         var unsaved: [String] = []
         var dependencies: [String] = []
