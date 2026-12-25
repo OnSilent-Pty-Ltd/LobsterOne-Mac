@@ -172,9 +172,6 @@ final class WorktreeMonitor: ObservableObject {
             removing.remove(tree.path)
             progress = (index + 1, trees.count)
         }
-        for root in Set(trees.map(\.repository)) {
-            await Task.detached(priority: .utility) { WorktreeRemover.prune(root, git: git) }.value
-        }
         removing = []
         progress = nil
         kept = outcome.problems

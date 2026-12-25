@@ -516,9 +516,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &cancellables)
 
         statusBar.onPolicyDownload = { url in
-            if let nsURL = URL(string: url) {
-                NSWorkspace.shared.open(nsURL)
-            }
+            NSWorkspace.shared.open(url)
         }
 
     }
@@ -1489,17 +1487,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         configWatcher?.stop()
         configWatcher = nil
 
-        if let apiKeyId = try? keychainService.getAPIKeyId(),
-           let apiKey = try? keychainService.getAPIKey() {
-            let client = APIClient(apiKey: apiKey)
-            Task {
-                // Before the key goes: this Mac must stop getting the old account's invites.
-                await self.pushRegistration.unregister(apiKey: apiKey)
-                do {
-                    try await client.revokeAPIKey(id: apiKeyId)
-                } catch {
-                    print("[LobsterOne] Warning: Failed to revoke API key server-side: \(error)")
-                }
+        // Read before the Keychain and the tools' settings are cleared. The requests then run on
+        // their own, so being offline does not hold up signing out.
+        let ownKey = try? keychainService.getAPIKey()
+        let keys = [ownKey].compactMap { $0 } + configService.configuredSources().map(\.apiKey)
+        let refreshToken = (try? keychainService.getTokens())?.refreshToken
+        Task {
+            // Before the key goes: this Mac must stop getting the old account's invites.
+            if let ownKey { await self.pushRegistration.unregister(apiKey: ownKey) }
+            await KeyRevocation(
+                revoke: { try await APIClient(apiKey: $0).revokeOwnKey() },
+                log: { DebugLog.shared.log($0) }
+            ).revokeAll(keys)
+            guard let refreshToken else { return }
+            do {
+                try await self.authService.revoke(refreshToken: refreshToken)
+            } catch {
+                DebugLog.shared.log("Sign-out: session not ended on the server: \(error.localizedDescription)")
             }
         }
 
@@ -1519,7 +1523,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let alert = NSAlert()
         alert.messageText = "Remove telemetry config?"
-        alert.informativeText = "Also remove LobsterOne telemetry config from your AI coding tools?"
+        alert.informativeText = "This Mac\u{2019}s keys are switched off, so your AI coding tools stop reporting until you sign in again. Also remove LobsterOne\u{2019}s settings from them?"
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Keep")
         if alert.runModal() == .alertFirstButtonReturn {

@@ -53,6 +53,43 @@ private let approvalRequired = #"""
 """#
 
 @Suite struct ToolPluginTests {
+    /// An app made here that claims a tool's bundle id, signed by nobody in particular.
+    @Test(arguments: ToolPlugin.Tool.allCases) func anAppThatOnlyClaimsTheNameIsNotTheTool(tool: ToolPlugin.Tool) throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("toolplugin-\(UUID().uuidString)/\(tool.title).app")
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        let macOS = app.appendingPathComponent("Contents/MacOS")
+        try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: macOS.appendingPathComponent(tool.title))
+        let info = ["CFBundleIdentifier": tool.bundleIdentifier, "CFBundleExecutable": tool.title, "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: app.appendingPathComponent("Contents/Info.plist"))
+        #expect(!ToolPlugin.isSigned(app, as: tool.requirement))
+
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", app.path]
+        sign.standardError = FileHandle.nullDevice
+        try sign.run()
+        sign.waitUntilExit()
+        #expect(sign.terminationStatus == 0)
+        // The signature is whole and carries the right name; only the maker is wrong.
+        #expect(ToolPlugin.isSigned(app, as: "identifier \"\(tool.bundleIdentifier)\""))
+        #expect(!ToolPlugin.isSigned(app, as: tool.requirement))
+    }
+
+    @Test func aWholeSignatureFromTheRightMakerPasses() {
+        let calculator = URL(fileURLWithPath: "/System/Applications/Calculator.app")
+        #expect(ToolPlugin.isSigned(calculator, as: "anchor apple and identifier \"com.apple.calculator\""))
+        #expect(!ToolPlugin.isSigned(calculator, as: ToolPlugin.Tool.paseo.requirement))
+    }
+
+    /// The real apps, on a Mac that has them.
+    @Test(arguments: ToolPlugin.Tool.allCases) func theReleasedAppIsTheTool(tool: ToolPlugin.Tool) {
+        let app = URL(fileURLWithPath: "/Applications/\(tool.title).app")
+        guard FileManager.default.fileExists(atPath: app.path) else { return }
+        #expect(ToolPlugin.isSigned(app, as: tool.requirement))
+    }
+
     @Test func aToolThatDoesNotAnswerIsNotRunning() throws {
         let fixture = try Fixture(.paseo)
         #expect(fixture.plugin.status() == .notRunning)

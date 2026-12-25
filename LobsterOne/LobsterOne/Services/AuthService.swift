@@ -174,6 +174,25 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
         return try JSONDecoder().decode(TokenResponse.self, from: data)
     }
 
+    // MARK: - Token Revocation
+
+    /// Ends the session at the server, so its refresh token, good for a year, stops working.
+    func revoke(refreshToken: String) async throws {
+        let (_, response) = try await URLSession.shared.data(for: Self.revocationRequest(refreshToken: refreshToken))
+        guard let httpResponse = response as? HTTPURLResponse,
+              (200...299).contains(httpResponse.statusCode) else {
+            throw AuthError.revocationFailed
+        }
+    }
+
+    static func revocationRequest(refreshToken: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: "https://\(cognitoDomain)/oauth2/revoke")!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("token=\(refreshToken)&client_id=\(clientId)".utf8)
+        return request
+    }
+
     func createAPIKeyWithRetry(apiClient: APIClient, idToken: String, label: String = "LobsterOne Mac App", sourceType: String? = nil) async throws -> CreateAPIKeyResponse {
         let delays: [UInt64] = [1_000_000_000, 2_000_000_000, 4_000_000_000]
         var lastError: Error?
@@ -295,6 +314,7 @@ enum AuthError: LocalizedError {
     case codeParsingFailed
     case tokenExchangeFailed
     case tokenRefreshFailed
+    case revocationFailed
     case cancelled
 
     var errorDescription: String? {
@@ -302,6 +322,7 @@ enum AuthError: LocalizedError {
         case .codeParsingFailed: "The browser came back without a sign-in. Try again."
         case .tokenExchangeFailed: "LobsterOne couldn't finish signing you in. Check your connection and try again."
         case .tokenRefreshFailed: "Your sign-in has expired. Sign in again."
+        case .revocationFailed: "The sign-in could not be ended on the server."
         case .cancelled: "Sign-in was cancelled."
         }
     }
