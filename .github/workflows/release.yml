@@ -322,6 +322,15 @@ jobs:
             "$MIN_AUTOUPDATE_BUILD" \
             > "$RUNNER_TEMP/appcast.xml"
 
+      # The appcast this release is about to replace names the releases before it, which is where
+      # partial updates start from. Without it, this release ships with the full download alone.
+      - name: Keep the previous appcast
+        id: previous_appcast
+        continue-on-error: true
+        run: |
+          curl -fsSL --retry 2 --max-time 60 "https://releases.lobsterone.ai/mac/appcast.xml" \
+            -o "$RUNNER_TEMP/previous-appcast.xml"
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -345,9 +354,48 @@ jobs:
             --distribution-id "${{ secrets.RELEASES_CLOUDFRONT_DIST_ID }}" \
             --paths "/mac/*"
 
-      # Everyone's update has shipped by now, so a failure from here on stops only the focused
-      # downloads, and shows as a failed run. The appcast stays LobsterOne's alone: an edition
-      # updates from it like any other copy and keeps its own name.
+      # Everyone's update has shipped by now, as a full download. The next two steps add partial
+      # ones for Macs on the last few releases. They can't fail the release or hold it up: the live
+      # appcast is only replaced at the end, by itself plus the partial updates that checked out,
+      # and Sparkle turns to the full download whenever a partial one doesn't work.
+      - name: Build partial updates
+        id: build_deltas
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          VERSION: ${{ steps.version.outputs.full }}
+        run: |
+          # From the archive that was checked against its SHA-256 above.
+          tar -xJf "$RUNNER_TEMP/Sparkle-2.10.1.tar.xz" -C "$RUNNER_TEMP" bin/BinaryDelta
+          scripts/build-deltas.sh \
+            "$RUNNER_TEMP/LobsterOne-${VERSION}.dmg" \
+            "$VERSION" \
+            "$RUNNER_TEMP/previous-appcast.xml" \
+            "$RUNNER_TEMP/bin/BinaryDelta" \
+            "$RUNNER_TEMP/deltas"
+
+      # Runs even if the step above failed or ran out of time, for the ones it did finish.
+      - name: Publish partial updates
+        id: publish_deltas
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          BUCKET: ${{ secrets.RELEASES_BUCKET_NAME }}
+        run: |
+          STATUS=0
+          scripts/publish-deltas.sh \
+            "$RUNNER_TEMP/deltas" \
+            "$RUNNER_TEMP/appcast.xml" \
+            "$RUNNER_TEMP/bin/sign_update" || STATUS=$?
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ secrets.RELEASES_CLOUDFRONT_DIST_ID }}" \
+            --paths "/mac/appcast.xml"
+          exit "$STATUS"
+
+      # A failure from here on stops only the focused downloads, and shows as a failed run. The
+      # appcast stays LobsterOne's alone: an edition updates from it like any other copy, partial
+      # updates included, and keeps its own name.
       - name: Publish focused editions
         env:
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -382,6 +430,16 @@ jobs:
           aws cloudfront create-invalidation \
             --distribution-id "${{ secrets.RELEASES_CLOUDFRONT_DIST_ID }}" \
             --paths "/mac/*"
+
+      # The steps above let the run go on, so say here that something went wrong with them.
+      - name: Report partial updates
+        env:
+          RESULTS: ${{ steps.previous_appcast.outcome }} ${{ steps.build_deltas.outcome }} ${{ steps.publish_deltas.outcome }}
+        run: |
+          if [ "$RESULTS" != "success success success" ]; then
+            echo "::error::The release shipped, but some or all partial updates did not: $RESULTS (previous appcast, build, publish). Those Macs get the full download, and the next release tries again: there is no need to run this one again."
+            exit 1
+          fi
 
       - name: Cleanup
         if: always()

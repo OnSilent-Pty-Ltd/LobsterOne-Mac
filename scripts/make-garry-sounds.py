@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Synthesises Garry's sound cues: short chiptune blips, square and triangle waves with
-soft envelopes, 16-bit mono WAV. Original and generated here, so there's nothing to license.
+soft envelopes, 16-bit mono FLAC. Original and generated here, so there's nothing to license.
+Needs ffmpeg for the FLAC encoding.
 
     python3 -I scripts/make-garry-sounds.py <output-dir>
 """
-import math, struct, sys, wave, os
+import math, os, struct, subprocess, sys
 
 RATE = 44100
 
@@ -156,13 +157,14 @@ def morse(code, freq=700, unit=.055):
 def write(path, samples):
     peak = max(1e-9, max(abs(s) for s in samples))
     scale = min(1.0, 0.89 / peak)
-    with wave.open(path, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
-        w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, s * scale)) * 32767)) for s in samples))
+    pcm = b"".join(struct.pack("<h", int(max(-1, min(1, s * scale)) * 32767)) for s in samples)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "-",
+                    "-c:a", "flac", "-compression_level", "12", "-metadata_header_padding", "0", path],
+                   input=pcm, check=True)
 
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
     for name, make in {**SOUNDS, **EXTRA}.items():
-        write(os.path.join(out, name + ".wav"), make())
+        write(os.path.join(out, name + ".flac"), make())
         print(name)
