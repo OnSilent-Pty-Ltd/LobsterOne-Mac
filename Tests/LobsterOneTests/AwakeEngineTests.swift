@@ -19,6 +19,32 @@ private func turnEnd(at date: Date) -> Data {
     Data(#"{"type":"assistant","timestamp":"\#(stamp(date))","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}"#.utf8)
 }
 
+/// Stands in for the process list, which the ticker reads off the main thread.
+private final class FakePrograms: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open: Set<String> = []
+    private var looked: [(asked: Set<String>, onMain: Bool)] = []
+    /// Set to hold up a look until it is signalled.
+    var gate: DispatchSemaphore?
+
+    var running: Set<String> {
+        get { lock.withLock { open } }
+        set { lock.withLock { open = newValue } }
+    }
+    /// Every look taken, with what it asked about.
+    var looks: [(asked: Set<String>, onMain: Bool)] { lock.withLock { looked } }
+
+    func look(_ asked: Set<String>) -> Set<String> {
+        let onMain = Thread.isMainThread
+        let found = lock.withLock { () -> Set<String> in
+            looked.append((asked, onMain))
+            return open.intersection(asked)
+        }
+        if !onMain { gate?.wait() }
+        return found
+    }
+}
+
 /// Stands in for the Mac: the time, the battery, what is open, and whether it is being held awake.
 @MainActor
 private final class FakeMac {
@@ -26,16 +52,21 @@ private final class FakeMac {
     var power = AwakePower(onPower: true, battery: 80)
     var hot = false
     var lowPower = false
-    var running: Set<String> = []
+    let programs = FakePrograms()
+    var running: Set<String> {
+        get { programs.running }
+        set { programs.running = newValue }
+    }
     var others: [AwakeOther] = []
     var holding = false
     var switches = 0
     let defaults = UserDefaults(suiteName: "AwakeEngineTests-\(UUID().uuidString)")!
 
     var system: AwakeSystem {
-        AwakeSystem(setHolding: { on in if on != self.holding { self.switches += 1 }; self.holding = on },
-                    power: { self.power }, isHot: { self.hot }, lowPowerMode: { self.lowPower },
-                    others: { self.others }, runningPrograms: { self.running })
+        let programs = programs
+        return AwakeSystem(setHolding: { on in if on != self.holding { self.switches += 1 }; self.holding = on },
+                           power: { self.power }, isHot: { self.hot }, lowPowerMode: { self.lowPower },
+                           others: { self.others }, runningPrograms: { programs.look($0) })
     }
 
     /// An engine with the agents rule switched on, as after the setup guide.
@@ -47,6 +78,12 @@ private final class FakeMac {
     }
 
     func pass(minutes: Double) { now = now.addingTimeInterval(minutes * 60) }
+}
+
+/// Lets the main actor run until `done`, or gives up after ten seconds.
+@MainActor private func wait(until done: () -> Bool) async {
+    let giveUp = Date().addingTimeInterval(10)
+    while !done(), Date() < giveUp { await Task.yield() }
 }
 
 @MainActor @Test func awakeEngineHoldsNothingUntilTheRuleIsSwitchedOn() {
@@ -177,6 +214,7 @@ private final class FakeMac {
     let mac = FakeMac()
     let engine = mac.engine(agents: false)
     engine.model.settings.apps[0].on = true   // Claude
+    engine.model.listPrograms { true }
     mac.running = ["app.claude", "cli.codex"]
     engine.evaluate()
     #expect(mac.holding)
@@ -281,4 +319,155 @@ private final class FakeMac {
     engine.evaluate()
     #expect(!mac.holding)
     #expect(engine.model.hold == .none)
+}
+
+// MARK: - How often it looks at the programs
+
+/// A minute of busy agents: a thousand log writes, each settled by itself, and the ticker's four looks.
+@MainActor private func busyMinute(_ engine: AwakeEngine, _ mac: FakeMac) async {
+    engine.read([prompt(at: mac.now)], path: log)
+    for write in 1...1000 {
+        mac.now = mac.now.addingTimeInterval(0.06)
+        engine.read([Data(#"{"type":"user","message":{"content":[{"tool_use_id":"t","type":"tool_result"}]}}"#.utf8)], path: log)
+        await wait { engine.model.now == mac.now }
+        guard write % 250 == 0 else { continue }
+        let before = mac.programs.looks.count
+        engine.look()
+        if engine.model.settings.apps.contains(where: \.on) { await wait { mac.programs.looks.count > before } }
+    }
+}
+
+@MainActor @Test func awakeEngineNeverLooksAtTheProgramsWithNoRuleThatNeedsThem() async {
+    let off = FakeMac()
+    await busyMinute(off.engine(agents: false), off)
+    #expect(off.programs.looks.isEmpty)
+
+    // The agents rule goes by the logs alone.
+    let agents = FakeMac()
+    let engine = agents.engine()
+    await busyMinute(engine, agents)
+    engine.model.act(.letSleep)
+    #expect(agents.programs.looks.isEmpty)
+}
+
+@MainActor @Test func awakeEngineLooksAtTheProgramsOnceATickAndNotOncePerLogLine() async {
+    let mac = FakeMac()
+    let engine = mac.engine()
+    engine.model.settings.apps[1].on = true   // Claude Code
+    await busyMinute(engine, mac)
+    // One when the rule was switched on, then the ticker's four, off the main thread.
+    #expect(mac.programs.looks.map(\.onMain) == [true, false, false, false, false])
+    #expect(mac.programs.looks.allSatisfy { $0.asked == ["cli.claude"] })
+}
+
+@MainActor @Test func awakeEngineFollowsAProgramFromTheTicker() async {
+    let mac = FakeMac()
+    let engine = mac.engine(agents: false)
+    engine.model.settings.apps[1].on = true
+    engine.evaluate()
+    #expect(!mac.holding)
+
+    mac.running = ["cli.claude"]
+    engine.look()
+    await wait { mac.holding }
+    #expect(engine.model.hold == .apps(["Claude Code"]))
+
+    mac.running = []
+    engine.look()
+    await wait { !mac.holding }
+    #expect(engine.model.hold == .none)
+    #expect(engine.model.log.first?.detail == "Claude Code closed")
+}
+
+@MainActor @Test func awakeEngineLooksAtOnceWhenARuleIsSwitchedOn() async {
+    let mac = FakeMac()
+    mac.running = ["cli.claude"]
+    let engine = mac.engine(agents: false)
+    engine.look()
+    #expect(!mac.holding)
+    engine.model.settings.apps[1].on = true
+    await wait { mac.holding }
+    #expect(mac.holding)
+    #expect(mac.programs.looks.count == 1)
+}
+
+@MainActor @Test func awakeEngineLetsGoOfAProgramOpenedSinceTheLastTick() {
+    let mac = FakeMac()
+    mac.running = ["app.claude"]
+    let engine = mac.engine(agents: false)
+    engine.model.settings.apps[0].on = true
+    engine.model.settings.apps[2].on = true
+    engine.evaluate()
+    #expect(mac.holding)
+    // Codex opens, and the person lets the Mac sleep before the ticker has seen it.
+    mac.running = ["app.claude", "cli.codex"]
+    engine.model.act(.letSleep)
+    #expect(!mac.holding)
+    engine.evaluate()
+    #expect(!mac.holding)
+}
+
+@MainActor @Test func awakeEngineListsEveryProgramOnlyWhileTheirPageIsOnScreen() async {
+    let mac = FakeMac()
+    mac.running = ["app.claude", "cli.codex"]
+    let engine = mac.engine(agents: false)
+    engine.evaluate()
+    #expect(mac.programs.looks.isEmpty)
+
+    var onScreen = true
+    engine.model.listPrograms { onScreen }
+    await wait { engine.model.settings.apps.contains(where: \.running) }
+    #expect(engine.model.settings.apps.map(\.running) == [true, false, true])
+    #expect(!mac.holding)
+
+    // Codex is closed while the page is up, and the page says so after the next tick.
+    mac.running = ["app.claude"]
+    engine.look()
+    await wait { engine.model.settings.apps.map(\.running) == [true, false, false] }
+    #expect(engine.model.settings.apps.map(\.running) == [true, false, false])
+
+    onScreen = false
+    let looks = mac.programs.looks.count
+    engine.look()
+    engine.look()
+    #expect(mac.programs.looks.count == looks)
+}
+
+@MainActor @Test func awakeEngineSettlesTheTimeWithoutWaitingForThePrograms() async {
+    let mac = FakeMac()
+    let gate = DispatchSemaphore(value: 0)
+    let engine = mac.engine(agents: false)
+    engine.model.settings.apps[1].on = true
+    engine.model.act(.keepAwake(until: mac.now.addingTimeInterval(60)))
+    #expect(mac.holding)
+
+    // The timer runs out while the look at the programs is still under way.
+    mac.programs.gate = gate
+    mac.running = ["cli.claude"]
+    mac.pass(minutes: 2)
+    engine.look()
+    #expect(!mac.holding)
+    await wait { mac.programs.looks.last?.onMain == false }
+
+    // Stopped before that look is done: what it found no longer counts.
+    engine.stop()
+    gate.signal()
+    try? await Task.sleep(for: .milliseconds(100))
+    #expect(!mac.holding)
+}
+
+@MainActor @Test func awakeEngineWaitsForASlowLookInsteadOfStartingAnother() async {
+    let mac = FakeMac()
+    let gate = DispatchSemaphore(value: 0)
+    let engine = mac.engine(agents: false)
+    engine.model.settings.apps[1].on = true
+    engine.evaluate()
+    mac.programs.gate = gate
+    mac.running = ["cli.claude"]
+    for _ in 0..<5 { engine.look() }
+    await wait { mac.programs.looks.count == 2 }
+    #expect(mac.programs.looks.count == 2)
+    gate.signal()
+    await wait { mac.holding }
+    #expect(mac.holding)
 }

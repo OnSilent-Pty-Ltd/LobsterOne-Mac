@@ -16,8 +16,10 @@ struct AwakeSystem {
     var lowPowerMode: @MainActor () -> Bool
     /// Other apps that are keeping the Mac awake right now, by their own request.
     var others: @MainActor () -> [AwakeOther]
-    /// Which of the watched programs are running: any of "app.claude", "cli.claude", "cli.codex".
-    var runningPrograms: @MainActor () -> Set<String>
+    /// Which of the programs asked about are running: any of "app.claude", "cli.claude", "cli.codex".
+    /// A question about a CLI goes through every process on the Mac, so ask only for an answer that
+    /// is going to be used. Safe to call off the main thread.
+    var runningPrograms: @Sendable (Set<String>) -> Set<String>
 
     @MainActor static let live: AwakeSystem = {
         let assertion = AwakeAssertion()
@@ -27,11 +29,11 @@ struct AwakeSystem {
             isHot: { [.serious, .critical].contains(ProcessInfo.processInfo.thermalState) },
             lowPowerMode: { ProcessInfo.processInfo.isLowPowerModeEnabled },
             others: { readOthers() },
-            runningPrograms: { readPrograms() }
+            runningPrograms: { readPrograms($0) }
         )
     }()
 
-    static let desktopBundleID = "com.anthropic.claudefordesktop"
+    nonisolated static let desktopBundleID = "com.anthropic.claudefordesktop"
 
     // MARK: Power
 
@@ -116,12 +118,15 @@ struct AwakeSystem {
 
     // MARK: Programs
 
-    @MainActor private static func readPrograms() -> Set<String> {
-        var programs = cliPrograms(processes())
-        if !NSRunningApplication.runningApplications(withBundleIdentifier: desktopBundleID).isEmpty {
+    nonisolated private static func readPrograms(_ asked: Set<String>) -> Set<String> {
+        var programs: Set<String> = []
+        if asked.contains("app.claude"), !NSRunningApplication.runningApplications(withBundleIdentifier: desktopBundleID).isEmpty {
             programs.insert("app.claude")
         }
-        return programs
+        if asked.contains(where: { $0.hasPrefix("cli.") }) {
+            programs.formUnion(cliPrograms(cliCandidates()))
+        }
+        return programs.intersection(asked)
     }
 
     /// Which CLIs the given processes show. `name` is the kernel's short name, `path` the executable.
@@ -142,19 +147,35 @@ struct AwakeSystem {
         return found
     }
 
-    /// Every process this user can see, as name and executable path.
-    private static func processes() -> [(name: String, path: String)] {
-        let count = proc_listallpids(nil, 0)
-        guard count > 0 else { return [] }
-        // Room for processes started since the count.
-        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
-        let filled = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
-        guard filled > 0 else { return [] }
+    /// Whether a process could be one of the CLIs, going by the short name the kernel lists it
+    /// under: the start of its executable's file name. The native install's is a version number.
+    nonisolated static func mayBeCLI(_ name: String) -> Bool {
+        name == "claude" || name == "codex" || name.first.map { ("0"..."9").contains($0) } ?? false
+    }
+
+    /// The processes that could be a CLI, as name and executable path. The kernel hands over every
+    /// process with its short name in one go; only the few that fit are asked for their path.
+    /// Asking all of them took about eight times as long.
+    nonisolated static func cliCandidates() -> [(name: String, path: String)] {
+        var query: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var processes: [kinfo_proc] = []
+        var size = 0
+        // Processes start between the count and the list, and a list that doesn't fit is refused.
+        // An empty answer would let the Mac go, so ask again with more room.
+        for room in [64, 512, 4096] {
+            guard sysctl(&query, UInt32(query.count), nil, &size, nil, 0) == 0 else { return [] }
+            processes = Array(repeating: kinfo_proc(), count: size / stride + room)
+            size = processes.count * stride
+            if sysctl(&query, UInt32(query.count), &processes, &size, nil, 0) == 0 { break }
+            size = 0
+        }
+
         var pathBuffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        var nameBuffer = [CChar](repeating: 0, count: 2 * Int(MAXCOMLEN) + 1)
-        return pids.prefix(Int(filled)).compactMap { pid in
-            guard pid > 0, proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count)) > 0 else { return nil }
-            let name = proc_name(pid, &nameBuffer, UInt32(nameBuffer.count)) > 0 ? String(cString: nameBuffer) : ""
+        return processes.prefix(size / stride).compactMap { process in
+            let name = withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            let pid = process.kp_proc.p_pid
+            guard pid > 0, mayBeCLI(name), proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count)) > 0 else { return nil }
             return (name, String(cString: pathBuffer))
         }
     }
