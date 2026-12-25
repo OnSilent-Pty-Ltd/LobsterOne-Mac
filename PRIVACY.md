@@ -105,7 +105,7 @@ Each file it edits gets a `.lobsterone-backup` copy first, where noted.
 
 All of this can be confirmed in the source. The places to look:
 
-- `Sources/LobsterOne/Services/ClaudeSessionScanner.swift` and `Models/ClaudeScannerModels.swift`: Claude Code sessions
+- `Sources/LobsterOne/Services/ClaudeSessionScanner.swift` (what is sent, and when), `ClaudeSessionStore.swift` (what is read) and `Models/ClaudeScannerModels.swift`: Claude Code sessions
 - `Services/CodexSessionScanner.swift`, `Services/MistralVibeSessionScanner.swift`: Codex and Mistral Vibe
 - `Services/ConfigService.swift`: the telemetry settings written to each tool
 - `Services/APIClient.swift`, `Services/AuthService.swift`: everything else sent to LobsterOne
