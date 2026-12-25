@@ -276,42 +276,57 @@ nonisolated struct CrewDigestWriter: Sendable {
     }
 
     /// One headless Claude Code run: the prompt goes in on standard input, the answer comes back.
+    /// All three streams are files, not pipes: claude can start child processes that inherit a pipe
+    /// and keep it open after it has gone, and reading to the end would then wait on them. At the
+    /// deadline claude is told to stop, then after `grace` made to, and the wait ends either way.
     static func run(claudePath: String, arguments: [String], prompt: String, directory: URL,
-                            timeout: TimeInterval) async throws -> String {
+                    timeout: TimeInterval, grace: TimeInterval = 5) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: claudePath)
-                process.arguments = arguments
-                process.currentDirectoryURL = directory
-                let input = Pipe(), output = Pipe(), errors = Pipe()
-                process.standardInput = input
-                process.standardOutput = output
-                process.standardError = errors
-                do {
-                    try process.run()
-                } catch {
-                    return continuation.resume(throwing: Failure.runFailed(error.localizedDescription))
-                }
-                input.fileHandleForWriting.write(Data(prompt.utf8))
-                try? input.fileHandleForWriting.close()
-                let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
-                // Read both pipes to the end before waiting, so a long answer cannot fill a pipe and stall the run.
-                var errorData = Data()
-                let errorReader = DispatchQueue(label: "crew-digest-stderr")
-                errorReader.async { errorData = errors.fileHandleForReading.readDataToEndOfFile() }
-                let data = output.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                deadline.cancel()
-                errorReader.sync {}
-                guard process.terminationStatus == 0 else {
-                    let detail = String(data: errorData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let reason = process.terminationReason == .uncaughtSignal ? "It ran past the time allowed." : String(detail.suffix(300))
-                    return continuation.resume(throwing: Failure.runFailed(reason))
-                }
-                continuation.resume(returning: String(data: data, encoding: .utf8) ?? "")
+                continuation.resume(with: Result {
+                    try runAndWait(claudePath: claudePath, arguments: arguments, prompt: prompt, directory: directory,
+                                   timeout: timeout, grace: grace)
+                })
             }
         }
+    }
+
+    private static func runAndWait(claudePath: String, arguments: [String], prompt: String, directory: URL,
+                                   timeout: TimeInterval, grace: TimeInterval) throws -> String {
+        let fm = FileManager.default
+        let streams = fm.temporaryDirectory.appendingPathComponent("lobsterone-crew-\(UUID().uuidString)")
+        let input = streams.appendingPathComponent("in"), output = streams.appendingPathComponent("out")
+        let errors = streams.appendingPathComponent("err")
+        defer { try? fm.removeItem(at: streams) }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: claudePath)
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
+        do {
+            try fm.createDirectory(at: streams, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try Data(prompt.utf8).write(to: input)
+            try Data().write(to: output)
+            try Data().write(to: errors)
+            let handles = try (FileHandle(forReadingFrom: input), FileHandle(forWritingTo: output), FileHandle(forWritingTo: errors))
+            process.standardInput = handles.0
+            process.standardOutput = handles.1
+            process.standardError = handles.2
+            try process.run()
+        } catch {
+            throw Failure.runFailed(error.localizedDescription)
+        }
+        guard ended.wait(timeout: .now() + timeout) == .success else {
+            process.terminate()
+            if ended.wait(timeout: .now() + grace) == .timedOut { kill(process.processIdentifier, SIGKILL) }
+            throw Failure.runFailed("It ran past the time allowed.")
+        }
+        guard process.terminationStatus == 0, process.terminationReason == .exit else {
+            let detail = (try? String(contentsOf: errors, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw Failure.runFailed(String(detail.suffix(300)))
+        }
+        return String(decoding: (try? Data(contentsOf: output)) ?? Data(), as: UTF8.self)
     }
 }

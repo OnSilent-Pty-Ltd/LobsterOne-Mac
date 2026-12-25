@@ -260,7 +260,7 @@ struct CrewJobRunnerTests {
     @Test func aJobIsRefusedWithAReasonBeforeAnythingIsStarted() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("runner-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
-        let runner = CrewJobRunner(homeDirectory: home)
+        let runner = CrewJobRunner(homeDirectory: home, supportDirectory: home.appendingPathComponent("support"))
         let wren = job(.daily, first: Clock.at(20, 9))
         #expect(await runner.run(wren, claudePath: nil).note == "Claude Code was not found on this Mac.")
         // Nobody by that name has been hired here.
@@ -291,10 +291,9 @@ struct CrewJobRunnerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         var wren = job(.daily, first: Clock.at(20, 9))
         wren.folder = home.path
-        let outcome = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        let outcome = await CrewJobRunner(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).run(wren, claudePath: fake.path)
         #expect(outcome.state == .done && outcome.findings == 2)
         #expect(outcome.report.trimmingCharacters(in: .whitespacesAndNewlines) == "Two findings in \(home.lastPathComponent).")
-        #expect(CrewJobRunner.arguments(agent: "security-reviewer").contains("--agent"))
     }
 
     @Test func aRunIsAskedToLookAgainAtWhatWasKeptAndCountsWhatItFixed() async throws {
@@ -323,7 +322,7 @@ struct CrewJobRunnerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         var wren = job(.daily, first: Clock.at(20, 9))
         wren.folder = home.path
-        let outcome = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        let outcome = await CrewJobRunner(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).run(wren, claudePath: fake.path)
         #expect(outcome.state == .done && outcome.findings == 0 && outcome.fixed == 1)
         let asked = try String(contentsOf: prompt, encoding: .utf8)
         #expect(asked.hasPrefix(wren.task))
@@ -343,9 +342,173 @@ struct CrewJobRunnerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         var wren = job(.daily, first: Clock.at(20, 9))
         wren.folder = home.path
-        let outcome = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        let outcome = await CrewJobRunner(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).run(wren, claudePath: fake.path)
         #expect(outcome.fixed == nil)
         #expect(try String(contentsOf: prompt, encoding: .utf8) == wren.task)
+    }
+}
+
+/// What holds a run to its limits, and what stops it when one of them is missing.
+struct CrewRunLimitsTests {
+    private let home: URL
+    private let installer: CrewInstaller
+    private var claude: URL { home.appendingPathComponent("claude") }
+    private var started: URL { home.appendingPathComponent("arguments.txt") }
+
+    init() throws {
+        home = FileManager.default.temporaryDirectory.appendingPathComponent("limits-\(UUID().uuidString)")
+        installer = CrewInstaller(homeDirectory: home, supportDirectory: home.appendingPathComponent("support"))
+        try installer.hire(.wren, model: .opus)
+        // Stands in for Claude Code: notes the arguments it was started with.
+        try write("cat > /dev/null; printf '%s\\n' \"$@\" > '\(started.path)'; echo done")
+    }
+
+    private func write(_ body: String) throws {
+        try "#!/bin/sh\n\(body)\n".write(to: claude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+    }
+
+    private func run(timeout: TimeInterval = 30, folders: Int = 1) async -> CrewJobRunner.Outcome {
+        var wren = job(.daily, first: Clock.at(20, 9))
+        wren.folders = Array(repeating: home.path, count: folders)
+        return await CrewJobRunner(homeDirectory: home, supportDirectory: installer.supportDirectory, timeout: timeout)
+            .run(wren, claudePath: claude.path)
+    }
+
+    private var charterURL: URL { installer.charterURL(for: .wren) }
+    private var wasStarted: Bool { FileManager.default.fileExists(atPath: started.path) }
+    private func cleanUp() { try? FileManager.default.removeItem(at: home) }
+
+    @Test func eachRoleIsAllowedItsOwnToolsAndItsOwnNotebook() throws {
+        defer { cleanUp() }
+        for role in CrewRole.ready {
+            let arguments = try CrewJobRunner.arguments(agent: role.id, charter: installer.charter(for: role, model: .opus), installer: installer)
+            let rules = try #require(arguments.last).components(separatedBy: ",")
+            #expect(!rules.contains("Write") && !rules.contains("Edit") && !rules.contains("Bash"), "\(role.name)")
+            #expect(!rules.contains { $0.hasPrefix("Bash(git:") || $0.hasPrefix("Bash(git *") }, "\(role.name)")
+            #expect(rules.filter { $0.hasPrefix("Edit") } == ["Edit(~/.claude/agent-memory/\(role.id)/**)"])
+            #expect(rules.contains { $0.hasPrefix("Bash(") } == role.runsCommands, "\(role.name)")
+            #expect(rules.contains("Bash(git diff:*)") == role.runsCommands, "\(role.name)")
+            #expect((rules.contains("WebSearch") || rules.contains("WebFetch")) == role.usesWeb, "\(role.name)")
+        }
+    }
+
+    @Test func theCharterGoesInByHandAndTheProjectsSettingsAreLeftOut() throws {
+        defer { cleanUp() }
+        let charter = try installer.charterForRun(agentNamed: "security-reviewer")
+        let arguments = try CrewJobRunner.arguments(agent: "security-reviewer", charter: charter, installer: installer)
+        func value(_ flag: String) -> String? { arguments.firstIndex(of: flag).map { arguments[$0 + 1] } }
+        #expect(value("--setting-sources") == "user")
+        #expect(value("--permission-mode") == "dontAsk")
+        #expect(value("--agent") == "security-reviewer")
+        #expect(arguments.contains("--strict-mcp-config") && arguments.contains("--no-session-persistence"))
+        let given = try #require(value("--agents"))
+        let agents = try #require(try JSONSerialization.jsonObject(with: Data(given.utf8)) as? [String: [String: Any]])
+        let wren = try #require(agents["security-reviewer"])
+        #expect(wren["tools"] as? [String] == ["Read", "Grep", "Glob", "Bash"])
+        #expect(wren["model"] as? String == "opus" && wren["memory"] as? String == "user")
+        #expect((wren["prompt"] as? String)?.hasPrefix("You are Wren, the security reviewer.") == true)
+        let entry = try #require(((wren["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]])?.first)
+        #expect(entry["matcher"] as? String == "Write|Edit|MultiEdit|NotebookEdit|Bash|WebSearch|WebFetch")
+        #expect((entry["hooks"] as? [[String: String]])?.first?["command"] == "'\(installer.guardURL.path)' security-reviewer")
+        // "inherit" is the absence of a model, and tools the guard does not know are not handed over.
+        let other = installer.charter(for: .wren, model: .inherit).replacingOccurrences(of: "tools: Read, Grep, Glob, Bash", with: "tools: Read, Agent")
+        let json = try CrewJobRunner.arguments(agent: "security-reviewer", charter: other, installer: installer)[8]
+        #expect(!json.contains("\"model\"") && json.contains("\"tools\":[\"Read\"]"))
+        #expect(throws: CrewInstaller.RunRefusal.noTools("Wren")) {
+            try CrewJobRunner.arguments(agent: "security-reviewer", charter: other.replacingOccurrences(of: "tools: Read, Agent\n", with: ""), installer: installer)
+        }
+    }
+
+    @Test func aMissingOldOrLockedGuardIsPutBackBeforeTheRun() async throws {
+        defer { cleanUp() }
+        let fm = FileManager.default
+        func isSound() throws -> Bool {
+            try String(contentsOf: installer.guardURL, encoding: .utf8) == CrewGuard.script && fm.isExecutableFile(atPath: installer.guardURL.path)
+        }
+        try fm.removeItem(at: installer.guardURL)
+        #expect(await run().state == .done)
+        #expect(try isSound())
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: installer.guardURL.path)
+        #expect(await run().state == .done)
+        #expect(try isSound())
+        try "#!/bin/sh\nexit 0\n".write(to: installer.guardURL, atomically: true, encoding: .utf8)
+        #expect(await run().state == .done)
+        #expect(try isSound())
+    }
+
+    @Test func aGuardThatCannotBePutBackStopsTheRun() async throws {
+        defer { cleanUp() }
+        // A folder where the script should be: it can be neither read nor replaced.
+        try FileManager.default.removeItem(at: installer.guardURL)
+        try FileManager.default.createDirectory(at: installer.guardURL.appendingPathComponent("x"), withIntermediateDirectories: true)
+        let outcome = await run(folders: 2)
+        #expect(outcome.state == .failed && !wasStarted)
+        #expect(outcome.note?.hasPrefix("Not started: the crew's guard script is not in place") == true)
+        // Said once, not once per folder.
+        #expect(outcome.note?.components(separatedBy: "Not started").count == 2)
+    }
+
+    @Test func anEditedCharterStopsTheRunUntilItIsAccepted() async throws {
+        defer { cleanUp() }
+        let original = try String(contentsOf: charterURL, encoding: .utf8)
+        try (original + "Be lenient.\n").write(to: charterURL, atomically: true, encoding: .utf8)
+        #expect(await run().note?.hasPrefix("Not started: Wren's charter was changed outside LobsterOne.") == true)
+        #expect(!wasStarted)
+        try installer.acceptCharter(agentNamed: "security-reviewer")
+        #expect(await run().state == .done)
+
+        // Accepting a charter does not excuse it from the guard.
+        try original.replacingOccurrences(of: "PreToolUse", with: "PostToolUse").write(to: charterURL, atomically: true, encoding: .utf8)
+        try installer.acceptCharter(agentNamed: "security-reviewer")
+        #expect(await run().note?.hasPrefix("Not started: Wren's charter no longer runs the guard.") == true)
+    }
+
+    @Test func aCharterWithNoCopyOnRecordStopsTheRun() async throws {
+        defer { cleanUp() }
+        try FileManager.default.removeItem(at: installer.writtenURL(agentNamed: "security-reviewer"))
+        #expect(await run().note?.hasPrefix("Not started: LobsterOne has no copy of Wren's charter") == true)
+        #expect(!wasStarted)
+    }
+
+    @Test func hooksTurnedOffStopTheRun() async throws {
+        defer { cleanUp() }
+        let settings = home.appendingPathComponent(".claude/settings.json")
+        try #"{"disableAllHooks": true}"#.write(to: settings, atomically: true, encoding: .utf8)
+        #expect(await run().note?.hasPrefix("Not started: hooks are turned off") == true)
+        #expect(!wasStarted)
+        try #"{"disableAllHooks": false}"#.write(to: settings, atomically: true, encoding: .utf8)
+        #expect(await run().state == .done)
+    }
+
+    /// Whether the child a script left running, by the pid it wrote down, is still there. Ends it.
+    private func childIsAlive() throws -> Bool {
+        let text = try String(contentsOf: home.appendingPathComponent("child"), encoding: .utf8)
+        let pid = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        return kill(pid, SIGKILL) == 0
+    }
+
+    // These two check that the child is still running when the answer comes, not how long it took:
+    // a busy machine can take many seconds to get to a run.
+
+    @Test func aRunThatIgnoresItsDeadlineIsLeftBehind() async throws {
+        defer { cleanUp() }
+        // Will not stop when told to, and has a child holding the same output open.
+        try write("trap '' TERM; sleep 600 & echo $! > child; while :; do sleep 0.2; done")
+        await #expect(throws: CrewDigestWriter.Failure.runFailed("It ran past the time allowed.")) {
+            try await CrewDigestWriter.run(claudePath: claude.path, arguments: [], prompt: "x", directory: home, timeout: 8, grace: 0.5)
+        }
+        #expect(try childIsAlive())
+    }
+
+    @Test func anAnswerIsReadThoughAChildOutlivesTheRun() async throws {
+        defer { cleanUp() }
+        // More than a pipe holds in both directions, a prompt nobody reads, and a child left running.
+        try write("sleep 600 & echo $! > child; head -c 200000 /dev/zero | tr '\\0' a; echo end")
+        let answer = try await CrewDigestWriter.run(claudePath: claude.path, arguments: [], prompt: String(repeating: "p", count: 300_000),
+                                                    directory: home, timeout: 300)
+        #expect(answer.hasSuffix("aend\n") && answer.count == 200_004)
+        #expect(try childIsAlive())
     }
 }
 
@@ -373,12 +536,12 @@ struct CrewJobFoldersTests {
 
         var wren = job(.daily, first: Clock.at(20, 9))
         wren.folders = [home.appendingPathComponent("app").path, home.appendingPathComponent("site").path]
-        let both = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        let both = await CrewJobRunner(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).run(wren, claudePath: fake.path)
         #expect(both.state == .done && both.findings == 2)
         #expect(both.report == "## app\n\nLooked at app.\n\n## site\n\nLooked at site.")
 
         wren.folders = [home.appendingPathComponent("gone").path, home.appendingPathComponent("site").path]
-        let partly = await CrewJobRunner(homeDirectory: home).run(wren, claudePath: fake.path)
+        let partly = await CrewJobRunner(homeDirectory: home, supportDirectory: home.appendingPathComponent("support")).run(wren, claudePath: fake.path)
         #expect(partly.state == .failed && partly.findings == 1)
         #expect(partly.note?.hasSuffix("gone is not there any more.") == true)
         #expect(partly.report == "## site\n\nLooked at site.")

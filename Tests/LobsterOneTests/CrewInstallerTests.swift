@@ -207,8 +207,7 @@ struct CrewGuardTests {
         process.standardOutput = Pipe()
         try process.run()
         let body = try raw.map { Data($0.utf8) } ?? JSONSerialization.data(withJSONObject: ["tool_name": tool, "tool_input": input, "cwd": cwd?.path ?? ""])
-        stdin.fileHandleForWriting.write(body)
-        try stdin.fileHandleForWriting.close()
+        try stdin.feed(body)
         process.waitUntilExit()
         let message = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         return (process.terminationStatus, message)
@@ -434,8 +433,7 @@ struct CrewGuardScriptTests {
         process.standardError = stderr
         process.standardOutput = Pipe()
         try process.run()
-        stdin.fileHandleForWriting.write(Data(#"{"tool_name":"Write","tool_input":{"file_path":"/Users/me/app/main.swift"}}"#.utf8))
-        try stdin.fileHandleForWriting.close()
+        try stdin.feed(Data(#"{"tool_name":"Write","tool_input":{"file_path":"/Users/me/app/main.swift"}}"#.utf8))
         process.waitUntilExit()
         #expect(process.terminationStatus == 2)
         #expect(String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.contains("could not read this tool call") == true)
