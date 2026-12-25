@@ -145,8 +145,9 @@ final class APIClient {
         }
     }
 
-    func revokeAPIKey(id: String) async throws {
-        let path = "/v1/api-keys/\(id)"
+    /// Switches off the key this client was made with.
+    func revokeOwnKey() async throws {
+        let path = "/v1/api-keys/self"
         let request = buildRequest(path: path, method: "DELETE")
         let (_, response) = try await session.data(for: request)
 

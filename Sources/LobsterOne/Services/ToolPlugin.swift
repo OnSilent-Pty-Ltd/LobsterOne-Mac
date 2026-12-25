@@ -1,4 +1,5 @@
 import AppKit
+import Security
 
 /// The LobsterOne plugin the app carries for Paseo and for Orca (`Plugins/` in the repository),
 /// installed through that tool's own command line. Release builds carry both in
@@ -29,6 +30,22 @@ nonisolated struct ToolPlugin: Sendable {
             case .paseo: "sh.paseo.desktop"
             case .orca: "com.stablyai.orca"
             }
+        }
+
+        /// The Apple developer team that signs the app, read from the released copies on 2026-12-25.
+        var teamIdentifier: String {
+            switch self {
+            case .paseo: "99ZMJMKU9Y"
+            case .orca: "6CX3WHS9HZ"
+            }
+        }
+
+        /// What macOS must find in the app's signature: its name, and a Developer ID certificate of that team.
+        var requirement: String {
+            "anchor apple generic and identifier \"\(bundleIdentifier)\""
+                + " and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+                + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+                + " and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
         }
 
         /// The command line each app carries, inside its bundle.
@@ -100,11 +117,16 @@ nonisolated struct ToolPlugin: Sendable {
     /// Runs the command line with these arguments; nil when it could not be started or ran too long.
     var run: @Sendable (URL, [String]) -> Output? = ToolPlugin.launch
 
-    /// nil when the tool is not on this Mac.
+    /// nil when the tool is not on this Mac, or the app that says it is the tool is not its maker's.
     init?(_ tool: Tool) {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: tool.bundleIdentifier) else { return nil }
         let command = app.appendingPathComponent(tool.commandPath)
         guard FileManager.default.isExecutableFile(atPath: command.path) else { return nil }
+        // Any app can claim a bundle id, and its command line would run as a child of this one.
+        guard Self.isSigned(app, as: tool.requirement) else {
+            Self.log("\(tool.title) at \(app.path) is not signed by its maker, so it was not run")
+            return nil
+        }
         self.init(tool: tool, command: command, bundled: Self.bundledURL(tool), staged: Self.stagedURL(tool))
     }
 
@@ -113,6 +135,16 @@ nonisolated struct ToolPlugin: Sendable {
         self.command = command
         self.bundled = bundled
         self.staged = staged
+    }
+
+    /// Whether the app is whole and its signature meets the requirement, the helpers inside it included.
+    static func isSigned(_ app: URL, as requirement: String) -> Bool {
+        var code: SecStaticCode?
+        var wanted: SecRequirement?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(requirement as CFString, [], &wanted) == errSecSuccess, let wanted else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+        return SecStaticCodeCheckValidity(code, flags, wanted) == errSecSuccess
     }
 
     static func bundledURL(_ tool: Tool) -> URL? {
@@ -243,7 +275,9 @@ nonisolated struct ToolPlugin: Sendable {
         }
     }
 
-    private func log(_ message: String) {
+    private func log(_ message: String) { Self.log(message) }
+
+    private static func log(_ message: String) {
         Task { @MainActor in DebugLog.shared.log(message) }
     }
 

@@ -133,6 +133,20 @@ private final class FakeRepository {
         #expect(tree.dependencies.sorted() == ["node_modules", "packages/a/.venv"])
     }
 
+    /// Anyone can call a folder `venv`; only Python puts a `pyvenv.cfg` in it.
+    @Test func aFolderOnlyNamedLikeAnEnvironmentIsWork() throws {
+        let repo = try FakeRepository()
+        let path = try repo.worktree("named")
+        try repo.write("my notes\n", to: "venv/notes.txt", in: path)
+        let tree = repo.state(path)
+        #expect(tree.state == .unsaved(["venv"]))
+        #expect(tree.dependencies.isEmpty)
+        #expect(throws: WorktreeRemover.Failure.changed) {
+            try WorktreeRemover.remove(tree, claudeDirectory: URL(fileURLWithPath: repo.root + "/no-claude"), git: repo.git)
+        }
+        #expect(FileManager.default.fileExists(atPath: path + "/venv/notes.txt"))
+    }
+
     @Test func aRecentSessionOrALockMeansInUse() throws {
         let repo = try FakeRepository()
         let path = try repo.worktree("live")
@@ -241,6 +255,61 @@ private final class FakeRepository {
         #expect(try repo.run("branch", "--list", "done").contains("done"))
         #expect(try repo.run("log", "--format=%s", "-1", "done") == "Change work.txt")
         #expect(!(try repo.run("worktree", "list")).contains("done"))
+    }
+
+    @Test func commitsOnNoBranchKeepTheWorktree() throws {
+        let repo = try FakeRepository()
+        let claude = URL(fileURLWithPath: repo.root + "/no-claude")
+        let path = try repo.worktree("loose")
+        try repo.run("checkout", "-q", "--detach", in: path)
+        // Nothing of its own yet: main has it all.
+        #expect(repo.state(path).state == .merged)
+        #expect(WorktreeFormat.stays(repo.state(path)).contains("no branch"))
+        try repo.commit("only-here.txt", "work\n", in: path)
+        let tree = repo.state(path)
+        #expect(tree.state == .detached)
+        #expect(!tree.canRemove)
+        #expect(throws: WorktreeRemover.Failure.detached) {
+            try WorktreeRemover.remove(tree, claudeDirectory: claude, git: repo.git)
+        }
+        #expect(FileManager.default.fileExists(atPath: path + "/only-here.txt"))
+        // Once a branch has the commit, the checkout can go and the commit stays.
+        let commit = try repo.run("rev-parse", "HEAD", in: path)
+        try repo.run("branch", "rescued", commit)
+        let held = repo.state(path)
+        #expect(held.state == .unmerged)
+        try WorktreeRemover.remove(held, claudeDirectory: claude, git: repo.git)
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(try repo.run("rev-parse", "rescued") == commit)
+    }
+
+    @Test func aWorktreeWithSubmodulesIsRefusedWhole() throws {
+        let repo = try FakeRepository()
+        let path = try repo.worktree("parent")
+        let commit = try repo.run("rev-parse", "HEAD")
+        try repo.run("update-index", "--add", "--cacheinfo", "160000,\(commit),lib", in: path)
+        try repo.run("commit", "-q", "-m", "Add lib", in: path)
+        try FileManager.default.createDirectory(atPath: path + "/lib", withIntermediateDirectories: true)
+        try repo.write("x\n", to: "node_modules/pkg/index.js", in: path)
+        let tree = repo.state(path)
+        #expect(tree.canRemove)
+        #expect(tree.dependencies == ["node_modules"])
+        #expect(throws: WorktreeRemover.Failure.submodules) {
+            try WorktreeRemover.remove(tree, claudeDirectory: URL(fileURLWithPath: repo.root + "/no-claude"), git: repo.git)
+        }
+        #expect(FileManager.default.fileExists(atPath: path + "/node_modules/pkg/index.js"))
+    }
+
+    /// A worktree on a disk that is not plugged in looks gone; git's record of it must stay.
+    @MainActor @Test func removingOneLeavesTheRecordOfAnotherThatIsAway() async throws {
+        let repo = try FakeRepository()
+        let path = try repo.worktree("done")
+        let away = try repo.worktree("away", in: repo.base + "/disk")
+        try FileManager.default.moveItem(atPath: repo.base + "/disk", toPath: repo.base + "/unplugged")
+        let monitor = WorktreeMonitor(claudeDirectory: URL(fileURLWithPath: repo.base + "/no-claude"), git: repo.git,
+                                      defaults: try #require(UserDefaults(suiteName: "worktree-away-\(UUID().uuidString)")))
+        #expect(await monitor.remove([repo.state(path)]).removed == 1)
+        #expect(try repo.run("worktree", "list").contains(away))
     }
 
     @Test func workThatAppearedSinceTheScanStopsRemoval() throws {
@@ -601,9 +670,10 @@ private final class FakeRepository {
     @Test func sharingWritesTheSettingAndKeepsTheRestOfTheFile() throws {
         let repo = try FakeRepository()
         let fm = FileManager.default
-        for folder in ["node_modules/pkg", "api/node_modules/pkg", "api/src", ".venv/bin", "docs"] {
+        for folder in ["node_modules/pkg", "api/node_modules/pkg", "api/src", ".venv/bin", "api/venv", "docs"] {
             try fm.createDirectory(atPath: repo.root + "/" + folder, withIntermediateDirectories: true)
         }
+        try repo.write("home = /usr/bin\n", to: ".venv/pyvenv.cfg", in: repo.root)
         try fm.createSymbolicLink(atPath: repo.root + "/web", withDestinationPath: repo.root + "/api")
         #expect(WorktreeSharing.candidates(in: repo.root) == [".venv", "node_modules", "api/node_modules"])
 

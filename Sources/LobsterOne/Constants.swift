@@ -11,6 +11,8 @@ enum Constants {
     static let appURL = "https://app.lobsterone.ai"
     /// The public page about LobsterOne for Teams.
     static let teamsURL = "https://lobsterone.ai/for-teams"
+    /// The newest release, for when a link from outside can't be trusted.
+    static let downloadURL = URL(string: "https://releases.lobsterone.ai/mac/LobsterOne-latest.dmg")!
     /// The help center, and its article on usage that is missing or too low.
     static let helpURL = URL(string: "https://lobsterone.ai/help/")!
     /// Installing the screensaver and choosing it in System Settings, step by step.

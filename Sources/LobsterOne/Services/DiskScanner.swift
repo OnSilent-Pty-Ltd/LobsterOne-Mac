@@ -11,6 +11,9 @@ nonisolated struct DiskItem: Identifiable, Equatable, Sendable {
         case clearable
         /// Left alone; the word says why ("In use", "Current", "Unknown").
         case kept(String)
+
+        /// Someone's repository, whose work may be nowhere else.
+        static let checkout = State.kept("Git checkout")
     }
 
     let path: String
@@ -31,6 +34,7 @@ nonisolated struct DiskItem: Identifiable, Equatable, Sendable {
 ///
 /// - Scratch: `/private/tmp/claude-<uid>/<project>/<session>/`, where Claude Code sessions keep
 ///   temporary files. macOS empties it at restart; a Mac that is rarely restarted keeps it all.
+///   One with a git checkout anywhere in it is kept.
 /// - Versions: `~/.local/share/claude/versions` (the command line tool) and
 ///   `~/Library/Application Support/Claude/claude-code` (the copy the desktop app runs).
 /// - Builds: `~/Library/Developer/Xcode/DerivedData`. Xcode keeps one folder per checkout path, so
@@ -44,8 +48,11 @@ nonisolated enum DiskScanner {
 
     // MARK: - Scratch
 
+    /// `only` looks at that one session folder, for the check before it is cleared.
     static func scratch(root: String = defaultScratchRoot, claudeDirectory: URL = TeamScanner.defaultClaudeDirectory,
-                        now: Date = Date(), fileManager: FileManager = .default) -> [DiskItem] {
+                        only: String? = nil, now: Date = Date(), fileManager: FileManager = .default) -> [DiskItem] {
+        // Anyone on this Mac can make a folder in /private/tmp, or a link there to somewhere else.
+        guard isOwnDirectory(root, fileManager) else { return [] }
         let transcripts = transcripts(projects: claudeDirectory.appendingPathComponent("projects"), fileManager)
         var items: [DiskItem] = []
         for project in children(of: root, fileManager) where isRealDirectory(root + "/" + project, fileManager) {
@@ -59,16 +66,25 @@ nonisolated enum DiskScanner {
             }
             for session in sessions {
                 let path = folder + "/" + session
+                guard only == nil || only == path else { continue }
                 let transcript = transcripts[session.lowercased()]
                 let lastUsed = ([transcript.flatMap { modified($0.path, fileManager) }] + recentDates(in: path, fileManager)).compactMap { $0 }.max()
                 let busy = lastUsed.map { now.timeIntervalSince($0) < scratchWindow } ?? true
+                let state: DiskItem.State = busy ? .kept("In use") : hasCheckout(path, fileManager) ? .checkout : .clearable
                 items.append(DiskItem(path: path, kind: .scratch,
                                       title: transcript.flatMap(sessionTitle) ?? "Untitled session",
                                       detail: transcript.flatMap(projectName),
-                                      state: busy ? .kept("In use") : .clearable, lastUsed: lastUsed))
+                                      state: state, lastUsed: lastUsed))
             }
         }
         return items
+    }
+
+    /// Whether a repository or a worktree sits anywhere in the folder. Links are not followed.
+    private static func hasCheckout(_ path: String, _ fileManager: FileManager) -> Bool {
+        guard let files = fileManager.enumerator(atPath: path) else { return true }
+        for case let file as String in files where file == ".git" || file.hasSuffix("/.git") { return true }
+        return false
     }
 
     /// Every session transcript by its id.
@@ -321,7 +337,7 @@ nonisolated enum DiskScanner {
                        running: [String]? = nil, now: Date = Date(), access: DiskAccess = .standard(),
                        fileManager: FileManager = .default) throws {
         let fresh: [DiskItem] = switch item.kind {
-        case .scratch: scratch(root: places.scratch, claudeDirectory: claudeDirectory, now: now, fileManager: fileManager)
+        case .scratch: scratch(root: places.scratch, claudeDirectory: claudeDirectory, only: item.path, now: now, fileManager: fileManager)
         case .version: versions(stores: places.stores, running: running ?? runningPrograms(), fileManager: fileManager)
         case .build: builds(derivedData: places.derivedData, now: now, access: access, fileManager: fileManager)
         case .npx: npx(root: places.npx, running: running ?? runningCommands(), now: now, fileManager: fileManager)
@@ -354,6 +370,12 @@ nonisolated enum DiskScanner {
     /// A folder itself, not a link to one: nothing here follows a link out of where it was looking.
     private static func isRealDirectory(_ path: String, _ fileManager: FileManager) -> Bool {
         (try? fileManager.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeDirectory
+    }
+
+    /// A real folder that belongs to the person running the app.
+    private static func isOwnDirectory(_ path: String, _ fileManager: FileManager) -> Bool {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: path) else { return false }
+        return attributes[.type] as? FileAttributeType == .typeDirectory && attributes[.ownerAccountID] as? UInt32 == getuid()
     }
 
     private static func modified(_ path: String, _ fileManager: FileManager) -> Date? {

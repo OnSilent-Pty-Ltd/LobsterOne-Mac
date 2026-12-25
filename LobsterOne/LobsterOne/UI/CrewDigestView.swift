@@ -85,6 +85,8 @@ struct CrewDigestView: View {
         .background(LanternPalette.canvas)
         .foregroundStyle(PopoverPalette.text)
         .font(BrandFonts.sans(14))
+        // Written from the crew's files, as those are in `CrewFileShell`: a Markdown link opens nothing.
+        .environment(\.openURL, OpenURLAction { _ in .discarded })
     }
 
     /// The crew by name, as the digest's sections are headed.

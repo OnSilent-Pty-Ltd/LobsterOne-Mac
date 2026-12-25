@@ -20,16 +20,20 @@ nonisolated enum WorktreeSharing {
     /// `api/node_modules`), as paths from the root. Links are skipped: there is nothing of its own to share.
     static func candidates(in root: String, fileManager: FileManager = .default) -> [String] {
         var found: [String] = []
-        for name in WorktreeScanner.dependencyFolders.sorted() where isRealDirectory(root + "/" + name, fileManager) {
+        for name in WorktreeScanner.dependencyFolders.sorted() where isInstall(root + "/" + name, fileManager) {
             found.append(name)
         }
         for child in ((try? fileManager.contentsOfDirectory(atPath: root)) ?? []).sorted()
         where !child.hasPrefix(".") && !WorktreeScanner.dependencyFolders.contains(child) && isRealDirectory(root + "/" + child, fileManager) {
-            for name in WorktreeScanner.dependencyFolders.sorted() where isRealDirectory(root + "/" + child + "/" + name, fileManager) {
+            for name in WorktreeScanner.dependencyFolders.sorted() where isInstall(root + "/" + child + "/" + name, fileManager) {
                 found.append(child + "/" + name)
             }
         }
         return found
+    }
+
+    private static func isInstall(_ path: String, _ fileManager: FileManager) -> Bool {
+        isRealDirectory(path, fileManager) && WorktreeScanner.isInstall(path, fileManager)
     }
 
     /// What the repository's own settings files already ask Claude Code to link.
