@@ -4,7 +4,8 @@ import SwiftUI
 /// A picture of the screensaver, large enough to judge it by, for each choice: the rain alone
 /// or with the leaderboard, in rain or snow. Drawn from the screensaver at 1440 x 900 with
 /// sample figures. The page shows it moving (`LiveScreensaver`); these stand in under Reduce
-/// Motion or if its typefaces fail to load.
+/// Motion or if its typefaces fail to load. HEIC at quality 80, a seventh of the PNG; the small
+/// `style-` stills stay PNG, because HEIC visibly dulls rain drawn that fine.
 enum ScreensaverStill {
     @MainActor private static var cache: [String: NSImage] = [:]
 
@@ -13,7 +14,7 @@ enum ScreensaverStill {
         let name = "hero-\(style.rawValue)\(snowing ? "-snow" : "")"
         if let image = cache[name] { return image }
         #if SWIFT_PACKAGE
-        let image = Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "ScreensaverStyles").flatMap(NSImage.init(contentsOf:))
+        let image = Bundle.module.url(forResource: name, withExtension: "heic", subdirectory: "ScreensaverStyles").flatMap(NSImage.init(contentsOf:))
         #else
         // The Xcode project flattens resources into Contents/Resources.
         let image = Bundle.main.image(forResource: name)
