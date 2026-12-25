@@ -78,6 +78,81 @@ nonisolated struct CrewInstaller: Sendable {
         }
     }
 
+    /// Makes sure the script the crew's hooks call is there, current and can be run, putting it back
+    /// where it is not. Throws when that fails, so that no run starts without it.
+    func ensureGuard() throws {
+        let fm = FileManager.default
+        let current = Data(CrewGuard.script.utf8)
+        do {
+            if (try? Data(contentsOf: guardURL)) != current {
+                try fm.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
+                try current.write(to: guardURL, options: .atomic)
+            }
+            if !fm.isExecutableFile(atPath: guardURL.path) {
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: guardURL.path)
+            }
+        } catch {
+            throw RunRefusal.guardUnavailable(error.localizedDescription)
+        }
+        guard (try? Data(contentsOf: guardURL)) == current, fm.isExecutableFile(atPath: guardURL.path) else {
+            throw RunRefusal.guardUnavailable("It is not the script the app wrote, or it cannot be run.")
+        }
+    }
+
+    /// Why a member may not be started on its own.
+    enum RunRefusal: LocalizedError, Equatable {
+        case guardUnavailable(String)
+        case hooksOff
+        case noGuardInCharter(String)
+        case noRecord(String)
+        case charterEdited(String)
+        case noTools(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .guardUnavailable(let detail):
+                "Not started: the crew's guard script is not in place and could not be put back. \(detail)"
+            case .hooksOff:
+                "Not started: hooks are turned off in Claude Code's settings, and the crew's guard is a hook."
+            case .noGuardInCharter(let name):
+                "Not started: \(name)'s charter no longer runs the guard. Put the charter back on the Agents page."
+            case .noRecord(let name):
+                "Not started: LobsterOne has no copy of \(name)'s charter to check it against. Open the Agents page, then run the job again."
+            case .charterEdited(let name):
+                "Not started: \(name)'s charter was changed outside LobsterOne. Keep the change or put the charter back on the Agents page."
+            case .noTools(let name):
+                "Not started: \(name)'s charter names none of the tools the crew may use."
+            }
+        }
+    }
+
+    /// The charter of a member about to run on its own, once everything that holds it to its limits
+    /// is confirmed: the guard script, the hook that calls it, and that nobody changed the charter
+    /// since the app wrote it or the person accepted it.
+    func charterForRun(agentNamed id: String) throws -> String {
+        try ensureGuard()
+        if hooksAreOff { throw RunRefusal.hooksOff }
+        let data = try Data(contentsOf: agentsDirectory.appendingPathComponent("\(id).md"))
+        let charter = String(data: data, encoding: .utf8) ?? ""
+        let name = TeamScanner.frontmatter(charter)[Self.nameField] ?? TeamScanner.title(id)
+        guard Self.hasGuard(charter, agent: id) else { throw RunRefusal.noGuardInCharter(name) }
+        guard let written = writtenHash(agentNamed: id) else { throw RunRefusal.noRecord(name) }
+        guard written == CrewHistory.hash(data) else { throw RunRefusal.charterEdited(name) }
+        return charter
+    }
+
+    /// True when the person's or their organisation's Claude Code settings stop agents' hooks.
+    private var hooksAreOff: Bool {
+        func isOn(_ key: String, in url: URL) -> Bool {
+            guard let data = try? Data(contentsOf: url),
+                  let settings = try? JSONSerialization.jsonObject(with: data, options: .json5Allowed) as? [String: Any] else { return false }
+            return settings[key] as? Bool == true
+        }
+        let managed = URL(fileURLWithPath: "/Library/Application Support/ClaudeCode/managed-settings.json")
+        return isOn("disableAllHooks", in: homeDirectory.appendingPathComponent(".claude/settings.json"))
+            || isOn("disableAllHooks", in: managed) || isOn("allowManagedHooksOnly", in: managed)
+    }
+
     /// Writes the guard script and the charter. Replaces an earlier charter of ours for the
     /// same role; refuses to touch anyone else's file of that name.
     @discardableResult

@@ -354,11 +354,46 @@ nonisolated struct CrewJobRunner: Sendable {
     var supportDirectory: URL?
     var timeout: TimeInterval = 900
 
-    /// Every tool any member may hold. A charter's own list narrows this to the member's tools, and
-    /// its guard still decides what each call may do.
-    static func arguments(agent: String) -> [String] {
-        ["-p", "--no-session-persistence", "--agent", agent,
-         "--allowedTools", "Read,Grep,Glob,Bash(git:*),Bash(ls:*),Write,Edit,WebSearch,WebFetch"]
+    /// The read-only git the guard lets through, named again here so that it is not the only check.
+    static let gitCommands = ["diff", "log", "show", "status", "blame", "rev-parse", "ls-files", "merge-base", "branch --show-current"]
+    /// Every tool a charter may ask for. Writing is not among them: Claude Code adds it for the notebook.
+    static let knownTools = ["Read", "Grep", "Glob", "Bash", "WebSearch", "WebFetch"]
+
+    /// What a member may do without being asked: its own tools, read-only git and ls if it has a
+    /// shell, and writing in its notebook. `Edit(path)` is the rule Claude Code checks for Write too.
+    static func allowed(agent: String, tools: [String]) -> [String] {
+        let shell = gitCommands.flatMap { command in
+            // `:*` is a wildcard only at the very end of a rule with no other, hence the pairs for -C.
+            ["Bash(git \(command):*)", "Bash(git -C * \(command))", "Bash(git -C * \(command) *)"]
+        } + ["Bash(ls:*)"]
+        return tools.flatMap { $0 == "Bash" ? shell : [$0] } + ["Edit(~/.claude/agent-memory/\(agent)/**)"]
+    }
+
+    /// The arguments for one run in someone's repository. The repository is what is being judged, so
+    /// the run is set up from the person's side alone: the charter of record is handed over in full,
+    /// only user settings are read, and no MCP servers are started. `dontAsk` refuses whatever is not
+    /// allowed here, whatever mode the person's settings name.
+    static func arguments(agent: String, charter: String, installer: CrewInstaller) throws -> [String] {
+        let fields = TeamScanner.frontmatter(charter)
+        let named = (fields["tools"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let tools = knownTools.filter(named.contains)
+        guard !tools.isEmpty else {
+            throw CrewInstaller.RunRefusal.noTools(fields[CrewInstaller.nameField] ?? TeamScanner.title(agent))
+        }
+        let command = "\(CrewInstaller.shellQuoted(installer.guardURL.path)) \(agent)"
+        var definition: [String: Any] = [
+            "description": fields["description"] ?? agent,
+            "prompt": CrewNotebook.withoutSettings(charter),
+            "tools": tools,
+            "hooks": ["PreToolUse": [["matcher": "\(CrewInstaller.guardMatcher)|\(CrewInstaller.webMatcher)",
+                                      "hooks": [["type": "command", "command": command]]]]],
+        ]
+        if fields["memory"] == "user" { definition["memory"] = "user" }
+        if let model = fields["model"], model != CrewInstaller.Model.inherit.rawValue { definition["model"] = model }
+        let json = try JSONSerialization.data(withJSONObject: [agent: definition], options: .sortedKeys)
+        return ["-p", "--no-session-persistence", "--setting-sources", "user", "--strict-mcp-config",
+                "--permission-mode", "dontAsk", "--agents", String(decoding: json, as: UTF8.self), "--agent", agent,
+                "--allowedTools", allowed(agent: agent, tools: tools).joined(separator: ",")]
     }
 
     func run(_ job: CrewJob, claudePath: String?) async -> Outcome {
@@ -372,6 +407,7 @@ nonisolated struct CrewJobRunner: Sendable {
         }
         let folders = job.folders
         guard !folders.isEmpty else { return Outcome(state: .failed, note: "The job has no folder.", report: "") }
+        let installer = CrewInstaller(homeDirectory: homeDirectory, supportDirectory: supportDirectory)
         // The same job in each folder, one after another. One folder that fails does not stop the rest.
         let before = ledger(job.agent)
         var reports: [String] = []
@@ -384,12 +420,19 @@ nonisolated struct CrewJobRunner: Sendable {
                 continue
             }
             do {
+                // Checked for each folder: a run can take a while, and the next must be as guarded as the first.
+                let arguments = try Self.arguments(agent: job.agent, charter: installer.charterForRun(agentNamed: job.agent),
+                                                   installer: installer)
                 let kept = before?.filter { $0.status == .kept && $0.project == name }.count ?? 0
                 let prompt = kept > 0 ? job.task + "\n\n" + CrewFindings.recheckRule(project: name, count: kept) : job.task
-                let report = try await CrewDigestWriter.run(claudePath: claudePath, arguments: Self.arguments(agent: job.agent),
+                let report = try await CrewDigestWriter.run(claudePath: claudePath, arguments: arguments,
                                                             prompt: prompt, directory: URL(fileURLWithPath: folder),
                                                             timeout: timeout)
                 reports.append(folders.count > 1 ? "## \(name)\n\n\(report.trimmingCharacters(in: .whitespacesAndNewlines))" : report)
+            } catch let refusal as CrewInstaller.RunRefusal {
+                // The same for every folder still to come, so it is said once.
+                failures.append(refusal.localizedDescription)
+                break
             } catch {
                 failures.append(folders.count > 1 ? "\(name): \(error.localizedDescription)" : error.localizedDescription)
             }
@@ -407,7 +450,7 @@ nonisolated struct CrewJobRunner: Sendable {
             await DebugLog.shared.log("Crew run \(job.agent): no ledger read (before \(before == nil ? "missing" : "read"), after \(after == nil ? "missing" : "read"))")
         }
         if let before, let after {
-            let scheduled = CrewScheduledFindings(supportDirectory: supportDirectory ?? CrewInstaller(homeDirectory: homeDirectory).supportDirectory)
+            let scheduled = CrewScheduledFindings(supportDirectory: installer.supportDirectory)
             scheduled.record(Set(after.map(\.id)).subtracting(before.map(\.id)), for: job.agent, ledger: after)
         }
         let report = reports.joined(separator: "\n\n")
