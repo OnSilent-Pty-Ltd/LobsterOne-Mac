@@ -26,7 +26,7 @@ struct LeaderboardView: View {
                                          detail: "Where you stand on each board, today and over 7 days."),
                                ], signIn: signIn)
             // Coming back to the page tries the session again.
-            .task { await service.refresh() }
+            .task { await Task { await service.refresh() }.value }
     }
 
     private func podium(_ rank: Int?) -> AnyView {
@@ -64,7 +64,8 @@ struct LeaderboardView: View {
             LanternButton(title: "Dashboard") { go(.dashboard) }
             LanternButton(title: "Open all boards", cta: true) { DashboardView.open("/leaderboard") }
         }
-        .task { await service.refresh() }
+        // In a task of its own: closing the window or leaving the page must not cut the read short.
+        .task { await Task { await service.refresh() }.value }
     }
 
     /// The race's one line, for under the headline: how far ahead or behind you are.

@@ -6,11 +6,14 @@ struct PopoverRoot: View {
     @ObservedObject var toolbox = Toolbox.shared
 
     var body: some View {
-        if toolbox.isOpen {
-            MenuPopoverView(controller: controller)
-        } else {
-            FocusedPopoverView(controller: controller, focus: toolbox.focus)
+        Group {
+            if toolbox.isOpen {
+                MenuPopoverView(controller: controller)
+            } else {
+                FocusedPopoverView(controller: controller, focus: toolbox.focus)
+            }
         }
+        .restsOffScreen()
     }
 }
 

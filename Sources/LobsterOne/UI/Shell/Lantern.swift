@@ -499,6 +499,7 @@ struct LanternDots: View {
     /// Nil is the brand colour; a button passes its own text colour so the dots sit in its label.
     var tint: Color?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOnScreen) private var onScreen
 
     /// One breath of the row, in seconds, and how far each dot trails the one before.
     private static let cycle = 1.2
@@ -509,7 +510,7 @@ struct LanternDots: View {
             if reduceMotion {
                 row { [1, 0.55, 0.2][$0] }
             } else {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: !onScreen)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
                     row { Self.level(t, dot: $0) }
                 }
@@ -591,13 +592,14 @@ struct LanternSkeleton: View {
     var width: CGFloat?
     var height: CGFloat = 12
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOnScreen) private var onScreen
 
     var body: some View {
         Group {
             if reduceMotion {
                 bar(0.5)
             } else {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: !onScreen)) { context in
                     bar(LanternDots.level(context.date.timeIntervalSinceReferenceDate * 0.6, dot: 0))
                 }
             }

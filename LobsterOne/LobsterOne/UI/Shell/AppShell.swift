@@ -155,8 +155,11 @@ final class AppShellWindow {
     static let shared = AppShellWindow()
     /// Set by the app at launch.
     var parts: (() -> ShellParts?)?
-    private var window: NSWindow?
-    private var host: NSHostingController<AppShellView>?
+    /// Where the window opens. Tests put theirs off screen.
+    var position: @MainActor (NSWindow) -> Void = { $0.center() }
+    private var window: RestingWindow?
+    /// Held by the window, which lets it go when it closes on a page that is not kept.
+    private weak var host: NSHostingController<AppShellView>?
     private let router = ShellRouter()
 
     /// Opens the window at `place`, or brings it forward and moves it there.
@@ -164,6 +167,7 @@ final class AppShellWindow {
         guard let parts = parts?() else { return }
         router.attach(parts.settingsRouter)
         router.question = nil
+        let left = router.place
         // In a focused edition, a page that isn't open gives way to the feature it is about.
         let toolbox = Toolbox.shared
         let place = toolbox.offers(place.feature) ? place : toolbox.focus.first.map { .overview($0.feature) } ?? place
@@ -172,7 +176,14 @@ final class AppShellWindow {
         case .crew where !parts.crewEnabled: .cleanUp(.overview)
         default: place
         }
-        if let window, window.isVisible {
+        // Closed on this page earlier today, the window comes back as it was left, down to a
+        // half-typed line. A page from another day is made again, so the calendar opens on this week.
+        let comesBack = left == router.place && keepsPage && window?.closedAt.map(Calendar.current.isDateInToday) == true
+        if let window, let host, window.isOpen || comesBack {
+            if !window.isOpen {
+                host.rootView = AppShellView(router: router, parts: parts, settings: parts.makeSettings())
+                position(window)
+            }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
@@ -182,26 +193,36 @@ final class AppShellWindow {
         host.sizingOptions = [.preferredContentSize]
         // The content runs under the clear title bar, so the window is exactly the content's size.
         host.safeAreaRegions = []
-        let window = NSWindow(contentViewController: host)
+        let window = RestingWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
         window.title = "LobsterOne"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.backgroundColor = PopoverPalette.backgroundNS
         window.isReleasedWhenClosed = false
+        window.keepsContent = { [weak self] in self?.keepsPage ?? false }
         self.window = window
         self.host = host
-        window.center()
+        position(window)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
     func close() { window?.close() }
 
+    /// Settings is not kept: it holds what it read when the window opened, and the keys typed or
+    /// made there go with the window. Nor is Widgets, which has nothing to keep.
+    private var keepsPage: Bool {
+        switch router.place {
+        case .settings, .widgets: false
+        default: true
+        }
+    }
+
     /// After signing in with the window open: Settings holds what it read when the window opened,
     /// so it is made again. The page on show stays put.
     func accountChanged() {
-        guard let host, window?.isVisible == true, let parts = parts?() else { return }
+        guard let host, window?.isOpen == true, let parts = parts?() else { return }
         host.rootView = AppShellView(router: router, parts: parts, settings: parts.makeSettings())
     }
 
@@ -273,6 +294,7 @@ struct AppShellView: View {
             if feature == .cleanUp { Task { await disk.refresh(ifOlderThan: 60) } }
         }
         .task { if router.place.feature == .cleanUp { await disk.refresh(ifOlderThan: 60) } }
+        .restsOffScreen()
     }
 
     @ViewBuilder

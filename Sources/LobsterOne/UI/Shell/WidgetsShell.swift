@@ -187,7 +187,11 @@ enum WidgetPlacing {
         static func current() -> Desk {
             let window = NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) }
             return Desk(isVisible: { window.map { isOnScreen($0) } ?? true },
-                        comeForward: { NSApp.activate(); window?.makeKeyAndOrderFront(nil) })
+                        comeForward: {
+                            NSApp.activate()
+                            // Closed while they were on the desktop: it stays closed.
+                            if (window as? RestingWindow)?.isOpen != false { window?.makeKeyAndOrderFront(nil) }
+                        })
         }
     }
 

@@ -675,13 +675,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 AppShellWindow.shared.accountChanged()
             },
             onFinish: { [weak self] openAWS in
-                self?.setupWindow?.orderOut(nil)
+                self?.setupWindow?.close()
                 self?.setupWindow = nil
                 if openAWS { self?.showSettings(tab: .aws) }
             }
         )
 
-        let window = NSWindow(
+        let window = RestingWindow(
             contentRect: NSRect(origin: .zero, size: SetupWizard.size),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
