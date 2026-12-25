@@ -91,9 +91,10 @@ sync
 hdiutil detach "$MOUNT_DIR" -quiet
 
 # --- Convert to compressed read-only DMG ---
+# ULMO is LZMA: a smaller download than zlib (UDZO). Any macOS from 10.15 opens it; the app
+# needs 14.
 hdiutil convert "$TEMP_DMG" \
-  -format UDZO \
-  -imagekey zlib-level=9 \
+  -format ULMO \
   -ov \
   -o "$DMG_PATH"
 

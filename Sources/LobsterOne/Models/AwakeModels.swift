@@ -189,6 +189,16 @@ final class AwakeModel: ObservableObject {
     var detectsWaiting = true
     /// What carries out an intent. Without an engine behind the model, it just changes what is shown.
     var perform: ((AwakeIntent) -> Void)?
+    /// Whether the page that says which programs are open is on screen. The engine then keeps
+    /// track of all of them, and not only of those a rule watches.
+    private(set) var listsPrograms: () -> Bool = { false }
+    /// Tells the engine that the page has just come on screen.
+    var programListOpened: (() -> Void)?
+
+    func listPrograms(while onScreen: @escaping () -> Bool) {
+        listsPrograms = onScreen
+        programListOpened?()
+    }
 
     func act(_ intent: AwakeIntent) {
         if let perform { return perform(intent) }

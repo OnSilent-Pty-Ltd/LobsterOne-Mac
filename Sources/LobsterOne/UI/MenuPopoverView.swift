@@ -87,7 +87,8 @@ struct MenuPopoverView: View {
     private let hPad: CGFloat = 14
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
+        // Opening starts a new timeline, so "2 min ago" is right from the first moment.
+        TimelineView(.periodic(from: .now, by: controller.popoverOpen ? 30 : 86_400)) { context in
             content(now: context.date)
         }
         .frame(width: Self.width)

@@ -515,6 +515,33 @@ struct AwakeAppsPane: View {
                 .padding(.horizontal, 2)
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .background(AwakeProgramList(model: model))
+    }
+}
+
+/// Has the engine keep track of every listed program while its page is on screen. SwiftUI does not
+/// say when the window around a page closes, so the engine asks this view.
+private struct AwakeProgramList: NSViewRepresentable {
+    let model: AwakeModel
+
+    func makeNSView(context: Context) -> Page { Page(model: model) }
+    func updateNSView(_ page: Page, context: Context) {}
+
+    final class Page: NSView {
+        private let model: AwakeModel
+
+        init(model: AwakeModel) {
+            self.model = model
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            model.listPrograms { [weak self] in self?.window?.isVisible ?? false }
+        }
     }
 }
 

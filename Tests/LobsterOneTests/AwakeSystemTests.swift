@@ -100,4 +100,18 @@ struct AwakeSystemTests {
         ]
         #expect(AwakeSystem.cliPrograms(desktop).isEmpty)
     }
+
+    /// Only these are asked for their path, so every name a CLI goes by has to be among them.
+    @Test func picksOutWhatCouldBeACLIByItsShortName() {
+        #expect(["claude", "codex", "2.1.325"].allSatisfy(AwakeSystem.mayBeCLI))
+        #expect(!["Claude", "Claude Helper", "node", "disclaimer", ""].contains(where: AwakeSystem.mayBeCLI))
+    }
+
+    @MainActor @Test func readsTheMacsOwnProcessList() {
+        for candidate in AwakeSystem.cliCandidates() {
+            #expect(AwakeSystem.mayBeCLI(candidate.name))
+            #expect(candidate.path.hasPrefix("/"))
+        }
+        #expect(AwakeSystem.live.runningPrograms([]).isEmpty)
+    }
 }

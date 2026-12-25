@@ -116,10 +116,12 @@ struct CloudSetupWalkthrough: View {
 private struct WalkthroughScene: View {
     let step: Int
 
+    @Environment(\.isOnScreen) private var onScreen
+
     private static let cycle = 3.4
 
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(paused: !onScreen)) { context in
             let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.cycle) / Self.cycle
             ZStack(alignment: .topLeading) {
                 Rectangle().fill(Color(nsColor: .textBackgroundColor))

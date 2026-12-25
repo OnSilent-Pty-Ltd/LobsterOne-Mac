@@ -12,7 +12,7 @@ struct AwakeFacts {
     var power: AwakePower
     var hot = false
     var lowPowerMode = false
-    /// Which watched programs are running, by `AwakeSettings.App` id.
+    /// Which programs are running, by `AwakeSettings.App` id. Only those asked about can be here.
     var running: Set<String> = []
     /// A timer the person set: nil for none, `.some(nil)` for one with no end.
     var timer: Date?? = nil
@@ -58,7 +58,25 @@ final class AwakeEngine {
     private var watcher: LiveActivityWatcher?
     private var ticker: Timer?
     private var subscriptions: Set<AnyCancellable> = []
-    private var evaluationQueued = false
+    private var settlingQueued = false
+
+    /// What the last look at the programs was for: those a rule watches, or all of them while the
+    /// page that lists them is on screen.
+    private struct Question: Equatable {
+        var watched: Set<String> = []
+        var listed = false
+
+        var programs: Set<String> { listed ? Set(AwakeSettings.programs.map(\.id)) : watched }
+    }
+
+    private var asked = Question()
+    /// The programs that look found running. Log lines are judged with these: looking goes through
+    /// every process on the Mac, and agents write several lines a second.
+    private var running: Set<String> = []
+    /// The ticker's look at the programs is still under way, on a Mac too busy to finish it in time.
+    private var looking = false
+    /// Counts the looks taken here and now. They overtake the ticker's, whose answer is then dropped.
+    private var looks = 0
 
     /// Sessions the person said not to wait for. A session leaves the set when its turn ends.
     private var skipped: Set<String> = []
@@ -72,6 +90,8 @@ final class AwakeEngine {
     private var activeLimit: AwakeLimit?
 
     static let tick: TimeInterval = 15
+    /// How late a tick may be, so macOS can wake up for several things at once.
+    static let tickTolerance: TimeInterval = 1.5
     static let logLength = 200
 
     nonisolated static var defaultLogFile: URL? {
@@ -92,6 +112,7 @@ final class AwakeEngine {
         model.lidAvailable = false
         model.detectsWaiting = false
         model.perform = { [weak self] in self?.perform($0) }
+        model.programListOpened = { [weak self] in self?.queueSettling() }
         // A change made in the window is saved and takes effect at once.
         model.$settings
             .dropFirst()
@@ -102,7 +123,7 @@ final class AwakeEngine {
                 // Whether a program is open is a fact of the moment, not a setting.
                 for index in saved.apps.indices { saved.apps[index].running = false }
                 saved.save(self.defaults)
-                self.queueEvaluation()
+                self.queueSettling()
             }
             .store(in: &subscriptions)
     }
@@ -118,8 +139,9 @@ final class AwakeEngine {
         watcher.start()
         self.watcher = watcher
         let ticker = Timer(timeInterval: Self.tick, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.evaluate() }
+            Task { @MainActor in self?.look() }
         }
+        ticker.tolerance = Self.tickTolerance
         RunLoop.main.add(ticker, forMode: .common)
         self.ticker = ticker
         evaluate()
@@ -130,6 +152,8 @@ final class AwakeEngine {
         watcher = nil
         ticker?.invalidate()
         ticker = nil
+        // A look still under way must not take the Mac back.
+        looks += 1
         system.setHolding(false)
     }
 
@@ -138,17 +162,59 @@ final class AwakeEngine {
     func read(_ lines: [Data], path: String, written: Date? = nil) {
         let now = written ?? clock()
         for line in lines { tracker.read(line, path: path, receivedAt: now) }
-        queueEvaluation()
+        queueSettling()
     }
 
-    /// Several changes in one go lead to one look, not one each.
-    private func queueEvaluation() {
-        guard !evaluationQueued else { return }
-        evaluationQueued = true
+    /// Several changes in one go are settled once, not one each.
+    private func queueSettling() {
+        guard !settlingQueued else { return }
+        settlingQueued = true
         Task { @MainActor [weak self] in
-            self?.evaluationQueued = false
-            self?.evaluate()
+            self?.settlingQueued = false
+            self?.settle()
         }
+    }
+
+    // MARK: Looking at the Mac
+
+    /// The ticker's look at everything. What the time and the logs decide is settled at once; the
+    /// programs are looked at off the main thread, and matter only if the answer has changed.
+    func look() {
+        settle()
+        lookAtOthers()
+        let programs = asked.programs
+        guard !programs.isEmpty, !looking else { return }
+        looking = true
+        let look = looks
+        let runningPrograms = system.runningPrograms
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let found = runningPrograms(programs)
+            await self?.found(found, since: look)
+        }
+    }
+
+    private func found(_ programs: Set<String>, since look: Int) {
+        looking = false
+        guard look == looks, programs != running else { return }
+        running = programs
+        settle()
+    }
+
+    /// Looks at the programs here and now, for when the answer cannot wait: a rule was switched on,
+    /// or the person said to let the Mac sleep.
+    private func lookAtPrograms() {
+        looks += 1
+        asked = question
+        running = asked.programs.isEmpty ? [] : system.runningPrograms(asked.programs)
+    }
+
+    private var question: Question {
+        Question(watched: Set(model.settings.apps.filter(\.on).map(\.id)), listed: model.listsPrograms())
+    }
+
+    private func lookAtOthers() {
+        let others = system.others()
+        if model.others != others { model.others = others }
     }
 
     // MARK: What the person asks for
@@ -166,7 +232,8 @@ final class AwakeEngine {
         case .skip(let id, let skip):
             if skip { skipped.insert(id) } else { skipped.remove(id) }
         }
-        evaluate()
+        settle()
+        lookAtOthers()
     }
 
     /// Lets go of everything that is going on now. Work that starts later holds the Mac again.
@@ -174,13 +241,22 @@ final class AwakeEngine {
         timer = nil
         skipped.formUnion(tracker.sessions(now: now).filter { $0.state == .working }.map(\.id))
         quietFrom = now
-        appsReleased = Set(model.settings.apps.filter(\.on).map(\.id)).intersection(system.runningPrograms())
+        lookAtPrograms()
+        appsReleased = asked.watched.intersection(running)
     }
 
     // MARK: Deciding
 
-    /// Looks at everything again, holds or lets go, and brings the model up to date.
+    /// Looks at everything again here and now, and settles it.
     func evaluate() {
+        lookAtPrograms()
+        settle()
+        lookAtOthers()
+    }
+
+    /// Holds or lets go, and brings the model up to date, with the programs found at the last look.
+    private func settle() {
+        if question != asked { lookAtPrograms() }
         let now = clock()
         tracker.prune(now: now)
         // A skipped session is waited for again once it has finished and starts something new.
@@ -194,14 +270,12 @@ final class AwakeEngine {
         let sessions = tracker.sessions(now: now, ignored: skipped).filter { model.settings.tools.contains($0.tool) }
 
         if case .some(.some(let until)) = timer, until <= now { timer = nil }
-        let watched = Set(model.settings.apps.filter(\.on).map(\.id))
-        let running = system.runningPrograms()
         let power = system.power()
         let facts = AwakeFacts(now: now, settings: model.settings, sessions: sessions, lastActivity: tracker.lastActivity(excluding: skipped),
                                power: power, hot: system.isHot(), lowPowerMode: system.lowPowerMode(), running: running,
                                timer: timer, quietFrom: quietFrom, appsReleased: appsReleased, holdingSince: holdingSince)
         let (wanted, limit) = Self.decide(facts)
-        if appsReleased != nil, appsReleased != watched.intersection(running) { appsReleased = nil }
+        if appsReleased != nil, appsReleased != asked.watched.intersection(running) { appsReleased = nil }
 
         var hold = limit == nil ? wanted : AwakeHold.none
         if case .tooLong = limit {
@@ -226,8 +300,6 @@ final class AwakeEngine {
         if model.sessions != sessions { model.sessions = sessions }
         if model.hold != hold { model.hold = hold }
         if model.power != power { model.power = power }
-        let others = system.others()
-        if model.others != others { model.others = others }
         model.now = now
     }
 

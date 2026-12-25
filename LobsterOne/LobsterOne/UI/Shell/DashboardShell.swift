@@ -54,11 +54,13 @@ struct DashboardView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .lanternActionBar("Your full history is on the web.") {
+        .lanternActionBar(DashboardWords.history(service.historyProgress),
+                          leading: service.historyProgress.map { _ in AnyView(LanternDots(size: 5)) }) {
             LanternButton(title: "Leaderboard") { go(.leaderboard) }
             LanternButton(title: "Open the web dashboard", cta: true) { Self.open("/dashboard") }
         }
-        .task { await service.refresh() }
+        // In a task of its own: closing the window or leaving the page must not cut the read short.
+        .task { await Task { await service.refresh() }.value }
     }
 
     // MARK: The head

@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 
@@ -5,6 +6,9 @@ import Foundation
 /// subagent hierarchy, and uploads enriched session data to the Robocog backend.
 /// Mirrors the CodexSessionScanner pattern but uses structured session import
 /// instead of OTel metrics forwarding.
+///
+/// This half decides when to scan and sends what a scan found; `ClaudeSessionStore` does the
+/// reading, off the main thread.
 @MainActor
 final class ClaudeSessionScanner: ObservableObject {
     let activeInterval: TimeInterval = Constants.scannerActiveInterval
@@ -13,8 +17,8 @@ final class ClaudeSessionScanner: ObservableObject {
     private let activityMonitor: ActivityMonitor
     private let clientPolicy: ClientPolicyService
     private let ingestURL: String
-    private let projectsDir: URL
-    private let cachePath: URL
+    private let session: URLSession
+    private let store: ClaudeSessionStore
     /// Whether Claude Code is connected to LobsterOne (our key is in its settings). Checked
     /// before every scan, so disconnecting stops uploads within a minute and they stay stopped
     /// across restarts, however the scanner was started.
@@ -23,14 +27,24 @@ final class ClaudeSessionScanner: ObservableObject {
     private var apiKey: String?
     private var timer: Timer?
     private var cancellable: AnyCancellable?
-    private var cache = ClaudeScannerCache()
+    private var quitObserver: NSObjectProtocol?
     private var username: String?
     private var skippingDisconnected = false
+    private var isStarted = false
+    /// The scan on its way or the last one. Scans run one after another.
+    private var current: Task<Void, Never>?
+    /// Ends the scan that is reading now.
+    private var reading: ClaudeSessionStore.StopFlag?
+
+    /// How much of a long read is done, 0 to 1: the first scan, or everything again. Nil the rest
+    /// of the time. Nothing is sent before it is over, so no total is ever half a history.
+    @Published private(set) var historyProgress: Double?
 
     init(
         activityMonitor: ActivityMonitor = ActivityMonitor(),
         clientPolicy: ClientPolicyService? = nil,
         ingestURL: String = Constants.ingestURL,
+        session: URLSession = .shared,
         projectsDir: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".claude/projects"),
         cachePath: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -40,15 +54,15 @@ final class ClaudeSessionScanner: ObservableObject {
         self.activityMonitor = activityMonitor
         self.clientPolicy = clientPolicy ?? ClientPolicyService()
         self.ingestURL = ingestURL
-        self.projectsDir = projectsDir
-        self.cachePath = cachePath
+        self.session = session
+        self.store = ClaudeSessionStore(projectsDir: projectsDir, cachePath: cachePath)
         self.isConnected = isConnected
     }
 
     func start(apiKey: String) {
         self.apiKey = apiKey
         self.username = NSUserName()
-        loadCache()
+        isStarted = true
 
         cancellable = activityMonitor.$isSleeping
             .dropFirst()
@@ -58,41 +72,65 @@ final class ClaudeSessionScanner: ObservableObject {
                     self.timer?.invalidate()
                     self.timer = nil
                 } else {
-                    Task { @MainActor in
-                        await self.scanAndScheduleNext()
-                    }
+                    self.scanAndScheduleNext()
                 }
             }
-
-        Task {
-            await scanAndScheduleNext()
+        if quitObserver == nil {
+            quitObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.reading?.raise()
+                    self?.store.saveAndWait()
+                }
+            }
         }
+
+        scanAndScheduleNext()
     }
 
     func stop() {
+        isStarted = false
         timer?.invalidate()
         timer = nil
         cancellable?.cancel()
         cancellable = nil
         apiKey = nil
+        reading?.raise()
+        Task { await store.saveNow() }
     }
 
     /// Clear the scan cache and immediately re-scan all session files.
     /// The next upload will re-import everything, recalculating cost estimates.
     func forceRescan() async {
-        cache = ClaudeScannerCache(worktreeProjects: cache.worktreeProjects)
-        saveCache()
-        await scan()
+        reading?.raise()
+        await enqueue {
+            await self.store.clear()
+            await self.scan()
+            await self.store.saveNow()
+        }.value
     }
 
     // MARK: - Scan Cycle
 
-    private func scanAndScheduleNext() async {
-        await scan()
-        scheduleNext()
+    private func scanAndScheduleNext() {
+        enqueue {
+            guard self.isStarted else { return }
+            await self.scan()
+            self.scheduleNext()
+        }
     }
 
-    private func scan() async {
+    @discardableResult
+    private func enqueue(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let task = Task { @MainActor [current] in
+            await current?.value
+            await work()
+        }
+        current = task
+        return task
+    }
+
+    func scan() async {
         guard isConnected() else {
             if !skippingDisconnected {
                 DebugLog.shared.log("[ClaudeScanner] Claude Code isn't connected; nothing is sent until it is")
@@ -101,204 +139,83 @@ final class ClaudeSessionScanner: ObservableObject {
             return
         }
         skippingDisconnected = false
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: projectsDir.path) else { return }
 
-        var allSessions = [SessionImportItem]()
-        // Track cache key -> session_id for efficient post-upload marking
-        var uploadedCacheKeys = [String]()
-
-        guard let projectDirs = try? fm.contentsOfDirectory(
-            at: projectsDir,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else { return }
-
-        for projectDir in projectDirs {
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: projectDir.path, isDirectory: &isDir), isDir.boolValue else {
-                continue
-            }
-
-            // Find JSONL files in the project directory
-            guard let jsonlFiles = try? fm.contentsOfDirectory(
-                at: projectDir,
-                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-
-            // A session in a worktree counts toward its repository's project.
-            let dirName = projectDir.lastPathComponent
-            if cache.worktreeProjects?[dirName] == nil,
-               let repository = Self.toolWorktreeRepository(dirName: dirName, transcripts: jsonlFiles) {
-                cache.worktreeProjects = (cache.worktreeProjects ?? [:]).merging([dirName: repository]) { $1 }
-            }
-            let projectName = Self.projectName(
-                from: cache.worktreeProjects?[dirName] ?? Self.repositoryDirName(from: dirName), username: username)
-
-            for jsonlFile in jsonlFiles where jsonlFile.pathExtension == "jsonl" {
-                let key = jsonlFile.path
-                var state = cache.files[key] ?? ClaudeFileState(mtimeUnixMs: 0, size: 0, parsedBytes: 0)
-                // A session's file is named after its id. A forked or resumed session starts as
-                // a copy of the one it came from, lines and id included.
-                let fileID = jsonlFile.deletingPathExtension().lastPathComponent
-                if let known = state.sessionId, known != fileID {
-                    // Read before forks were told apart, under the other session's name and
-                    // with its history counted in. Read it again from the top.
-                    state = ClaudeFileState(mtimeUnixMs: 0, size: 0, parsedBytes: 0)
-                }
-
-                // Parse new bytes if file changed
-                if !Self.shouldSkipFile(url: jsonlFile, state: state) {
-                    Self.parseSession(url: jsonlFile, id: fileID, state: &state)
-                    cache.files[key] = state
-                }
-
-                guard let sessionId = state.sessionId, state.inputTokens + state.outputTokens > 0 else {
-                    continue
-                }
-
-                let currentTokens = state.inputTokens + state.outputTokens
-
-                // Discover and parse subagent sessions
-                let sessionDir = jsonlFile.deletingPathExtension()
-                let subagentsDir = sessionDir.appendingPathComponent("subagents")
-                var subagentItems = [SessionImportItem]()
-                var subagentTotalTokens = 0
-                var anySubagentChanged = false
-
-                if fm.fileExists(atPath: subagentsDir.path) {
-                    if let subFiles = try? fm.contentsOfDirectory(
-                        at: subagentsDir,
-                        includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-                        options: [.skipsHiddenFiles]
-                    ) {
-                        for subFile in subFiles where subFile.pathExtension == "jsonl" {
-                            let subKey = subFile.path
-                            var subState = cache.files[subKey] ?? ClaudeFileState(mtimeUnixMs: 0, size: 0, parsedBytes: 0)
-
-                            if !Self.shouldSkipFile(url: subFile, state: subState) {
-                                Self.parseFile(url: subFile, state: &subState)
-                                cache.files[subKey] = subState
-                            }
-
-                            guard subState.inputTokens + subState.outputTokens > 0 else {
-                                continue
-                            }
-                            // Use filename as subagent ID — sessionId in JSONL is the parent's
-                            let subSessionId = subFile.deletingPathExtension().lastPathComponent
-
-                            let subTokens = subState.inputTokens + subState.outputTokens
-                            subagentTotalTokens += subTokens
-
-                            // Only include subagents whose tokens actually changed
-                            guard subTokens != subState.lastUploadedTokens else { continue }
-
-                            subagentItems.append(Self.buildImportItem(
-                                state: subState, sessionId: subSessionId, parentSessionId: sessionId,
-                                isSubagent: true, projectName: projectName,
-                                subagentCount: 0, subagentTokens: 0,
-                                includeDetails: SessionDetailsPreference.isEnabled()
-                            ))
-                            uploadedCacheKeys.append(subKey)
-                        }
-                    }
-                }
-
-                // Only upload main session if its tokens changed
-                let mainChanged = currentTokens != state.lastUploadedTokens
-                guard mainChanged || !subagentItems.isEmpty else { continue }
-
-                if mainChanged {
-                    allSessions.append(Self.buildImportItem(
-                        state: state, sessionId: sessionId, parentSessionId: nil,
-                        isSubagent: false, projectName: projectName,
-                        subagentCount: subagentItems.count, subagentTokens: subagentTotalTokens,
-                        includeDetails: SessionDetailsPreference.isEnabled()
-                    ))
-                    uploadedCacheKeys.append(key)
-                }
-
-                allSessions.append(contentsOf: subagentItems)
+        let flag = ClaudeSessionStore.StopFlag()
+        reading = flag
+        defer {
+            reading = nil
+            if historyProgress != nil { historyProgress = nil }
+        }
+        let found = await store.scan(username: username, stop: flag) { [weak self] progress in
+            Task { @MainActor [weak self] in
+                // One that lands after the scan is over has nothing left to say.
+                if let self, self.reading === flag { self.historyProgress = progress }
             }
         }
+        guard let found, !found.sessions.isEmpty else { return }
 
-        if !allSessions.isEmpty, let apiKey {
-            let success = await uploadSessions(allSessions, apiKey: apiKey)
-            if success {
-                for cacheKey in uploadedCacheKeys {
-                    if let state = cache.files[cacheKey] {
-                        cache.files[cacheKey]?.lastUploadedTokens = state.inputTokens + state.outputTokens
-                    }
-                }
-            }
+        // Asked again: a long read leaves time to disconnect or sign out.
+        var accepted = false
+        if let apiKey, isConnected() {
+            accepted = await uploadSessions(found.sessions, apiKey: apiKey)
         }
-
-        pruneOldEntries()
-        cache.lastScanUnixMs = Int64(Date().timeIntervalSince1970 * 1000)
-        saveCache()
-    }
-
-    // MARK: - File Change Detection
-
-    nonisolated static func shouldSkipFile(url: URL, state: ClaudeFileState) -> Bool {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else {
-            return true
-        }
-        let mtime = Int64(((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) * 1000)
-        let size = attrs[.size] as? Int64 ?? 0
-        return mtime == state.mtimeUnixMs && size == state.size
+        await store.uploaded(found, accepted: accepted)
     }
 
     // MARK: - Incremental File Parsing
 
     /// Reads a session's own file. Lines copied from the session it was forked from carry that
     /// session's id; they are its work, already counted under its name, and are left out here.
-    nonisolated static func parseSession(url: URL, id: String, state: inout ClaudeFileState) {
-        parseFile(url: url, state: &state, own: state.countsEveryLine == true ? nil : id)
+    /// `onPiece` and the answer are `parseFile`'s.
+    @discardableResult
+    nonisolated static func parseSession(url: URL, id: String, state: inout ClaudeFileState,
+                                         onPiece: (Int) -> Bool = { _ in true }) -> Bool {
+        guard parseFile(url: url, state: &state, own: state.countsEveryLine == true ? nil : id, onPiece: onPiece) else { return false }
         if state.sessionId == nil, state.countsEveryLine != true, state.parsedBytes > 0 {
             // Not one line under the file's own id: a layout this rule does not fit. Count it all
             // rather than lose it.
-            state = ClaudeFileState(mtimeUnixMs: 0, size: 0, parsedBytes: 0)
+            state = ClaudeFileState()
             state.countsEveryLine = true
-            parseFile(url: url, state: &state)
+            guard parseFile(url: url, state: &state, onPiece: onPiece) else { return false }
         }
         if state.countsEveryLine == true, state.sessionId != nil { state.sessionId = id }
+        return true
     }
 
     /// `own` is the id of the session the file belongs to; lines that name another are skipped.
     /// Nil counts every line, as for a background agent's file, whose lines name its parent.
-    nonisolated static func parseFile(url: URL, state: inout ClaudeFileState, own: String? = nil) {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
-        defer { handle.closeFile() }
+    ///
+    /// The log is read a piece at a time. `onPiece` is told each piece's length and says whether to
+    /// go on; when it says no, the answer is false and `state` is half done, to be thrown away.
+    @discardableResult
+    nonisolated static func parseFile(url: URL, state: inout ClaudeFileState, own: String? = nil,
+                                      onPiece: (Int) -> Bool = { _ in true }) -> Bool {
+        // Taken before reading: lines written meanwhile make the log look changed to the next scan.
+        let stamp = ClaudeLogStamp(path: url.path)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return true }
+        defer { try? handle.close() }
 
         // If file was truncated/rewritten (smaller than where we left off), reset
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let fileSize = attrs[.size] as? Int64,
-           state.parsedBytes > fileSize {
-            state = ClaudeFileState(mtimeUnixMs: 0, size: 0, parsedBytes: 0)
+        if let stamp, state.parsedBytes > stamp.size {
+            state = ClaudeFileState()
         }
 
         // Read from where we left off
-        handle.seek(toFileOffset: UInt64(max(0, state.parsedBytes)))
-        let data = handle.readDataToEndOfFile()
-        guard !data.isEmpty else { return }
+        var log = ClaudeLogPieces(handle, from: UInt64(max(0, state.parsedBytes)))
+        guard !log.isAtEnd else { return true }
+        let start = log.offset
 
-        // Map tool_use IDs to toolCalls index for error attribution
-        var toolUseIdToIndex: [String: Int] = [:]
+        // Where each tool_use of this read is, for error attribution. By the id's hash: a long log
+        // has a great many. Counted from the first call, whether or not that one is still held.
+        var toolUses: [Int: Int] = [:]
+        var dropped = 0
 
-        var lineStart = data.startIndex
-        for i in data.indices {
-            guard data[i] == UInt8(ascii: "\n") else { continue }
-            let lineData = data[lineStart..<i]
-            lineStart = data.index(after: i)
-
-            guard !lineData.isEmpty else { continue }
-            let events = ClaudeJSONLParser.parseLine(Data(lineData))
+        func take(_ line: Data) {
+            let events = ClaudeJSONLParser.parseLine(line)
             if let own, events.contains(where: { event in
                 if case .metadata(let sessionId?, _, _, _, _) = event.kind { return sessionId != own }
                 return false
-            }) { continue }
+            }) { return }
 
             for parsed in events {
                 switch parsed.kind {
@@ -323,10 +240,9 @@ final class ClaudeSessionScanner: ObservableObject {
 
                 case .toolUse(let id, let name, let filePath, let timestamp):
                     let record = ToolCallRecord(toolName: name, isError: false, filePath: filePath, timestamp: timestamp)
-                    let idx = state.toolCalls.count
+                    if let id { toolUses[id.hashValue] = dropped + state.toolCalls.count }
                     state.toolCalls.append(record)
                     state.toolCallCount += 1
-                    if let id { toolUseIdToIndex[id] = idx }
                     if let filePath, ["Write", "Edit"].contains(name) {
                         state.filesModified.insert(filePath)
                     }
@@ -334,9 +250,9 @@ final class ClaudeSessionScanner: ObservableObject {
                 case .toolResult(let toolUseId, let isError):
                     if isError {
                         state.toolErrorCount += 1
-                        // Match to the specific tool call by ID
-                        if let idx = toolUseIdToIndex[toolUseId] {
-                            state.toolCalls[idx].isError = true
+                        // Match to the specific tool call by ID; one already dropped needs no mark
+                        if let index = toolUses[toolUseId.hashValue] {
+                            if index >= dropped { state.toolCalls[index - dropped].isError = true }
                         } else if let lastIdx = state.toolCalls.indices.last {
                             state.toolCalls[lastIdx].isError = true
                         }
@@ -372,18 +288,35 @@ final class ClaudeSessionScanner: ObservableObject {
             }
         }
 
-        state.filesModifiedCount = state.filesModified.count
         // Cap tool_calls array to prevent unbounded cache growth
-        if state.toolCalls.count > 500 {
-            state.toolCalls = Array(state.toolCalls.suffix(500))
+        func dropOldToolCalls() {
+            let extra = state.toolCalls.count - 500
+            guard extra > 0 else { return }
+            state.toolCalls.removeFirst(extra)
+            dropped += extra
         }
 
-        // Update file state
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) {
-            state.mtimeUnixMs = Int64(((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) * 1000)
-            state.size = attrs[.size] as? Int64 ?? 0
+        var more = true
+        while more {
+            let length = autoreleasepool { () -> Int in
+                guard let lines = log.next() else { return 0 }
+                ClaudeLogPieces.forEachLine(in: lines, take)
+                dropOldToolCalls()
+                return lines.count
+            }
+            more = length > 0
+            if more, !onPiece(length) { return false }
         }
-        state.parsedBytes += Int64(lineStart)
+
+        state.filesModifiedCount = state.filesModified.count
+
+        // Update file state
+        if let stamp {
+            state.mtimeUnixMs = stamp.mtimeUnixMs
+            state.size = stamp.size
+        }
+        state.parsedBytes += Int64(log.offset - start)
+        return true
     }
 
     // MARK: - Project Name Extraction
@@ -501,7 +434,7 @@ final class ClaudeSessionScanner: ObservableObject {
             let batch = Array(sessions[batchStart..<batchEnd])
             let payload = SessionImportPayload(sessions: batch)
 
-            guard let body = try? JSONEncoder().encode(payload) else {
+            guard let body = await store.encode(payload) else {
                 DebugLog.shared.log("[ClaudeScanner] Failed to encode payload")
                 continue
             }
@@ -514,7 +447,7 @@ final class ClaudeSessionScanner: ObservableObject {
             request.httpBody = body
 
             do {
-                let (responseData, response) = try await URLSession.shared.data(for: request)
+                let (responseData, response) = try await session.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if !(200..<300).contains(status) {
                     // Not taken: the sessions stay marked as changed and go again on the next scan.
@@ -548,16 +481,6 @@ final class ClaudeSessionScanner: ObservableObject {
 
     // MARK: - Cache Persistence
 
-    private func loadCache() {
-        guard let data = try? Data(contentsOf: cachePath),
-              let decoded = try? JSONDecoder().decode(ClaudeScannerCache.self, from: data) else {
-            cache = ClaudeScannerCache()
-            return
-        }
-        cache = Self.upgraded(decoded)
-        if cache.version != decoded.version { saveCache() }
-    }
-
     /// An older cache counted cache writes without their lifetime. It is emptied, keeping the
     /// worktree projects, so every session still on disk is read again and re-sent with the
     /// split; the server keeps the higher cost of the two uploads.
@@ -566,38 +489,16 @@ final class ClaudeSessionScanner: ObservableObject {
         return ClaudeScannerCache(worktreeProjects: cache.worktreeProjects)
     }
 
-    private func saveCache() {
-        let dir = cachePath.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        guard let data = try? JSONEncoder().encode(cache) else { return }
-        let tmp = cachePath.appendingPathExtension("tmp")
-        do {
-            try data.write(to: tmp, options: .atomic)
-            _ = try FileManager.default.replaceItemAt(cachePath, withItemAt: tmp)
-        } catch {
-            try? FileManager.default.moveItem(at: tmp, to: cachePath)
-        }
-    }
-
-    private func pruneOldEntries() {
-        // Prune by file existence, NOT by age. Age-based pruning evicted
-        // entries for >30d-old files that still exist on disk, so every scan
-        // re-parsed them from byte 0 (lastUploadedTokens reset to 0) and
-        // re-uploaded them — an infinite re-upload loop for old sessions.
-        let fm = FileManager.default
-        cache.files = cache.files.filter { fm.fileExists(atPath: $0.key) }
-    }
-
     // MARK: - Timer Scheduling
 
     private func scheduleNext() {
         timer?.invalidate()
-        guard !activityMonitor.isSleeping else { return }
+        guard isStarted, !activityMonitor.isSleeping else { return }
         let interval = activityMonitor.isIdle() ? idleInterval : activeInterval
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                await self.scanAndScheduleNext()
+                self.scanAndScheduleNext()
             }
         }
     }

@@ -16,6 +16,9 @@ final class DashboardService: ObservableObject {
     /// True from sign-in until the status poll first answers: today's figures are on their way,
     /// not missing. Set from outside, with the figures.
     @Published var awaitingFirstPoll = false
+    /// How much of this Mac's Claude Code history is read, 0 to 1, while the first scan runs; nil
+    /// the rest of the time. Set from outside.
+    @Published var historyProgress: Double?
     @Published private(set) var state: DashboardState = .loading
     /// False with no account on this Mac: the pages then offer to sign in. Apart from `state`,
     /// which is also `.signedOut` when the account is there but its web session has ended.
@@ -53,7 +56,7 @@ final class DashboardService: ObservableObject {
 
     /// For previews and the render test: a page with figures already in place.
     init(today: DashboardToday?, burn: SevenDayBurn?, quota: QuotaState? = nil, state: DashboardState, signedIn: Bool = true, awaitingFirstPoll: Bool = false,
-         raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:],
+         historyProgress: Double? = nil, raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:],
          nearYou: [String: DashboardRace] = [:], boardReactions: [String: BoardReactions] = [:]) {
         self.keychain = KeychainService()
         self.auth = AuthService()
@@ -64,6 +67,7 @@ final class DashboardService: ObservableObject {
         self.state = state
         self.signedIn = signedIn
         self.awaitingFirstPoll = awaitingFirstPoll
+        self.historyProgress = historyProgress
         self.raceMetric = raceMetric
         self.otherRaces = otherRaces.mapValues { .ready($0) }
         self.nearYou = nearYou.mapValues { .ready($0) }

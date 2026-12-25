@@ -127,6 +127,45 @@ private let ownHooks = """
     }
 }
 
+/// `afplay` doesn't skip the silence a lossy encoder adds at the start (48 ms for AAC), so a
+/// sound in such a format would play late in every hook.
+@Test func everyBundledSoundStartsAtOnce() throws {
+    for sound in SoundChoice.bundledSets.flatMap(\.sounds) {
+        let file = try AVAudioFile(forReading: try #require(SoundCueInstaller.bundledGarrySound(sound.id)))
+        let format = file.fileFormat.streamDescription.pointee.mFormatID
+        #expect([kAudioFormatFLAC, kAudioFormatAppleLossless, kAudioFormatLinearPCM].contains(format), "\(sound.id)")
+    }
+}
+
+/// Up to 2026.12.25 the sounds were WAV, and hooks played a WAV copy in Application Support. An
+/// update touches neither, so those hooks keep playing; saving moves them to the new files, and
+/// the old copy stays for sessions that are still open.
+@Test func hooksFromWhenTheSoundsWereWAVKeepPlaying() throws {
+    let home = try tempHome()
+    let installer = SoundCueInstaller(homeDirectory: home)
+    try FileManager.default.createDirectory(at: installer.soundsDirectory, withIntermediateDirectories: true)
+    let wav = installer.soundsDirectory.appendingPathComponent("garry-knock.wav")
+    try Data("the old copy".utf8).write(to: wav)
+    let old = SoundCueInstaller.command(path: wav.path, volume: 0.6)
+    let group: [String: Any] = ["matcher": "permission_prompt", "hooks": [["type": "command", "command": old]]]
+    let hooks: [String: Any] = ["hooks": ["Notification": [group]]]
+    try JSONSerialization.data(withJSONObject: hooks).write(to: home.appendingPathComponent(".claude/settings.json"))
+    #expect(installer.customSounds().isEmpty)
+
+    var cues = SoundCueSettings()
+    cues.enabled = true
+    try installer.apply(cues)
+
+    let notification = commands(try settings(home), "Notification")
+    #expect(!notification.contains(old))
+    let flac = installer.soundsDirectory.appendingPathComponent("garry-knock.flac")
+    #expect(notification.contains { $0.contains("'\(flac.path)'") })
+    let bundled = try #require(SoundCueInstaller.bundledGarrySound("garry-knock"))
+    #expect(FileManager.default.contentsEqual(atPath: flac.path, andPath: bundled.path))
+    #expect(try Data(contentsOf: wav) == Data("the old copy".utf8))
+    #expect(installer.customSounds().isEmpty) // neither copy shows up as the person's own
+}
+
 @Test func numberedSoundsPlayAtRandomByDefault() throws {
     let home = try tempHome()
     let installer = SoundCueInstaller(homeDirectory: home)
@@ -138,12 +177,12 @@ private let ownHooks = """
 
     let json = try settings(home)
     let start = try #require(commands(json, "SessionStart").first)
-    for n in 1...5 { #expect(start.contains("classic-hello-\(n).wav'")) }
+    for n in 1...5 { #expect(start.contains("classic-hello-\(n).flac'")) }
     #expect(start.contains("shift $((RANDOM % 5))"))
     // Random off: the one sound, at this moment's own level (0.6 main x 0.5).
     let stop = try #require(commands(json, "Stop").first)
     #expect(stop.hasPrefix("afplay -v 0.30 '"))
-    #expect(stop.contains("classic-on-it-1.wav'") && !stop.contains("classic-on-it-2"))
+    #expect(stop.contains("classic-on-it-1.flac'") && !stop.contains("classic-on-it-2"))
     // A sound with no numbered siblings is played as before.
     let permission = try #require(commands(json, "Notification").first { $0.contains("garry-knock") })
     #expect(permission.hasPrefix("afplay "))
