@@ -481,31 +481,34 @@ struct CrewRunLimitsTests {
         #expect(await run().state == .done)
     }
 
+    /// Whether the child a script left running, by the pid it wrote down, is still there. Ends it.
+    private func childIsAlive() throws -> Bool {
+        let text = try String(contentsOf: home.appendingPathComponent("child"), encoding: .utf8)
+        let pid = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        return kill(pid, SIGKILL) == 0
+    }
+
+    // These two check that the child is still running when the answer comes, not how long it took:
+    // a busy machine can take many seconds to get to a run.
+
     @Test func aRunThatIgnoresItsDeadlineIsLeftBehind() async throws {
         defer { cleanUp() }
         // Will not stop when told to, and has a child holding the same output open.
-        try write("trap '' TERM; sleep 20 & while :; do sleep 0.2; done")
-        let clock = ContinuousClock()
-        let took = await clock.measure {
-            await #expect(throws: CrewDigestWriter.Failure.runFailed("It ran past the time allowed.")) {
-                try await CrewDigestWriter.run(claudePath: claude.path, arguments: [], prompt: "x", directory: home, timeout: 0.5, grace: 0.5)
-            }
+        try write("trap '' TERM; sleep 600 & echo $! > child; while :; do sleep 0.2; done")
+        await #expect(throws: CrewDigestWriter.Failure.runFailed("It ran past the time allowed.")) {
+            try await CrewDigestWriter.run(claudePath: claude.path, arguments: [], prompt: "x", directory: home, timeout: 8, grace: 0.5)
         }
-        #expect(took < .seconds(10))
+        #expect(try childIsAlive())
     }
 
     @Test func anAnswerIsReadThoughAChildOutlivesTheRun() async throws {
         defer { cleanUp() }
         // More than a pipe holds in both directions, a prompt nobody reads, and a child left running.
-        try write("sleep 20 & head -c 200000 /dev/zero | tr '\\0' a; echo end")
-        let clock = ContinuousClock()
-        var answer = ""
-        let took = try await clock.measure {
-            answer = try await CrewDigestWriter.run(claudePath: claude.path, arguments: [], prompt: String(repeating: "p", count: 300_000),
-                                                    directory: home, timeout: 15)
-        }
+        try write("sleep 600 & echo $! > child; head -c 200000 /dev/zero | tr '\\0' a; echo end")
+        let answer = try await CrewDigestWriter.run(claudePath: claude.path, arguments: [], prompt: String(repeating: "p", count: 300_000),
+                                                    directory: home, timeout: 300)
         #expect(answer.hasSuffix("aend\n") && answer.count == 200_004)
-        #expect(took < .seconds(10))
+        #expect(try childIsAlive())
     }
 }
 
