@@ -157,6 +157,13 @@ struct DashboardRace: Equatable {
     /// added) draw no bar rather than a backwards one.
     var fractions: [Double] { DashboardWeek.fractions(rows.map(\.value)) }
 
+    /// The race with a row for you at 0 when it has none: the board lists only people above zero.
+    /// Rank 0, as the rows here may be cut short of the last place.
+    var withYou: DashboardRace {
+        guard yourRank == nil, !rows.contains(where: \.isYou) else { return self }
+        return DashboardRace(yourRank: nil, rows: rows + [.init(rank: 0, name: "You", value: 0, isYou: true)])
+    }
+
     /// True when you are the only one on today's board.
     var justYou: Bool { rows.count == 1 && rows[0].isYou }
 

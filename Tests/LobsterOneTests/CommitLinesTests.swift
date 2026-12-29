@@ -208,6 +208,16 @@ private func total(_ deltas: [CommitLinesDelta]) -> LineCount {
         #expect(CommitFolders.find(sessions: sessions, access: access, now: now) { _ in false } == CommitFolders())
     }
 
+    @Test func theRaceGetsARowForYouOnlyWhenItHasNone() {
+        let marta = DashboardRace.Row(rank: 1, name: "Marta K.", value: 730, isYou: false)
+        let you = DashboardRace.Row(rank: 2, name: "You", value: 12, isYou: true)
+        #expect(DashboardRace(yourRank: nil, rows: [marta]).withYou.rows == [marta, .init(rank: 0, name: "You", value: 0, isYou: true)])
+        #expect(DashboardRace(yourRank: nil, rows: []).withYou.rows.count == 1)
+        #expect(DashboardRace(yourRank: 2, rows: [marta, you]).withYou.rows == [marta, you])
+        // Ranked past the rows sent: your figure is not zero, so no row says it is.
+        #expect(DashboardRace(yourRank: 80, rows: [marta]).withYou.rows == [marta])
+    }
+
     @Test func aGuardedFolderCountsFromTheDayItWasAgreed() throws {
         let repo = try Repo(); defer { repo.remove() }
         let now = Int(Date().timeIntervalSince1970)

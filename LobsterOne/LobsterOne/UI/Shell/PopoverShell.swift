@@ -470,7 +470,7 @@ struct LauncherLeaderboardRow: View {
                 )
             } else if asksForCommits {
                 CommitFoldersNotice(folders: service.commitFolders.waiting) {
-                    // The question sits by the Lines race, whichever board the page last showed.
+                    // Lines is the board the question is about, whichever one the page last showed.
                     Task { await service.showRace("lines_net") }
                     open()
                 }

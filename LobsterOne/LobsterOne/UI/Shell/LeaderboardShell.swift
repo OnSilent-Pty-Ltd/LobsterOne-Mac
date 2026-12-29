@@ -9,6 +9,9 @@ struct LeaderboardView: View {
     /// Moves the window to another page: the scene's second button goes back to the Dashboard.
     var go: (ShellPlace) -> Void = { _ in }
     @State private var period: Period = .today
+    @AppStorage(CommitFolders.declinedKey) private var commitsDeclined = false
+    /// The quiet line's Review was pressed: the whole question again.
+    @State private var reviewingCommits = false
 
     enum Period: Hashable { case today, week }
 
@@ -43,7 +46,7 @@ struct LeaderboardView: View {
                                 detail: raceNote)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    if service.raceMetric == "lines_net" { CommitFoldersPrompt(service: service).padding(.bottom, 8) }
+                    commitFolders
                     LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
                     raceTile
                     HStack(alignment: .firstTextBaseline) {
@@ -63,10 +66,36 @@ struct LeaderboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .lanternActionBar("Every board and every period, on the web.") {
             LanternButton(title: "Dashboard") { go(.dashboard) }
-            LanternButton(title: "Open all boards", cta: true) { DashboardView.open("/leaderboard") }
+            LanternButton(title: "Open all boards", cta: !asksForCommits) { DashboardView.open("/leaderboard") }
         }
         // In a task of its own: closing the window or leaving the page must not cut the read short.
         .task { await Task { await service.refresh() }.value }
+    }
+
+    /// The question is on the page in full, so its button is the call to action.
+    private var asksForCommits: Bool {
+        !service.commitFolders.waiting.isEmpty && (!commitsDeclined || reviewingCommits)
+    }
+
+    /// The question shows on every board, as it is easy to miss; its quiet lines only on Lines.
+    @ViewBuilder
+    private var commitFolders: some View {
+        if asksForCommits {
+            CommitFoldersQuestion(service: service) {
+                commitsDeclined = true
+                reviewingCommits = false
+            }
+            .padding(.bottom, 8)
+        } else if service.raceMetric == "lines_net" {
+            CommitFoldersLine(folders: service.commitFolders) { reviewingCommits = true }
+                .padding(.bottom, 8)
+        }
+    }
+
+    /// Why your lines are low, for your row in the Lines race.
+    private func uncounted(_ metric: String) -> String? {
+        let folders = service.commitFolders.uncounted
+        return metric == "lines_net" && !folders.isEmpty ? "\(DiskAccess.list(folders)) not counted" : nil
     }
 
     /// The race's one line, for under the headline: how far ahead or behind you are.
@@ -97,7 +126,8 @@ struct LeaderboardView: View {
                 LanternLoader(label: "Reading the \(DashboardRaceBoard.label(metric).lowercased()) board")
             case .failed:
                 DashboardQuiet(text: "This board is out of reach just now. Open it on the web.")
-            case .ready(let race):
+            case .ready(let read):
+                let race = uncounted(metric) == nil ? read : read.withYou
                 if race.rows.isEmpty {
                     DashboardQuiet(text: DashboardRaceBoard.note(race, metric: metric))
                 } else {
@@ -120,16 +150,20 @@ struct LeaderboardView: View {
         return VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(race.rows.enumerated()), id: \.offset) { index, row in
                 // A gap before your row when you are further down than the top shown.
-                DashboardRaceRow(row: row, fraction: fractions[index], metric: metric)
+                DashboardRaceRow(row: row, fraction: fractions[index], metric: metric,
+                                 note: row.isYou ? uncounted(metric) : nil)
                     .padding(.top, index > 0 && row.rank > race.rows[index - 1].rank + 1 ? 8 : 0)
             }
         }
     }
 
     private func raceSummary(_ metric: String) -> String? {
-        guard case .ready(let race) = service.race(metric), !race.rows.isEmpty else { return nil }
+        guard case .ready(let race) = service.race(metric) else { return nil }
+        let missing = uncounted(metric)
+        guard !race.rows.isEmpty || missing != nil else { return nil }
         let rows = race.rows.map { "\($0.rank), \($0.isYou ? "you" : $0.name), \(DashboardRaceBoard.amount(metric, $0.value))" }
-        return "\(DashboardRaceBoard.label(metric)) board. " + rows.joined(separator: "; ") + ". " + DashboardRaceBoard.note(race, metric: metric)
+        return "\(DashboardRaceBoard.label(metric)) board. " + (rows.isEmpty ? "" : rows.joined(separator: "; ") + ". ")
+            + DashboardRaceBoard.note(race, metric: metric) + (missing.map { " Your lines in \($0)." } ?? "")
     }
 
     // MARK: Your ranks
