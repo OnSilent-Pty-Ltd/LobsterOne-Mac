@@ -63,6 +63,10 @@ final class DashboardShotsTests: XCTestCase {
             let suffix = dark ? "-dark" : ""
             shot("01-dashboard" + suffix, DashboardView(service: ready), folder, dark: dark)
             shot("02-leaderboard" + suffix, LeaderboardView(service: ready), folder, dark: dark)
+            for (name, folders) in [("asks", CommitFolders(waiting: ["Desktop"])), ("blocked", CommitFolders(blocked: ["Desktop"]))] {
+                let service = DashboardService(today: Self.today, burn: Self.burn, state: .ready(Self.boards), commitFolders: folders)
+                shot("07-leaderboard-commits-" + name + suffix, LeaderboardView(service: service), folder, dark: dark)
+            }
         }
         shot("07-dashboard-session", DashboardView(service: session), folder, dark: false)
         shot("08-dashboard-session-dark", DashboardView(service: session), folder, dark: true)

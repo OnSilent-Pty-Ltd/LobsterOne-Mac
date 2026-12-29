@@ -19,6 +19,20 @@ final class DashboardService: ObservableObject {
     /// How much of this Mac's Claude Code history is read, 0 to 1, while the first scan runs; nil
     /// the rest of the time. Set from outside.
     @Published var historyProgress: Double?
+    /// Guarded folders whose commits are not counted. Set from outside.
+    @Published var commitFolders = CommitFolders()
+    /// The look that follows a yes is under way; macOS may be asking.
+    @Published private(set) var checkingCommits = false
+    /// Records the yes and looks. Set from outside.
+    var allowCommitFolders: () async -> Void = {}
+
+    func countCommits() async {
+        guard !checkingCommits else { return }
+        checkingCommits = true
+        await allowCommitFolders()
+        checkingCommits = false
+    }
+
     @Published private(set) var state: DashboardState = .loading
     /// False with no account on this Mac: the pages then offer to sign in. Apart from `state`,
     /// which is also `.signedOut` when the account is there but its web session has ended.
@@ -57,7 +71,8 @@ final class DashboardService: ObservableObject {
     /// For previews and the render test: a page with figures already in place.
     init(today: DashboardToday?, burn: SevenDayBurn?, quota: QuotaState? = nil, state: DashboardState, signedIn: Bool = true, awaitingFirstPoll: Bool = false,
          historyProgress: Double? = nil, raceMetric: String = "lines_net", otherRaces: [String: DashboardRace] = [:],
-         nearYou: [String: DashboardRace] = [:], boardReactions: [String: BoardReactions] = [:]) {
+         nearYou: [String: DashboardRace] = [:], boardReactions: [String: BoardReactions] = [:],
+         commitFolders: CommitFolders = CommitFolders()) {
         self.keychain = KeychainService()
         self.auth = AuthService()
         self.session = .shared
@@ -74,6 +89,7 @@ final class DashboardService: ObservableObject {
         self.nearYouRead = nearYou.mapValues { _ in .distantFuture }
         self.boardReactions = boardReactions
         self.lastFetch = .distantFuture
+        self.commitFolders = commitFolders
     }
 
     /// The leaderboards need a web session: true with no account, or when its session has ended.

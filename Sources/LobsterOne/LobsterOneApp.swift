@@ -411,6 +411,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        commitLineScanner.onFolders = { [weak self] in self?.statusBar.dashboard.commitFolders = $0 }
+        statusBar.dashboard.allowCommitFolders = { [weak self] in await self?.commitLineScanner.allowFolders() }
+
         claudeScanner.$historyProgress
             .removeDuplicates()
             .sink { [weak self] progress in self?.statusBar.dashboard.historyProgress = progress }

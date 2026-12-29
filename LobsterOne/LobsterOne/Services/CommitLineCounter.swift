@@ -34,7 +34,10 @@ nonisolated struct CommitLineCounter: Sendable {
     private static let reflogBytes = 262_144
 
     let git: WorktreeGit
-    var access = DiskAccess.standard()
+    /// `CommitFolders.access`, not the clean-up's: this one covers sending the totals.
+    let access: DiskAccess
+    /// Commits in guarded folders count from here: the start of the day the person agreed.
+    var guardedSince = Date.distantPast
 
     /// New lines since `state`, and the state to keep once they are sent.
     func scan(folders: some Sequence<String>, state: CommitLinesState, now: Date = Date()) -> (deltas: [CommitLinesDelta], state: CommitLinesState) {
@@ -47,8 +50,9 @@ nonisolated struct CommitLineCounter: Sendable {
 
         var deltas: [CommitLinesDelta] = []
         for repository in state.repositories.sorted() where access.mayRead(repository) {
+            let start = access.root(of: repository) == nil ? state.since : max(state.since, guardedSince)
             guard git.refusal(in: repository) == nil,
-                  let listed = git.run(ListedCommit.arguments(since: max(state.since, oldest)), in: repository), listed.ok else { continue }
+                  let listed = git.run(ListedCommit.arguments(since: max(start, oldest)), in: repository), listed.ok else { continue }
             let new = ListedCommit.parse(listed.text).filter { state.seen[$0.hash] == nil }
             guard !new.isEmpty else { continue }
             let logged = loggedCommits(in: repository)

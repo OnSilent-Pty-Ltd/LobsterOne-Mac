@@ -25,6 +25,9 @@ final class PopoverBoardShotsTests: XCTestCase {
                     .padding(.bottom, 12)
             }
             shot(dark ? "popover-board-dark" : "popover-board", view, folder, dark: dark)
+            let asking = DashboardService(today: nil, burn: nil, state: .loading, nearYou: ["lines_net": race],
+                                          commitFolders: CommitFolders(waiting: ["Desktop", "Documents"]))
+            shot(dark ? "popover-commits-dark" : "popover-commits", LauncherLeaderboardRow(service: asking, isOpen: false, open: {}), folder, dark: dark)
         }
     }
 

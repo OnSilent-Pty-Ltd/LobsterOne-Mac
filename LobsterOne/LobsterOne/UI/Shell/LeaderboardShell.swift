@@ -43,6 +43,7 @@ struct LeaderboardView: View {
                                 detail: raceNote)
 
                 VStack(alignment: .leading, spacing: 10) {
+                    if service.raceMetric == "lines_net" { CommitFoldersPrompt(service: service).padding(.bottom, 8) }
                     LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
                     raceTile
                     HStack(alignment: .firstTextBaseline) {

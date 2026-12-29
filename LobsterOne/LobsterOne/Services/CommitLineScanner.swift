@@ -16,6 +16,9 @@ final class CommitLineScanner {
     private let statePath: URL
     /// Checked before every scan and again before sending, as `ClaudeSessionScanner` does.
     private let isConnected: () -> Bool
+    private let defaults: UserDefaults
+    /// Told after each scan which guarded folders are left out.
+    var onFolders: (CommitFolders) -> Void = { _ in }
 
     private var apiKey: String?
     private var timer: Timer?
@@ -30,7 +33,8 @@ final class CommitLineScanner {
         projectsDir: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects"),
         statePath: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("LobsterOne/commit-lines.json"),
-        isConnected: @escaping () -> Bool = { ConfigService().readAPIKey() != nil }
+        isConnected: @escaping () -> Bool = { ConfigService().readAPIKey() != nil },
+        defaults: UserDefaults = .standard
     ) {
         self.activityMonitor = activityMonitor
         self.clientPolicy = clientPolicy
@@ -39,6 +43,7 @@ final class CommitLineScanner {
         self.projectsDir = projectsDir
         self.statePath = statePath
         self.isConnected = isConnected
+        self.defaults = defaults
     }
 
     func start(apiKey: String) {
@@ -59,22 +64,38 @@ final class CommitLineScanner {
         timer = nil
         cancellable = nil
         apiKey = nil
+        onFolders(CommitFolders())
+    }
+
+    /// The person read what is sent and agreed. The scan that follows is what makes macOS ask.
+    func allowFolders() async {
+        if CommitFolders.allowedAt(defaults) == nil { defaults.set(Date(), forKey: CommitFolders.allowedKey) }
+        while isScanning { try? await Task.sleep(for: .milliseconds(100)) }
+        await scan()
     }
 
     func scan() async {
-        guard !isScanning, !activityMonitor.isSleeping, apiKey != nil, isConnected() else { return }
+        guard !isScanning, !activityMonitor.isSleeping, apiKey != nil else { return }
+        guard isConnected() else {
+            onFolders(CommitFolders())
+            return
+        }
         isScanning = true
         defer { isScanning = false }
 
         // The first run starts from now: earlier lines were counted by Claude Code.
         let before = load() ?? CommitLinesState(since: Date())
-        let projects = projectsDir
-        let found = await Task.detached(priority: .utility) { () -> (deltas: [CommitLinesDelta], state: CommitLinesState)? in
+        let (projects, access) = (projectsDir, CommitFolders.access(defaults))
+        let guardedSince = CommitFolders.allowedAt(defaults).map { Calendar.current.startOfDay(for: $0) } ?? .distantPast
+        let found = await Task.detached(priority: .utility) { () -> (deltas: [CommitLinesDelta], state: CommitLinesState, folders: CommitFolders)? in
             guard let git = WorktreeGit.find() else { return nil }
-            let folders = WorktreeScanner.sessions(projects: projects, now: Date()).keys.sorted()
-            return CommitLineCounter(git: git).scan(folders: folders, state: before)
+            let sessions = WorktreeScanner.sessions(projects: projects, now: Date())
+            let folders = CommitFolders.find(sessions: sessions, access: access, now: Date())
+            let counted = CommitLineCounter(git: git, access: access, guardedSince: guardedSince).scan(folders: sessions.keys.sorted(), state: before)
+            return (counted.deltas, counted.state, folders)
         }.value
-        guard let found else { return }
+        guard let found, apiKey != nil else { return }
+        onFolders(found.folders)
         if !found.deltas.isEmpty {
             guard let apiKey, isConnected(), await send(found.deltas, apiKey: apiKey) else { return }
         }

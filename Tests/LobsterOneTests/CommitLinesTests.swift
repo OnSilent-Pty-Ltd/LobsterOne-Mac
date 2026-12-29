@@ -185,6 +185,45 @@ private func total(_ deltas: [CommitLinesDelta]) -> LineCount {
         #expect(found.state.repositories == state.repositories)
     }
 
+    @Test func theCleanUpsYesIsNotAYesToCounting() throws {
+        let name = "commit-folders-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name)); defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: DiskAccess.allowedKey)
+        #expect(!CommitFolders.access(defaults).allowed)
+        defaults.set(Date(), forKey: CommitFolders.allowedKey)
+        defaults.set(false, forKey: DiskAccess.allowedKey)
+        #expect(CommitFolders.access(defaults).allowed)
+        #expect(!DiskAccess.standard(defaults: defaults).allowed)
+    }
+
+    @Test func asksOnlyAboutGuardedFoldersUsedLately() {
+        let now = Date()
+        let sessions = ["/h/Desktop/app": now, "/h/Desktop/web": now, "/h/code/api": now, "/h/Documents/old": now.addingTimeInterval(-40 * 86_400)]
+        var access = DiskAccess(roots: ["/h/Desktop", "/h/Documents"], allowed: false)
+        var looked = false
+        #expect(CommitFolders.find(sessions: sessions, access: access, now: now) { _ in looked = true; return true } == CommitFolders(waiting: ["Desktop"]))
+        #expect(!looked)
+        access.allowed = true
+        #expect(CommitFolders.find(sessions: sessions, access: access, now: now) { _ in true } == CommitFolders(blocked: ["Desktop"]))
+        #expect(CommitFolders.find(sessions: sessions, access: access, now: now) { _ in false } == CommitFolders())
+    }
+
+    @Test func aGuardedFolderCountsFromTheDayItWasAgreed() throws {
+        let repo = try Repo(); defer { repo.remove() }
+        let now = Int(Date().timeIntervalSince1970)
+        try repo.write("a.swift", lines: 10)
+        repo.commit("Before", at: now - 3600)
+        try repo.write("b.swift", lines: 3)
+        repo.commit("After", at: now)
+        let since = Date(timeIntervalSince1970: TimeInterval(now - 60))
+        func lines(roots: [String]) -> LineCount {
+            total(CommitLineCounter(git: repo.git, access: DiskAccess(roots: roots, allowed: true), guardedSince: since)
+                .scan(folders: [repo.root.path], state: CommitLinesState(since: .distantPast)).deltas)
+        }
+        #expect(lines(roots: [repo.root.path]) == LineCount(added: 3))
+        #expect(lines(roots: []).added >= 3)
+    }
+
     @Test(arguments: [("Sources/App.swift", 9, true), ("yarn.lock", 9, false), ("web/dist/app.js", 9, false), ("app.min.js", 9, false),
                       ("tsconfig.json", 9, true), ("locales/en.json", 1001, false), ("build", 9, true), ("notes.md", 9, true)])
     func countedFiles(path: String, added: Int, counts: Bool) {

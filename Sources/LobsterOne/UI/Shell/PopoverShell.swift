@@ -421,6 +421,7 @@ struct LauncherLeaderboardRow: View {
     @State private var hoveringTitle = false
     /// The person whose emoji strip is open under the board.
     @State private var reacting: DashboardRace.Row?
+    @AppStorage(CommitFolders.declinedKey) private var commitsDeclined = false
 
     static let readEvery: Duration = .seconds(60)
 
@@ -467,6 +468,12 @@ struct LauncherLeaderboardRow: View {
                     },
                     close: { self.reacting = nil }
                 )
+            } else if asksForCommits {
+                CommitFoldersNotice(folders: service.commitFolders.waiting) {
+                    // The question sits by the Lines race, whichever board the page last showed.
+                    Task { await service.showRace("lines_net") }
+                    open()
+                }
             } else if let note {
                 Text(note)
                     .font(BrandFonts.sans(12))
@@ -534,6 +541,12 @@ struct LauncherLeaderboardRow: View {
         case .failed: return "NO SIGNAL"
         case .loading, nil: return "READING"
         }
+    }
+
+    /// The Lines board leaves out commits in a folder the person was not asked about yet.
+    private var asksForCommits: Bool {
+        guard metric == "lines_net", race != nil, !commitsDeclined else { return false }
+        return !service.commitFolders.waiting.isEmpty
     }
 
     /// Where you stand: the gap to the place above, or that you are not on this board yet.
