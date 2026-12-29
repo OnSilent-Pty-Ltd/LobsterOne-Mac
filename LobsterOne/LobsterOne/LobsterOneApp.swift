@@ -64,6 +64,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let codexScanner: CodexSessionScanner
     private let mistralVibeScanner: MistralVibeSessionScanner
     private let claudeScanner: ClaudeSessionScanner
+    private let commitLineScanner: CommitLineScanner
     private let pollingService: PollingService
     private let configService = ConfigService()
     private let keychainService = KeychainService()
@@ -117,6 +118,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             activityMonitor: activityMonitor,
             clientPolicy: clientPolicyService
         )
+        self.commitLineScanner = CommitLineScanner(activityMonitor: activityMonitor, clientPolicy: clientPolicyService)
         super.init()
     }
 
@@ -409,6 +411,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        commitLineScanner.onFolders = { [weak self] in self?.statusBar.dashboard.commitFolders = $0 }
+        statusBar.dashboard.allowCommitFolders = { [weak self] in await self?.commitLineScanner.allowFolders() }
+
         claudeScanner.$historyProgress
             .removeDuplicates()
             .sink { [weak self] progress in self?.statusBar.dashboard.historyProgress = progress }
@@ -610,6 +615,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             mistralVibeScanner.start(apiKey: vibeKey)
         }
         claudeScanner.start(apiKey: apiKey)
+        commitLineScanner.start(apiKey: apiKey)
         pushRegistration.start(apiKey: apiKey)
         feedScreensaver()
         startConfigWatcher()
@@ -1264,6 +1270,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 pollingService.authFailed = false
                 pollingService.start(apiKey: newKey.key)
                 claudeScanner.start(apiKey: newKey.key)
+                commitLineScanner.start(apiKey: newKey.key)
             case "codex":
                 try configService.writeCodexConfig(apiKey: newKey.key)
                 codexScanner.start(apiKey: newKey.key)
@@ -1488,6 +1495,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         codexScanner.stop()
         mistralVibeScanner.stop()
         claudeScanner.stop()
+        commitLineScanner.stop()
         activityMonitor.stop()
         configWatcher?.stop()
         configWatcher = nil
