@@ -41,7 +41,7 @@ nonisolated struct WidgetSnapshot: Codable, Equatable {
         var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
     }
 
-    /// Today's net lines, you and the people you follow, on your clock.
+    /// Lines added today, you and the people you follow, on your clock.
     struct Race: Codable, Equatable {
         /// The local date the figures belong to, "yyyy-MM-dd".
         var day: String
@@ -55,7 +55,7 @@ nonisolated struct WidgetSnapshot: Codable, Equatable {
             var person: Person
             var rank: Int
             var total: Double
-            /// Net lines per half hour of the day, up to now.
+            /// Lines added per half hour of the day, up to now.
             var slots: [Double]
         }
 
