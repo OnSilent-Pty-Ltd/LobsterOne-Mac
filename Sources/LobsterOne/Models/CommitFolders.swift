@@ -10,10 +10,13 @@ nonisolated struct CommitFolders: Equatable, Sendable {
     var waiting: [String] = []
     /// Agreed to, and macOS refuses.
     var blocked: [String] = []
+    /// Commits in these are missing from the Lines board, whatever the reason.
+    var uncounted: [String] { waiting + blocked }
 
     /// When the person agreed. Commits in guarded folders count from the start of that day.
     static let allowedKey = "commitLinesFoldersAllowedAt"
-    /// "Not now": the popover does not ask again, and the Leaderboard keeps one quiet line.
+    /// "Not now": the popover and the Dashboard do not ask again, and the Leaderboard keeps one
+    /// quiet line and the note on your row.
     static let declinedKey = "commitLinesPromptDeclined"
     /// A folder Claude Code has not worked in for this long is not worth asking about.
     static let recent: TimeInterval = 30 * 86_400

@@ -34,6 +34,11 @@ struct DashboardView: View {
                 header(session)
 
                 VStack(alignment: .leading, spacing: 10) {
+                    CommitFoldersStrip(service: service) {
+                        // Lines is the board the question is about, whichever one the page last showed.
+                        Task { await service.showRace("lines_net") }
+                        go(.leaderboard)
+                    }
                     LanternSectionHeader(title: "Today", link: "Check again") { Task { await service.refresh(force: true) } }
                     todayPanel
                     if let days = service.burn?.days, !days.isEmpty {
@@ -398,15 +403,20 @@ struct DashboardRaceRow: View {
     let row: DashboardRace.Row
     let fraction: Double
     var metric = "lines_net"
+    /// Said beside your name when the figure leaves something out. Outlines the row.
+    var note: String?
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("\(row.rank)")
+            Text(row.rank > 0 ? "\(row.rank)" : "\u{2013}")
                 .font(BrandFonts.mono(11, weight: row.isYou ? .bold : .regular))
                 .foregroundStyle(row.isYou ? PopoverPalette.brandText : LanternPalette.secondary)
                 .frame(width: 16, alignment: .trailing)
-            Text(row.isYou ? "You" : row.name)
+            (Text(row.isYou ? "You" : row.name)
                 .font(BrandFonts.sans(13, weight: row.isYou ? .bold : .medium))
+             + Text(note.map { "  \u{00B7}  " + $0 } ?? "")
+                .font(BrandFonts.sans(12.5, weight: .medium))
+                .foregroundColor(PopoverPalette.brandText))
                 .lineLimit(1)
                 .padding(.leading, 8)
                 .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
@@ -415,6 +425,12 @@ struct DashboardRaceRow: View {
                         RoundedRectangle(cornerRadius: 5)
                             .fill(row.isYou ? PopoverPalette.brand.opacity(0.24) : PopoverPalette.track.opacity(0.75))
                             .frame(width: max(6, geo.size.width * fraction))
+                    }
+                }
+                .overlay {
+                    if note != nil {
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(PopoverPalette.brand, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     }
                 }
             Text(DashboardRaceBoard.value(metric, row.value))
@@ -426,7 +442,8 @@ struct DashboardRaceRow: View {
         }
         .frame(height: 28)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.rank), \(row.isYou ? "you" : row.name), \(DashboardRaceBoard.amount(metric, row.value))")
+        .accessibilityLabel((row.rank > 0 ? "\(row.rank), " : "")
+            + "\(row.isYou ? "you" : row.name), \(DashboardRaceBoard.amount(metric, row.value))" + (note.map { ", " + $0 } ?? ""))
     }
 }
 

@@ -67,6 +67,17 @@ final class DashboardShotsTests: XCTestCase {
                 let service = DashboardService(today: Self.today, burn: Self.burn, state: .ready(Self.boards), commitFolders: folders)
                 shot("07-leaderboard-commits-" + name + suffix, LeaderboardView(service: service), folder, dark: dark)
             }
+            // Nothing of yours counted, so the board has no row for you.
+            var unlisted = Self.boards
+            unlisted.race = DashboardRace(yourRank: nil, rows: Self.race([("Marta K.", 730), ("Dev R.", 468), ("Sam O.", 205)], you: 0).rows)
+            let uncounted = DashboardService(today: Self.today, burn: Self.burn, state: .ready(unlisted),
+                                             commitFolders: CommitFolders(waiting: ["Desktop", "Documents"]))
+            shot("13-dashboard-commits" + suffix, DashboardView(service: uncounted), folder, dark: dark)
+            shot("14-leaderboard-commits-unlisted" + suffix, LeaderboardView(service: uncounted), folder, dark: dark, tall: true)
+            UserDefaults.standard.set(true, forKey: CommitFolders.declinedKey)
+            shot("15-leaderboard-commits-declined" + suffix, LeaderboardView(service: uncounted), folder, dark: dark)
+            shot("16-dashboard-commits-declined" + suffix, DashboardView(service: uncounted), folder, dark: dark)
+            UserDefaults.standard.removeObject(forKey: CommitFolders.declinedKey)
         }
         shot("07-dashboard-session", DashboardView(service: session), folder, dark: false)
         shot("08-dashboard-session-dark", DashboardView(service: session), folder, dark: true)

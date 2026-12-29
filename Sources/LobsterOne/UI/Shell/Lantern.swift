@@ -105,7 +105,7 @@ struct LanternButton: View {
     /// The dark ink button: the lead action in a group that isn't the page's call to action.
     var primary = false
     /// The page's call to action: brand orange, a size up, with an arrow. One per page, in its
-    /// action bar.
+    /// action bar; while the Leaderboard asks to count commits, that question has it instead.
     var cta = false
     /// Removes, signs out or quits: red text, never filled, so it never reads as the lead.
     var destructive = false
